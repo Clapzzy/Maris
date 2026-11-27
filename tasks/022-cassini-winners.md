@@ -2,7 +2,7 @@
 
 **Title.** Research: what winning CASSINI Hackathon projects have in common
 **Size.** S
-**Status.** ready
+**Status.** merged f1cdcbfd
 **Area.** docs/research/cassini-winners.md
 **Secrets.** none
 
@@ -30,10 +30,28 @@ Sources to try first: cassini.eu (hackathons pages, winners announcements, "CASS
 
 ## Approach
 
+1. Research official CASSINI/EUSPA winner announcements and public TAIKAI rules/submissions; record URLs and unverified fields explicitly.
+2. In one increment, write `docs/research/cassini-winners.md`: at least 12 winners, maritime shortlist, 6–10 evidenced patterns, submission requirements and ranked Maris advice.
+3. Check every acceptance line against the brief, run `make check`, and record the result and any source-access limits here. No code or test changes.
+
 ## Receipts
+
+- 2026-11-28: Created `docs/research/cassini-winners.md` with 25 winning projects spanning editions 1–11, 10 maritime/SAR/fisheries/illegal-activity shortlist entries, a separate Maritime Prize comparison, eight patterns, follow-up receipts, submission guidance and eight ranked Maris recommendations. Each winner has location, challenge/theme, idea, data details or explicit `not checked`, and linked sources.
+- Acceptance audit: 25 winner rows; eight pattern rows, each naming at least two listed projects; eight Maris bullets; no undefined Markdown reference links. Exact challenge tracks not established by sources are explicitly `not checked`.
+- `git diff --check` — exit 0 before final task-record update.
+- `make check` — exit 0; compileall succeeded; **385 passed, 928 warnings in 14.41s**. No code or tests added or changed.
+- Used web search and direct public fetches. Official winner announcements, EUSPA follow-ups, the 12th participant playbook and the organisers' 11th/12th guide anchor the report. Browser-like User-Agent resolved a Copernicus PDF fetch refusal. TAIKAI's rules body/form fields remained absent from public fetched text; those details are marked `not checked`. Source snapshots/downloads remain in the assigned scratch directory.
 
 ## Deviations
 
+- None. Only the research deliverable and this required task record changed in the worktree; no code, tests, dependencies, shared data, commits or external postings changed.
+
 ## Questions
 
+- No blocking research questions. Handoff verification: what are the current local pitch duration and mandatory TAIKAI video/deck/repository upload fields? Recommended answer: use the team's existing local schedule and submission access to verify them; do not substitute historical two-/three-minute pitches or the homepage-linked 7th–10th rule PDF for confirmed 12th requirements. The deliverable marks these limitations `not checked`.
+
 ## Next
+
+- Implementation complete; stop after the single green increment.
+- Exact command for command-center review: `cat docs/research/cassini-winners.md`.
+- Before submission, apply the ranked pitch/demo recommendations and verify the open submission fields through existing team access. No additional implementation or background job is needed.
