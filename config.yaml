@@ -1,0 +1,15 @@
+# Bounding box order: west, south, east, north (longitude, latitude).
+aoi:
+  bbox: [27.4, 40.9, 41.8, 46.7]
+
+ais_logger:
+  endpoint: wss://stream.aisstream.io/v0/stream
+  message_types: [PositionReport, StandardClassBPositionReport, ShipStaticData]
+  commit_seconds: 5
+  silence_seconds: 60
+  status_seconds: 60
+  status_lookback_hours: 1
+  reconnect_initial_seconds: 1
+  reconnect_max_seconds: 60
+  coverage_grid_degrees: 0.25
+  coverage_hours: 24

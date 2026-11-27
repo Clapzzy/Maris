@@ -1,0 +1,22 @@
+[
+  {
+    "MessageType": "PositionReport",
+    "MetaData": {"MMSI": 271000001, "time_utc": "2026-11-27 20:00:00.123456789 +0000 UTC", "ShipName": "MARIS FIXTURE", "latitude": 42.1, "longitude": 28.1},
+    "Message": {"PositionReport": {"UserID": 271000001, "Valid": true, "Latitude": 42.15, "Longitude": 28.2, "Sog": 1.5, "Cog": 90.2, "TrueHeading": 91, "Timestamp": 0}}
+  },
+  {
+    "MessageType": "StandardClassBPositionReport",
+    "MetaData": {"MMSI": 272000002, "time_utc": "2026-11-27 20:01:00 +0000 UTC"},
+    "Message": {"StandardClassBPositionReport": {"UserID": 272000002, "Valid": true, "Latitude": 43.0, "Longitude": 29.0, "Sog": 5.2, "Cog": 180, "TrueHeading": 511, "Timestamp": 0}}
+  },
+  {
+    "MessageType": "ShipStaticData",
+    "MetaData": {"MMSI": 271000001, "time_utc": "2026-11-27 19:00:00 +0000 UTC"},
+    "Message": {"ShipStaticData": {"UserID": 271000001, "Valid": true, "Name": "OLD NAME@@@@@@@@", "Type": 70, "Dimension": {"A": 70, "B": 20, "C": 5, "D": 6}}}
+  },
+  {
+    "MessageType": "ShipStaticData",
+    "MetaData": {"MMSI": 271000001, "time_utc": "2026-11-27 20:02:00 +0000 UTC"},
+    "Message": {"ShipStaticData": {"UserID": 271000001, "Valid": true, "Name": "MARIS FIXTURE   ", "Type": 80, "Dimension": {"A": 80, "B": 20, "C": 6, "D": 7}}}
+  }
+]

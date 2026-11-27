@@ -2,7 +2,7 @@
 
 **Title.** AIS logger for the whole Black Sea, recording to SQLite
 **Size.** S
-**Status.** ready
+**Status.** merged 0f7b24a7
 **Area.** maris/ais_logger.py, maris/__init__.py, config.yaml, requirements.txt, tests/test_ais_logger.py, tests/fixtures/ais/
 **Secrets.** AISSTREAM_KEY (only for the command center's live job; the session tests on fixtures)
 
@@ -29,12 +29,34 @@ Free key; coverage comes from volunteer shore stations, good near Turkey, Bulgar
 
 ## Approach
 
+1. Increment 1: add the package, pinned dependencies and YAML settings; implement SQLite WAL storage, AIS parsing, subscription, timed commits, reconnect/backoff and minute status.
+2. Prove subscription, UTC fields, duplicate handling, latest static dimensions, malformed-message survival, silence/disconnect recovery and timed commits with tiny recorded-format fixtures and fake sockets; run `make check`.
+3. Increment 2: add the configured 0.25° coverage grid, PNG and summary for a configurable lookback (24 h default).
+4. Prove distinct-MMSI cell counts, time/AOI boundaries and empty coverage using hand-calculated fixture rows; run `make check` and leave the exact command-center launch command.
+
 ## Receipts
+
+- Increment 1: `make check` — exit 0; compileall succeeded; 16 tests passed (0.08 s). Tests use fake sockets only; no AIS subscription or key used.
+- Increment 2: `make check` — exit 0; compileall succeeded; 24 tests passed (0.78 s). Coverage verified against hand-counted rows, exact grid/AOI/time boundaries, repeated vessels, PNG decoding and the key-free empty-archive CLI.
+- Dependencies installed into the existing shared `.venv`; direct dependencies and the existing pytest version pinned in `requirements.txt`.
+- Recording flushes independently of receive/reconnect, commits on shutdown, resubscribes after disconnect/silence, caps backoff at 60 s and avoids logging server exception text or credentials.
+- Coverage uses read-only SQLite access and lazy headless plotting; summary records UTC window, input archive, AOI/grid/lookback settings, counts, nonzero cells and runtime. No live coverage or reception claimed.
 
 ## Deviations
 
+- No recorded captures were supplied. Tiny hand-authored AIS Stream-format envelopes are explicitly marked synthetic in `tests/fixtures/ais/README.md`; they do not claim live reception.
+- No edits outside the assigned area except this required task-file update. The pre-existing untracked `.venv` symlink was left untouched.
+
 ## Questions
+
+- None.
 
 ## Next
 
-Command center, after merge: `hk job start ais --restart --env AISSTREAM_KEY -- python -m maris.ais_logger` on the always-on machine; after one hour, `python -m maris.ais_logger --coverage` and look at the PNG.
+Command center, after merge, from the main checkout on the always-on machine:
+
+`hk job start ais --restart --env AISSTREAM_KEY -- python -m maris.ais_logger`
+
+Use the shared `MARIS_DATA=/home/jorobg/Coding/Maris/data` (also the default `data/` after merge). The live key belongs only in the command-center job environment; no live connection was made in this session.
+
+After one hour: `python -m maris.ais_logger --coverage` (optionally `--hours 1`); inspect `$MARIS_DATA/ais/coverage.png` and `coverage.summary.json`. The default window is 24 h. Empty cells show no received AIS, not proven absence of ships.
