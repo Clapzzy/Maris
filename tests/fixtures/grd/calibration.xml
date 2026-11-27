@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<calibration>
+  <adsHeader><polarisation>VV</polarisation><startTime>2026-11-20T03:47:29.259437</startTime></adsHeader>
+  <calibrationVectorList count="3">
+    <calibrationVector><line>0</line><pixel count="3">0 150 299</pixel><sigmaNought count="3">2 5 7.98</sigmaNought></calibrationVector>
+    <calibrationVector><line>100</line><pixel count="3">0 150 299</pixel><sigmaNought count="3">3 6 8.98</sigmaNought></calibrationVector>
+    <calibrationVector><line>199</line><pixel count="3">0 150 299</pixel><sigmaNought count="3">3.99 6.99 9.97</sigmaNought></calibrationVector>
+  </calibrationVectorList>
+</calibration>

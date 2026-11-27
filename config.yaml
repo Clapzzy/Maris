@@ -50,6 +50,19 @@ ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000
 
+grd:
+  resolution_m: 10
+  block_size: 512
+  gdal_cache_mb: 128
+  warp_memory_mb: 64
+  download_chunk_bytes: 1048576
+  connect_timeout_seconds: 30
+  read_timeout_seconds: 60
+  retry_attempts: 3
+  quicklook_max_pixels: 600
+  quicklook_vmin_db: -30
+  quicklook_vmax_db: 0
+
 ais_logger:
   endpoint: wss://stream.aisstream.io/v0/stream
   open_timeout_seconds: 60

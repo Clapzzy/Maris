@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='utf-8'?>
+<calibration>
+  <adsHeader>
+    <missionId>S1C</missionId>
+    <productType>GRD</productType>
+    <polarisation>VV</polarisation>
+    <mode>IW</mode>
+    <swath>IW</swath>
+    <startTime>2026-11-20T03:47:29.259437</startTime>
+    <stopTime>2026-11-20T03:47:54.257831</stopTime>
+    <absoluteOrbitNumber>10415</absoluteOrbitNumber>
+    <missionDataTakeId>85257</missionDataTakeId>
+    <imageNumber>001</imageNumber>
+  </adsHeader>
+  <calibrationInformation>
+    <absoluteCalibrationConstant>8.995000e-01</absoluteCalibrationConstant>
+  </calibrationInformation>
+  <calibrationVectorList count="2">
+    <calibrationVector>
+      <azimuthTime>2026-11-20T03:47:29.259437</azimuthTime>
+      <line>0</line>
+      <pixel count="3">0 40 80</pixel>
+      <sigmaNought count="3">6.300851e+02 6.298234e+02 6.295621e+02</sigmaNought>
+    </calibrationVector>
+    <calibrationVector>
+      <azimuthTime>2026-11-20T03:47:30.259437</azimuthTime>
+      <line>668</line>
+      <pixel count="3">0 40 80</pixel>
+      <sigmaNought count="3">6.300851e+02 6.298234e+02 6.295621e+02</sigmaNought>
+    </calibrationVector>
+  </calibrationVectorList>
+</calibration>
