@@ -2,6 +2,18 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+preprocess:
+  vv_db_range: [-25, 0]
+  vh_db_range: [-32, -5]
+  difference_db_range: [0, 30]  # VV dB minus VH dB, before clipping either band.
+  coast_buffer_m: 500
+  tile_size_px: 640
+  tile_overlap_px: 64
+  min_sea_fraction: 0.05
+  quicklook_max_px: 1000
+  land_download_url: https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip
+  download_timeout_seconds: 120
+
 context:
   placeholder_dir: data_sources
   map_width_inches: 12
