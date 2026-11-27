@@ -14,22 +14,20 @@ The live state the command center needs beyond `hk status` and the task files. U
 - `.env` has: AISSTREAM_KEY, LAB_TOKEN, SH_CLIENT_ID, SH_CLIENT_SECRET, CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY, GFW_TOKEN. All five services were checked working on 27 Nov 23:50.
 - Lab (Raya's CDSE account, Large): 4 CPU, 16 GB, no GPU, 132 GB scratch; see docs/lab.md. S3 keys are NOT on the lab (Martin has not decided whether to copy his keys to Raya's server); GRDs download on this PC (46 GB free).
 
-## Running at handover
+## Running at handover (01:15)
 
-- Job `ais` (AIS logger, since 27 Nov 23:40), ~138 ships/hour. Must never stop.
-- Job `grd-dev` (started 00:52, `--env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY`; `hk job start` takes `--env`, not `--secrets`): re-download + calibrate …040437…0FF7 with thermal-noise removal. The old outputs were kept as `no-tnr.sigma0.tif`, `no-tnr.grd.png` and `no-tnr.grd.summary.json` in the same run dir. Then inspect grd.png (tasks/004-grd-lab.inspect.md).
-- Codex `fix 021` (detached): merge main, resolve the maris/grd.py conflict and keep 004's thermal-noise removal. Then check, merge, migrate.
-- Codex `fix 010` (detached): 4 majors and 2 minors from Astra review 1127T225113-8bde17. Then check, merge (review already done).
-- Codex `implement 022` (detached): research on CASSINI winners → docs/research/cassini-winners.md (the founder asked at 00:55).
-- Codex `implement 013` (detached): accuracy module.
-- pipe-grd failed only on scene-id naming (`acquisition_time disagrees`), which 021 fixes; rerun after the migration.
+- Job `ais` (AIS logger, since 27 Nov 23:40), ~135 ships/hour. Must never stop.
+- Merged tonight: 010 risk (after Astra review and fix), 021 scene ids (migration run: 3 `.SAFE` run dirs moved), 022 winners research (docs/research/cassini-winners.md).
+- grd-dev finished: …0FF7 re-calibrated with thermal-noise removal; the old outputs are kept as `no-tnr.*` in the same run dir. grd.png still needs inspecting (tasks/004-grd-lab.inspect.md).
+- Jobs `pipe-0ff7`, `pipe-ba35`: preprocess → detect cfar → ais_lookup → match → risk on both dev scenes. Then /inspect. Matching will show everything dark (no AIS before 23:40): expected.
+- Codex `review 013` (accuracy, Astra, detached).
 
 ## Next, in order
 
-1. When 021 merges: run `python -m maris.scene_id --migrate`, then preprocess → detect (cfar) → ais_lookup → match on both dev scenes; inspect (/inspect). The dev scenes have no own AIS (recording began 23:40), so matching will show everything dark: that is expected, not a bug.
-2. Spawn `fix 003` with tasks/003-sh-fetch.inspect.md: Sentinel Hub has the data (Catalog API shows it under an id ending `_8B94_CO`), our Process request returns all no-data. Rerun job sh-dev2's command after the fix; quicklook must show the Varna–Balchik coast.
-3. Remaining tasks: 011 alerts, 013 accuracy, 014 YOLO kit (needs a probe on dataset links), 015 labelling round trip (needs D2), 017 ignore list, 018 batch runner, 020 demo mode. Task files for 011, 014, 015, 017, 018, 020 are not written yet.
-4. 009 increment 3 (EEZ download from geo.vliz.be) was approved in principle; respawn it with that host named.
+1. Inspect the two pipeline runs and the …0FF7 grd.png.
+2. Spawn `fix 003` with tasks/003-sh-fetch.inspect.md (Sentinel Hub Process returns all no-data; Catalog shows the scene under an id ending `_8B94_CO`).
+3. Write task files for 011 alerts, 014 YOLO kit (probe the dataset links first), 015 labelling (needs D2), 017 ignore list, 018 batch runner, 020 demo mode; respawn 009 increment 3 (EEZ from geo.vliz.be).
+4. For the founder: winners brief says SheerSea (11th, Italy national winner) already did SAR+AIS+OSINT pollution dossiers, so the pitch must not claim to be first and should position on cable/pipeline prioritisation. 12th pitch length and video/repo requirements are not verified.
 
 ## Scenes
 
