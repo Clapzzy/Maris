@@ -2,7 +2,7 @@
 
 **Title.** Sentinel Hub fetch of calibrated VV/VH for a hotspot at a scene time
 **Size.** S
-**Status.** merged 3da40e2d
+**Status.** fix: live HTTP 400
 **Area.** maris/fetch_s1.py, config.yaml (sentinelhub keys), requirements.txt, tests/test_fetch_s1.py, tests/fixtures/fetch_s1/
 **Secrets.** SH_CLIENT_ID, SH_CLIENT_SECRET
 
