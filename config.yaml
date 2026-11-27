@@ -2,6 +2,10 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+ais_lookup:
+  window_minutes: 30
+  footprint_buffer_m: 5000
+
 ais_logger:
   endpoint: wss://stream.aisstream.io/v0/stream
   open_timeout_seconds: 60
