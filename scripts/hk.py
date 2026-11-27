@@ -151,7 +151,8 @@ def worktree(task):
         WT_ROOT.mkdir(parents=True, exist_ok=True)
         exists = subprocess.run(['git', 'show-ref', '--verify', '--quiet', 'refs/heads/' + task], cwd=ROOT).returncode == 0
         git('worktree', 'add', *([str(wt), task] if exists else ['-b', task, str(wt), trunk]))
-        if (ROOT / 'data').exists() and not (wt / 'data').exists():
+        DATA.mkdir(parents=True, exist_ok=True)
+        if not (wt / 'data').exists():
             (wt / 'data').symlink_to(DATA)
         if (ROOT / '.venv').exists() and not (wt / '.venv').exists():
             (wt / '.venv').symlink_to(ROOT / '.venv')
@@ -163,7 +164,8 @@ def worktree(task):
 def checkpoint(wt, message):
     git('add', '-A', cwd=wt)
     staged = git('diff', '--cached', '--name-only', cwd=wt).splitlines()
-    bad = [p for p in staged if p == '.env' or p.startswith(('data/', '.hk/')) or p.endswith(('.pt', '.tif', '.zip', '.SAFE', '.nc'))]
+    bad = [p for p in staged if p in ('.env', '.venv', 'data', '.hk') or p.startswith(('data/', '.hk/', '.venv/'))
+           or p.endswith(('.pt', '.tif', '.zip', '.SAFE', '.nc'))]
     if bad:
         git('reset', '-q', cwd=wt)
         raise SystemExit('refused to commit: ' + ', '.join(bad[:5]))
