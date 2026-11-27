@@ -25,6 +25,18 @@ hotspots:
   bg_ro_coast: [27.6, 42.0, 29.9, 45.2]
   poti: [40.6, 41.7, 41.8, 42.5]
 
+sentinelhub:
+  base_url: https://sh.dataspace.copernicus.eu
+  token_url: https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token
+  resolution_m: 10
+  max_tile_pixels: 2500
+  max_requests: 40
+  timeout_seconds: 120
+  no_data_value: -9999
+  dem_instance: COPERNICUS_30
+  quicklook_max_pixels: 800
+  quicklook_db_range: [-25, 0]
+
 scenes:
   endpoint: https://catalogue.dataspace.copernicus.eu/odata/v1/Products
   page_size: 100

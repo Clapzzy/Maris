@@ -1,0 +1,445 @@
+"""Fetch a scene's linear VV/VH sigma0 from CDSE; cache every Process response."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener
+
+import numpy as np
+from PIL import Image, PngImagePlugin
+from pyproj import Geod
+import rasterio
+from rasterio.io import MemoryFile
+from rasterio.transform import from_bounds
+from rasterio.windows import Window, bounds as window_bounds
+import yaml
+
+from maris.scenes import NoRedirect, iso, utc, validate_box
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE_URL = "https://sh.dataspace.copernicus.eu"
+TOKEN_URL = "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
+PRODUCT = re.compile(
+    r"S1[ABCD]_IW_GRDH_1SDV_(\d{8}T\d{6})_(\d{8}T\d{6})_"
+    r"\d{6}_[0-9A-F]{6}_[0-9A-F]{4}(?:\.SAFE)?"
+)
+
+
+def load_config(path):
+    config = yaml.safe_load(Path(path).read_text())
+    settings = config["sentinelhub"]
+    if settings["base_url"] != BASE_URL or settings["token_url"] != TOKEN_URL:
+        raise ValueError("Sentinel Hub endpoints must be the CDSE endpoints")
+    for key, limit in (("max_tile_pixels", 2500), ("max_requests", 40)):
+        if type(settings[key]) is not int or not 1 <= settings[key] <= limit:
+            raise ValueError(f"sentinelhub.{key} must be between 1 and {limit}")
+    if settings["resolution_m"] != 10:
+        raise ValueError("sentinelhub.resolution_m must be 10")
+    for key in ("timeout_seconds", "quicklook_max_pixels"):
+        if type(settings[key]) is not int or settings[key] <= 0:
+            raise ValueError(f"invalid sentinelhub.{key}")
+    if not math.isfinite(settings["no_data_value"]) or settings["no_data_value"] >= 0:
+        raise ValueError("sentinelhub.no_data_value must be a finite negative number")
+    low, high = settings["quicklook_db_range"]
+    if not all(math.isfinite(v) for v in (low, high)) or low >= high:
+        raise ValueError("invalid sentinelhub.quicklook_db_range")
+    if settings["dem_instance"] != "COPERNICUS_30":
+        raise ValueError("sentinelhub.dem_instance must be COPERNICUS_30")
+    return config
+
+
+def resolve_scene(data_dir, product, explicit_time=None):
+    """Use exact catalogue times, or the official product's encoded interval."""
+    match = PRODUCT.fullmatch(product)
+    if not match:
+        raise ValueError("--scene must be an official Sentinel-1 IW GRDH dual-VV/VH product name")
+    encoded = [datetime.strptime(v, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+               for v in match.groups()]
+    if encoded[0] >= encoded[1]:
+        raise ValueError("product acquisition interval is invalid")
+    catalogue = Path(data_dir) / "scenes.json"
+    records = json.loads(catalogue.read_text()) if catalogue.exists() else []
+    matches = [s for s in records if s["product_name"].removesuffix(".SAFE") ==
+               product.removesuffix(".SAFE")]
+    if len(matches) > 1:
+        raise ValueError("scene has duplicate catalogue records")
+    if matches:
+        start, stop = (utc(matches[0][key]) for key in ("start_time", "stop_time"))
+        if [v.replace(microsecond=0) for v in (start, stop)] != encoded or start >= stop:
+            raise ValueError("catalogue acquisition times disagree with product name")
+        source = str(catalogue)
+    else:
+        start, stop = encoded
+        source = "product_name"
+    if explicit_time is not None:
+        value = utc(explicit_time)
+        if not start <= value <= stop:
+            raise ValueError("--time must fall within the named scene's acquisition interval")
+    return {"product_name": product, "start_time": iso(start), "stop_time": iso(stop),
+            "acquisition_time_utc": iso(start + (stop - start) / 2), "source": source}
+
+
+@dataclass(frozen=True)
+class Grid:
+    bbox: tuple
+    width: int
+    height: int
+    resolution_degrees: tuple
+
+    @property
+    def transform(self):
+        return from_bounds(*self.bbox, self.width, self.height)
+
+    @property
+    def size(self):
+        return [self.width, self.height]
+
+
+def make_grid(bbox, resolution_m):
+    validate_box(bbox)
+    west, south, east, north = bbox
+    if south <= -90 or north >= 90:
+        raise ValueError("10 m geographic grids cannot include the poles")
+    # WGS84 spherical approximation at the box centre; ceil keeps pixels <=10 m.
+    metres_per_degree = math.pi * Geod(ellps="WGS84").a / 180
+    dy = resolution_m / metres_per_degree
+    dx = dy / math.cos(math.radians((south + north) / 2))
+    return Grid(tuple(bbox), math.ceil((east - west) / dx),
+                math.ceil((north - south) / dy), (dx, dy))
+
+
+def split_grid(grid, limit):
+    """North-west first, integer windows on one shared grid: no gaps/overlaps."""
+    for row in range(0, grid.height, limit):
+        for col in range(0, grid.width, limit):
+            window = Window(col, row, min(limit, grid.width - col),
+                            min(limit, grid.height - row))
+            yield window, window_bounds(window, grid.transform)
+
+
+def request_payload(scene, bbox, width, height, settings):
+    nodata = settings["no_data_value"]
+    evalscript = """//VERSION=3
+function setup() {
+  return {input: [{bands: ["VV", "VH", "dataMask"], units: ["LINEAR", "LINEAR", "DN"]}],
+          output: {bands: 2, sampleType: "FLOAT32", nodataValue: NODATA}};
+}
+function evaluatePixel(s) { return s.dataMask ? [s.VV, s.VH] : [NODATA, NODATA]; }
+""".replace("NODATA", json.dumps(nodata))
+    return {
+        "input": {
+            "bounds": {"bbox": list(bbox),
+                       "properties": {"crs": "http://www.opengis.net/def/crs/EPSG/0/4326"}},
+            "data": [{"type": "sentinel-1-grd", "dataFilter": {
+                "timeRange": {"from": scene["start_time"], "to": scene["stop_time"]},
+                "acquisitionMode": "IW", "polarization": "DV", "resolution": "HIGH",
+            }, "processing": {"backCoeff": "SIGMA0_ELLIPSOID", "orthorectify": True,
+                              "demInstance": settings["dem_instance"]}}],
+        },
+        "output": {"width": int(width), "height": int(height),
+                   "responses": [{"identifier": "default", "format": {"type": "image/tiff"}}]},
+        "evalscript": evalscript,
+    }
+
+
+def request_hash(payload):
+    canonical = json.dumps({"url": BASE_URL + "/api/v1/process", "body": payload},
+                           sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def validate_tiff(content, payload):
+    """Reject error bodies, wrong grids and corrupt responses before caching."""
+    expected = payload["output"]
+    transform = from_bounds(*payload["input"]["bounds"]["bbox"],
+                            expected["width"], expected["height"])
+    with MemoryFile(content) as memory, memory.open() as image:
+        if (image.count != 2 or list(image.dtypes) != ["float32", "float32"] or
+                (image.width, image.height) != (expected["width"], expected["height"]) or
+                image.crs != rasterio.crs.CRS.from_epsg(4326) or
+                not image.transform.almost_equals(transform, precision=1e-10)):
+            raise ValueError("Process TIFF does not match the requested VV/VH grid")
+        image.read()  # Decode now, so truncated compressed tiles never enter the cache.
+
+
+def post_process(payload, settings, session):
+    try:
+        headers = session.session_headers
+    except Exception:
+        raise ValueError("CDSE token refresh failed; check credentials and connectivity") from None
+    request = Request(settings["base_url"] + "/api/v1/process",
+                      data=json.dumps(payload, allow_nan=False).encode(),
+                      headers={**headers, "Content-Type": "application/json",
+                               "Accept": "image/tiff"}, method="POST")
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=settings["timeout_seconds"]) as response:
+            return response.read(), dict(response.headers)
+    except HTTPError as error:
+        raise ValueError(f"CDSE Process API HTTP {error.code}; response not cached") from None
+    except URLError:
+        raise ValueError("CDSE Process API connection failed; response not cached") from None
+
+
+class ProcessClient:
+    """Authenticate lazily through sentinelhub, only for validated cache misses."""
+
+    def __init__(self, settings, cache_dir):
+        self.settings, self.cache_dir = settings, Path(cache_dir)
+        self.session = None
+        self.requests = 0
+        self.cache_hits = 0
+        self.processing_units = []
+        self.cache_files = []
+
+    def authenticate(self):
+        from sentinelhub import SHConfig, SentinelHubSession
+
+        if not all(os.environ.get(key) for key in ("SH_CLIENT_ID", "SH_CLIENT_SECRET")):
+            raise ValueError("SH_CLIENT_ID and SH_CLIENT_SECRET are required for uncached requests")
+        # Never read .env or a user profile; secrets go straight into the SDK.
+        config = SHConfig(use_defaults=True,
+                          sh_client_id=os.environ["SH_CLIENT_ID"],
+                          sh_client_secret=os.environ["SH_CLIENT_SECRET"],
+                          sh_base_url=self.settings["base_url"],
+                          sh_token_url=self.settings["token_url"],
+                          download_timeout_seconds=self.settings["timeout_seconds"],
+                          max_download_attempts=1)
+        try:
+            return SentinelHubSession(config=config)
+        except Exception:
+            raise ValueError("CDSE authentication failed; check SH_CLIENT_ID and SH_CLIENT_SECRET") from None
+
+    def get(self, payload):
+        digest = request_hash(payload)
+        directory = self.cache_dir / digest
+        tiff_path = directory / "response.tif"
+        if directory.exists():
+            content = tiff_path.read_bytes()
+            validate_tiff(content, payload)
+            self.cache_hits += 1
+        else:
+            if self.session is None:
+                self.session = self.authenticate()
+            self.requests += 1
+            content, headers = post_process(payload, self.settings, self.session)
+            validate_tiff(content, payload)
+            units = next((value for key, value in headers.items()
+                          if key.lower() == "x-processingunits-spent"), None)
+            if units is not None:
+                try:
+                    units = float(units)
+                    if not math.isfinite(units) or units < 0:
+                        units = None
+                except (ValueError, TypeError):
+                    units = None
+            self.processing_units.append(units)
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            # Publish one complete directory. Raw responses are never overwritten.
+            with tempfile.TemporaryDirectory(prefix=".response-", dir=self.cache_dir) as temporary:
+                staged = Path(temporary) / digest
+                staged.mkdir()
+                (staged / "response.tif").write_bytes(content)
+                (staged / "request.json").write_text(json.dumps(payload, indent=2) + "\n")
+                (staged / "response.json").write_text(json.dumps({
+                    "processing_units": units, "sha256": hashlib.sha256(content).hexdigest(),
+                    "received_at": iso(datetime.now(timezone.utc)),
+                }, indent=2) + "\n")
+                try:
+                    staged.rename(directory)
+                except FileExistsError:
+                    if tiff_path.read_bytes() != content:
+                        raise ValueError("conflicting immutable cached response") from None
+        self.cache_files.append(str(tiff_path))
+        return content
+
+
+def plan_requests(scene, grid, settings, force=False):
+    count = math.ceil(grid.width / settings["max_tile_pixels"]) * math.ceil(
+        grid.height / settings["max_tile_pixels"])
+    print(f"Estimated Process requests: {count}; budget: {settings['max_requests']}", flush=True)
+    if count > settings["max_requests"] and not force:
+        raise ValueError(f"estimated {count} requests exceeds budget {settings['max_requests']}; "
+                         "use a smaller --bbox or --force")
+    return [(window, request_payload(scene, bbox, window.width, window.height, settings))
+            for window, bbox in split_grid(grid, settings["max_tile_pixels"])]
+
+
+OUTPUTS = ("sigma0.tif", "fetch.summary.json", "fetch.png")
+
+
+def output_identity(scene, grid, settings):
+    return {"product_name": scene["product_name"], "scene_id": scene["product_name"],
+            "acquisition_time_utc": scene["acquisition_time_utc"],
+            "start_time": scene["start_time"], "stop_time": scene["stop_time"],
+            "bbox": list(grid.bbox), "size": grid.size, "thresholds": dict(settings)}
+
+
+def check_existing(directory, identity):
+    """A complete identical rerun is read-only; partial/different runs are refused."""
+    present = [name for name in OUTPUTS if (directory / name).exists() or
+               (directory / name).is_symlink()]
+    if not present:
+        return None
+    if len(present) != len(OUTPUTS) or any((directory / name).is_symlink() for name in OUTPUTS):
+        raise FileExistsError("refusing to overwrite partial or linked fetch outputs; "
+                              "preserve them or choose another MARIS_DATA")
+    summary = json.loads((directory / "fetch.summary.json").read_text())
+    if any(summary.get(key) != value for key, value in identity.items()):
+        raise FileExistsError("refusing to overwrite fetch outputs with different scene/grid/settings")
+    with rasterio.open(directory / "sigma0.tif") as image:
+        if (image.tags().get("product_name") != identity["product_name"] or
+                image.tags().get("acquisition_time_utc") != identity["acquisition_time_utc"] or
+                image.count != 2 or image.dtypes != ("float32", "float32") or
+                image.crs != rasterio.crs.CRS.from_epsg(4326) or
+                [image.width, image.height] != identity["size"] or
+                not image.transform.almost_equals(from_bounds(*identity["bbox"], *identity["size"]),
+                                                  precision=1e-10) or
+                image.nodata is None or not math.isnan(image.nodata)):
+            raise ValueError("existing sigma0.tif disagrees with its fetch summary")
+    with Image.open(directory / "fetch.png") as preview:
+        preview.verify()
+    return summary
+
+
+def write_quicklook(tiff, target, scene, settings):
+    with rasterio.open(tiff) as image:
+        scale = min(1, settings["quicklook_max_pixels"] / max(image.width, image.height))
+        height, width = max(1, round(image.height * scale)), max(1, round(image.width * scale))
+        vv = image.read(1, out_shape=(height, width), masked=True).filled(np.nan)
+    low, high = settings["quicklook_db_range"]
+    valid = np.isfinite(vv) & (vv > 0)
+    grey = np.zeros(vv.shape, dtype="uint8")
+    grey[valid] = np.rint(255 * np.clip((10 * np.log10(vv[valid]) - low) / (high - low), 0, 1)).astype("uint8")
+    # Alpha distinguishes missing radar data from valid dark pixels.
+    preview = Image.fromarray(np.stack((grey, valid.astype("uint8") * 255), axis=-1))
+    info = PngImagePlugin.PngInfo()
+    for key in ("product_name", "acquisition_time_utc", "start_time", "stop_time"):
+        info.add_text(key, scene[key])
+    info.add_text("description", f"VV sigma0; fixed {low}..{high} dB; transparent where missing or zero")
+    preview.save(target, pnginfo=info)
+
+
+def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time=None,
+                hotspot=None, force=False):
+    started = time.monotonic()
+    data_dir = Path(data_dir)
+    scene = resolve_scene(data_dir, product, explicit_time)
+    grid = make_grid(bbox, settings["resolution_m"])
+    identity = output_identity(scene, grid, settings)
+    directory = data_dir / "runs" / product
+    existing = check_existing(directory, identity)
+    if existing is not None:
+        print("Identical fetch outputs already exist; no network requests or writes", flush=True)
+        return existing
+    # The budget is checked before authentication, output creation or any API call.
+    plan = plan_requests(scene, grid, settings, force)
+    client = ProcessClient(settings, data_dir / "raw" / "sh")
+    directory.mkdir(parents=True, exist_ok=True)
+    published = []
+    with tempfile.TemporaryDirectory(prefix=".fetch-", dir=directory) as temporary:
+        stage = Path(temporary)
+        valid_counts = [0, 0]
+        with rasterio.open(stage / "sigma0.tif", "w", driver="GTiff", width=grid.width,
+                           height=grid.height, count=2, dtype="float32", crs="EPSG:4326",
+                           transform=grid.transform, nodata=np.nan, tiled=True,
+                           compress="deflate", predictor=3, BIGTIFF="IF_SAFER") as mosaic:
+            mosaic.descriptions = ("VV", "VH")
+            mosaic.update_tags(product_name=product, scene_id=product,
+                               acquisition_time_utc=scene["acquisition_time_utc"],
+                               start_time=scene["start_time"], stop_time=scene["stop_time"],
+                               backscatter="sigma0_ellipsoid", units="linear",
+                               resolution_m=settings["resolution_m"], scene_source=scene["source"])
+            for band, name in enumerate(("VV", "VH"), 1):
+                mosaic.update_tags(band, polarization=name, units="linear sigma0")
+            for index, (window, payload) in enumerate(plan, 1):
+                content = client.get(payload)
+                with MemoryFile(content) as memory, memory.open() as image:
+                    pixels = image.read(masked=True).filled(np.nan)
+                # Also handle services omitting the nodata tag despite the evalscript.
+                pixels[pixels == settings["no_data_value"]] = np.nan
+                if np.any(np.isinf(pixels)) or np.any(pixels[np.isfinite(pixels)] < 0):
+                    raise ValueError("Process TIFF contains invalid linear sigma0 values")
+                mosaic.write(pixels, window=window)
+                for band in range(2):
+                    valid_counts[band] += int(np.isfinite(pixels[band]).sum())
+                print(f"Tile {index}/{len(plan)}; Process requests={client.requests}; "
+                      f"cache hits={client.cache_hits}", flush=True)
+        write_quicklook(stage / "sigma0.tif", stage / "fetch.png", scene, settings)
+        known_units = [value for value in client.processing_units if value is not None]
+        summary = {
+            **identity, "scene_source": scene["source"], "hotspot": hotspot,
+            "bands": ["VV", "VH"], "dtype": "float32", "crs": "EPSG:4326",
+            "backscatter": "sigma0_ellipsoid", "units": "linear", "nodata": "NaN",
+            "resolution_degrees_requested": list(grid.resolution_degrees),
+            "resolution_degrees_actual": [grid.transform.a, -grid.transform.e],
+            "resolution_method": "10 m / WGS84 equatorial metres-per-degree; longitude / cos(box-centre latitude); ceil dimensions",
+            "requests_estimated": len(plan), "requests_made": client.requests,
+            "request_count_definition": "Process API POSTs only; excludes OAuth token requests",
+            "cache_hits": client.cache_hits, "request_hashes": [request_hash(p) for _, p in plan],
+            "processing_units_reported": sum(known_units) if known_units else None,
+            "processing_units_requests_reported": len(known_units),
+            "processing_units_complete": len(known_units) == client.requests,
+            "processing_units_this_run": (sum(known_units) if len(known_units) == client.requests else None),
+            "valid_pixel_counts": dict(zip(("VV", "VH"), valid_counts)),
+            "total_pixels": grid.width * grid.height,
+            "inputs": {"config": str(config_path), "scene": scene["source"],
+                       "cached_responses": client.cache_files},
+            "outputs": list(OUTPUTS), "force": force,
+            "generated_at": iso(datetime.now(timezone.utc)),
+            "runtime_seconds": round(time.monotonic() - started, 3),
+        }
+        (stage / "fetch.summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+        try:
+            for name in OUTPUTS:
+                target = directory / name
+                os.link(stage / name, target)
+                published.append(target)
+        except OSError:
+            for target in published:
+                target.unlink()
+            raise
+    return summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scene", required=True, help="official Sentinel-1 product name")
+    region = parser.add_mutually_exclusive_group(required=True)
+    region.add_argument("--hotspot", help="hotspot key from config.yaml")
+    region.add_argument("--bbox", nargs=4, type=float, metavar=("W", "S", "E", "N"))
+    parser.add_argument("--time", help="timezone-aware ISO time inside the scene (with --bbox)")
+    parser.add_argument("--force", action="store_true", help="allow more than the configured Process request budget")
+    parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
+    args = parser.parse_args(argv)
+    if args.bbox is not None and args.time is None:
+        parser.error("--bbox requires --time ISO inside the named scene")
+    if args.time is not None and args.bbox is None:
+        parser.error("--time requires --bbox")
+    try:
+        config = load_config(args.config)
+        if args.hotspot is not None and args.hotspot not in config["hotspots"]:
+            raise ValueError(f"unknown hotspot: {args.hotspot}")
+        bbox = config["hotspots"][args.hotspot] if args.hotspot is not None else args.bbox
+        data_dir = Path(os.environ.get("MARIS_DATA", ROOT / "data"))
+        summary = fetch_scene(data_dir, args.scene, bbox, config["sentinelhub"], args.config,
+                              explicit_time=args.time, hotspot=args.hotspot, force=args.force)
+    except (OSError, ValueError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
+        parser.error(str(error))
+    print(f"Fetched {summary['product_name']}; size={summary['size']}; "
+          f"output={data_dir / 'runs' / args.scene / 'sigma0.tif'}")
+
+
+if __name__ == "__main__":
+    main()

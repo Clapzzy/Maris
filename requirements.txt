@@ -11,3 +11,7 @@ Pillow==13.0.0
 pyarrow==26.0.1
 shapely==2.1.2
 pyproj==3.7.2
+sentinelhub==3.11.3
+numpy==2.5.5
+rasterio==1.5.0
+Pillow==13.0.0

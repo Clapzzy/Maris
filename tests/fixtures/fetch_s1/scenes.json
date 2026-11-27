@@ -1,0 +1,12 @@
+[
+  {
+    "product_name": "S1D_IW_GRDH_1SDV_20261125T155129_20261125T155154_005626_00ACA7_80F6.SAFE",
+    "start_time": "2026-11-25T15:51:29.422289Z",
+    "stop_time": "2026-11-25T15:51:54.420527Z",
+    "relative_orbit": 160,
+    "hotspots": [
+      "bg_ro_coast"
+    ],
+    "in_ais_window": false
+  }
+]
