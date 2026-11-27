@@ -236,7 +236,7 @@ def cmd_spawn(a):
         prompt = (ROOT / 'scripts/prompts' / (a.role + '.md')).read_text().format_map(values)
         (run_dir / 'prompt.md').write_text(prompt)
         secrets = [s for s in (a.secrets or '').split(',') if s]
-        writable = [str(scratch), str(run_dir), str(DATA)]
+        writable = [str(scratch), str(run_dir), str(DATA), str(ROOT / '.venv')]   # sessions may pip install into the shared venv
         cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache'))
         writable += [str(cache / 'pip'), str(cache / 'uv')]
         command = [CODEX, 'exec', '--json', '-m', role['model'], '-c', 'model_reasoning_effort=' + role['effort'],
