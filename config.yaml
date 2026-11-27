@@ -62,6 +62,26 @@ ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000
 
+match:
+  max_distance_m: 2000
+  port_radius_m: 1000
+  small_length_m: 25
+  spoof_min_length_m: 50
+  spoof_radius_m: 20000
+  quicklook_width_inches: 10
+  quicklook_height_inches: 6
+  quicklook_dpi: 100
+  marker_size: 30
+  colours:
+    matched: '#2ca02c'
+    dark: '#d62728'
+    ais_only_small: '#17becf'
+    suspected_spoofing: '#9467bd'
+    ais_only: '#ff7f0e'
+    ignored: '#7f7f7f'
+    port: '#bcbd22'
+    unmatched_radar: '#e377c2'
+
 grd:
   resolution_m: 10
   block_size: 512

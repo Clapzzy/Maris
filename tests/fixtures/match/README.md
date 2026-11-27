@@ -1,0 +1,29 @@
+# Hand-placed matching fixtures
+
+All positions in cases.json are distances east from (0 E, 0 N), in km.
+On the mean-radius sphere R=6,371,008.8 m, one equatorial degree is
+111.195080233533 km (2*pi*R / 360 / 1000). Tests convert these positions to
+longitude; expected pairings and labels are specified here, not inferred by
+running the matcher. No live data or learned labels are used.
+
+Categories: the 0-km radar pairs with the 0.5-km AIS (500 m). The 100-km
+radar is silent; an 80-m AIS at 110 km is 10 km away and is suspected spoofing.
+The 200-km radar is 500 m from a port; the 300-km radar is 400 m inside an
+ignore feature's 500-m radius. Other AIS lengths are 24 m, unknown, 30 m,
+80 m far from any radar, and the strict 25/50-m boundaries.
+
+Competition: two radars at 0 and 1 km compete for AIS at 0.9 km; the 1-km
+radar wins (100 m vs 900 m). The loser remains unmatched_radar because an
+AIS report is nearby, so the task's no-AIS-within-2-km dark predicate is false.
+
+Global: radar [0, 1] km and AIS [0.9, 2] km have costs [[900, 2000],
+[100, 1000]] m. Hungarian must choose 900+1000=1900 m, rather than the
+greedy closest-first 100+2000=2100 m.
+
+Outside gate: 2.1 km is greater than the inclusive 2-km pairing threshold;
+the radar is dark, and the 100-m AIS is suspected spoofing (within 20 km).
+
+Pairing uses minimum total distance across the rectangular matrix, followed
+by rejection above 2 km. Context is applied to unpaired radar only, with
+ignore before port. Spoofing searches all unpaired radar, including context
+exclusions, as specified by the task; it is a heuristic, not proof of spoofing.

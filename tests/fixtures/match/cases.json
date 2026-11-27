@@ -1,0 +1,27 @@
+{
+  "categories": {
+    "radar": [["match", 0], ["silent", 100], ["harbour", 200], ["platform", 300]],
+    "ais": [[271000001, 0.5, 100], [271000002, 400, 24], [271000003, 500, null],
+            [271000004, 110, 80], [271000005, 600, 30], [271000006, 700, 80],
+            [271000007, 800, 25], [271000008, 900, 50]],
+    "ports": [[200.5, null]],
+    "ignore": [[300.4, 500]],
+    "expected": {"match": "matched", "silent": "dark", "harbour": "port", "platform": "ignored",
+                 "ais-271000002": "ais_only_small", "ais-271000003": "ais_only_small",
+                 "ais-271000004": "suspected_spoofing", "ais-271000005": "ais_only",
+                 "ais-271000006": "ais_only", "ais-271000007": "ais_only", "ais-271000008": "ais_only"}
+  },
+  "competition": {
+    "radar": [["farther", 0], ["closer", 1]], "ais": [[271000001, 0.9, 100]],
+    "expected": {"farther": "unmatched_radar", "closer": "matched"}
+  },
+  "global": {
+    "radar": [["first", 0], ["second", 1]],
+    "ais": [[271000001, 0.9, 100], [271000002, 2, 100]],
+    "expected": {"first": "matched", "second": "matched"}
+  },
+  "outside_gate": {
+    "radar": [["outside", 0]], "ais": [[271000001, 2.1, 100]],
+    "expected": {"outside": "dark", "ais-271000001": "suspected_spoofing"}
+  }
+}

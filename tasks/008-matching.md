@@ -2,7 +2,7 @@
 
 **Title.** Match radar ships to AIS: matched, dark, AIS-only small, suspected spoofing
 **Size.** S
-**Status.** ready (scipy installed)
+**Status.** merged 05f471e1
 **Area.** maris/match.py, config.yaml (match keys), tests/test_match.py, tests/fixtures/match/
 **Secrets.** none
 
@@ -28,20 +28,31 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Receipts
 
-- `python -c 'import sys; print(sys.executable); import scipy; print(scipy.__version__)'` — exit 1: `ModuleNotFoundError: No module named 'scipy'`; interpreter is the shared `/home/jorobg/Coding/Maris/.venv/bin/python`.
-- Checked local pip wheel/HTTP caches and standard system package locations: no scipy wheel or installation found.
-- `python -m pip install --no-index scipy` — exit 1: no matching distribution available offline.
-- No increments completed; `make check` has not run. No implementation or shared data changed; no network requests made.
+- Previous blocked attempt: scipy import and `python -m pip install --no-index scipy` both exited 1; no local wheel was available and no increments or checks ran then.
+- Resumed: `python -c 'import scipy; print(scipy.__version__)'` — exit 0; installed version 1.18.1 pinned in requirements.txt. No install/network request needed.
+- Increment 1 `make check` — exit 0; compileall succeeded; 266 tests passed (11.20 s). Hand-placed fixtures cover all requested categories, Hungarian global minimum and competition, 2.1 km rejection, strict length boundaries, empty inputs, spherical distances, context precedence/MultiPoint, configuration and invalid inputs.
+- Increment 2 initial focused `python -B -m pytest -q -x tests/test_match.py` — exit 1; 42 passed, one failed. Subsecond test helper accidentally retained an old byte-key Parquet timestamp alongside a new string key. Corrected the helper to replace the byte key; production provenance validation correctly rejected the inconsistent fixture.
+- Increment 2 final focused `python -B -m pytest -q -x tests/test_match.py` — exit 0; 59 passed (4.51 s). Actual task-007 Parquet schema, subprocess CLI/readback, all category counts and PNG colours, unknown lengths, threshold boundaries, optional/missing/placeholder context, empty inputs, scene/time provenance, malformed/missing inputs, existing outputs/dangling symlinks and publication-race rollback are exercised.
+- Increment 2 `make check` — exit 0; compileall succeeded; 300 tests passed (13.03 s). Existing Rasterio/NumPy deprecation warnings remain; no warnings originated in matching tests.
+- Visually inspected fixture `match.png`: title/time, per-category legend/counts, longitude/latitude axes and placeholder-context note are readable. All fixtures remain below 1 MB; fixture tests establish behaviour, not real-world precision/recall.
+- No external requests, credentials, live AIS/catalogue queries, shared production-data writes, servers, background jobs, commits or pushes.
 
 ## Deviations
 
-- None implemented. A scipy pin in `requirements.txt` will be needed as a mechanical dependency edit once the package is available.
+- Mechanical shared edit: requirements.txt pins the installed scipy==1.18.1.
+- Added `unmatched_radar` for one-to-one competition: an unpaired radar detection with AIS within 2 km does not meet the explicit dark predicate. Preserve its nearest AIS MMSI/distance. Pairing precedes context; unpaired context detections use ignore before port. Spoofing searches all unpaired radar, including context detections, per acceptance wording.
+- Preserve both upstream time conventions: `acquisition_time`/`acquisition_end` are detection/product start/end; `acquisition_time_utc` is the AIS target. AIS rows must agree with Parquet metadata, and the target must lie inside the product's acquisition interval, allowing finer-precision catalogue midpoints. All outputs carry these fields and the product name.
+- Existing outputs are refused, including dangling symlinks. Stage complete artifacts, publish by exclusive hard links with the summary last, and roll back only files published by this attempt if a destination appears concurrently. No implementation files outside the assigned area changed; this task file and requirements.txt are the only additional edits.
 
 ## Questions
 
-- May this task access `pypi.org` and `files.pythonhosted.org` solely to install scipy into the shared `.venv`, with a budget of 5 HTTP requests and no dependency downloads? Recommended: yes; use `--no-deps --only-binary=:all:`, then pin the installed version in `requirements.txt`. Alternatively, have the command center supply a compatible scipy wheel locally. AGENTS.md rule 13 permits only hosts named by the task; this task names none. Rule 7 requires recording the question and stopping when an unavailable external service is needed. The acceptance criterion explicitly requires scipy's `linear_sum_assignment`, so a replacement algorithm would change the task.
+- None blocking. Dependency blocker resolved by command center: scipy 1.18.1 is installed; no download is needed.
+- Recommendation: inspect real context provenance and AIS coverage on the first prepared scene before using category counts in a pitch. No labelled accuracy evaluation was requested or claimed.
 
 ## Next
 
-- After host authorization, run `python -m pip install --no-deps --only-binary=:all: scipy`, pin its resolved version, then resume Approach step 1. If a wheel is supplied instead, install that local wheel with `--no-index --no-deps` and resume.
-- Two increments remain. Run `make check` after each; stop when increment 2 is green.
+- No implementation increments remain. Command center: after merging, set `SCENE_ID` to an official product name whose run already contains `detect.geojson` and task-007 `ais_at_scene.parquet`; optional task-009 context belongs under `$MARIS_DATA/context/`.
+
+`MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.match --scene "$SCENE_ID"`
+
+- Inspect `runs/$SCENE_ID/match.summary.json`, `match.png` and `match.geojson`. Matching uses the full dense distance matrix; large runs have not been benchmarked. Existing outputs are deliberately preserved/refused.
