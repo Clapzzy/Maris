@@ -226,6 +226,14 @@ def cmd_spawn(a):
         except BlockingIOError:
             sys.exit(f'{task} is locked by another launch')
         wt = worktree(task)
+        # Bring the task branch up to date with main (answers written there, merged neighbours).
+        if not git('status', '--porcelain', '--untracked-files=no', cwd=wt):
+            r = subprocess.run(['git', 'merge', '-q', '--no-edit', c['settings']['trunk']], cwd=wt, capture_output=True, text=True)
+            if r.returncode and union_resolve(wt):
+                git('commit', '-q', '--no-edit', cwd=wt)
+            elif r.returncode:
+                subprocess.run(['git', 'merge', '--abort'], cwd=wt)
+                print(f"warning: {task} conflicts with {c['settings']['trunk']}; the session starts from the branch as it is")
         ident = datetime.now(timezone.utc).strftime('%m%dT%H%M%S') + '-' + uuid.uuid4().hex[:6]
         run_dir = STATE / 'runs' / ident
         run_dir.mkdir(parents=True)
