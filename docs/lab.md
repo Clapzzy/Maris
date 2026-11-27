@@ -13,13 +13,16 @@ The hackathon's compute is the Copernicus Data Space Ecosystem JupyterLab at <ht
 
 Source: <https://documentation.dataspace.copernicus.eu/Applications/JupyterHub.html>
 
-## Not checked yet (run `hk lab doctor` and write the answers here)
+## Measured with `hk lab doctor` (27 Nov, 23:40, Large server on Raya's CDSE account)
 
-- CPUs / RAM / GPU of Large:
-- Is the EODATA archive mounted at `/eodata`? (If yes, Sentinel-1 GRDs can be read in place with no download.)
-- Free disk outside `mystorage/` (scratch for GRDs that are deleted after processing):
-- Preinstalled: numpy, rasterio, sentinelhub, openeo, SNAP `gpt`?
-- Network to aisstream.io, the GFW API, PyPI:
+- **4 CPUs** (cgroup quota; the host shows 32), **16 GiB RAM** limit, **no GPU**.
+- **No `/eodata` mount.** Scenes are downloaded over S3 (`eodata.dataspace.copernicus.eu` is reachable) or OData.
+- Disk: 132 GB free in the home directory outside `mystorage/` (scratch, wiped on restart); `mystorage/` 10 GB.
+- Kernels: `python3` has no science packages. **`geo`** (the `hk lab py` default) has numpy, scipy, rasterio, xarray, geopandas, shapely, pyproj, boto3 and scikit-learn (no sentinelhub, no torch). Conda envs: geo, openeo, sentinelhub. No SNAP `gpt`.
+- Network: PyPI, aisstream.io, the GFW API and the EODATA S3 endpoint are reachable.
+- CDSE resets connections to `/api/kernels`, so `hk lab` starts kernels through `/api/sessions`; the kernel websocket works.
+
+So the lab is not faster than a laptop at computing. It is good for downloading and storing whole GRDs next to the archive (132 GB scratch) and running CFAR or preprocessing on them, then bringing back small outputs.
 
 ## One-time setup (5 minutes, the founder)
 
