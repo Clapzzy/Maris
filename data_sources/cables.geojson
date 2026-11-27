@@ -1,0 +1,29 @@
+{
+  "type": "FeatureCollection",
+  "source": "placeholder",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            28.16,
+            43.4
+          ],
+          [
+            41.67,
+            42.15
+          ]
+        ]
+      },
+      "properties": {
+        "name": "Balchik–Poti",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "owner": null
+      }
+    }
+  ]
+}

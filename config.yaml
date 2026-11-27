@@ -2,6 +2,12 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+context:
+  placeholder_dir: data_sources
+  map_width_inches: 12
+  map_height_inches: 6
+  map_dpi: 100
+
 hotspots:
   bosphorus: [28.8, 41.0, 29.8, 41.6]
   bg_ro_coast: [27.6, 42.0, 29.9, 45.2]

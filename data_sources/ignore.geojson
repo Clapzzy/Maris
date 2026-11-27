@@ -1,0 +1,24 @@
+{
+  "type": "FeatureCollection",
+  "source": "placeholder",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.27,
+          43.18
+        ]
+      },
+      "properties": {
+        "name": "Galata (approximate)",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "kind": "platform",
+        "radius_m": 500
+      }
+    }
+  ]
+}

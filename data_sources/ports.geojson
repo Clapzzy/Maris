@@ -1,0 +1,142 @@
+{
+  "type": "FeatureCollection",
+  "source": "placeholder",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.92,
+          43.2
+        ]
+      },
+      "properties": {
+        "name": "Varna",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "BGR"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.48,
+          42.49
+        ]
+      },
+      "properties": {
+        "name": "Burgas",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "BGR"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.65,
+          44.16
+        ]
+      },
+      "properties": {
+        "name": "Constanta",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "ROU"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.98,
+          41.01
+        ]
+      },
+      "properties": {
+        "name": "Istanbul",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "TUR"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.73,
+          46.48
+        ]
+      },
+      "properties": {
+        "name": "Odesa",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "UKR"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.77,
+          44.72
+        ]
+      },
+      "properties": {
+        "name": "Novorossiysk",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "RUS"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          41.64,
+          41.65
+        ]
+      },
+      "properties": {
+        "name": "Batumi",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "GEO"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          41.67,
+          42.15
+        ]
+      },
+      "properties": {
+        "name": "Poti",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "country": "GEO"
+      }
+    }
+  ]
+}

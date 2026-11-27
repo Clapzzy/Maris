@@ -1,0 +1,1 @@
+{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "Fixture cable", "owner": "Fixture owner"}, "geometry": {"type": "LineString", "coordinates": [[28, 43], [29, 44]]}}]}

@@ -1,0 +1,412 @@
+"""Normalise static WGS84 context; see data_sources/README.md for input fields."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LAYERS = ("cables", "pipelines", "eez", "ports", "zones", "ignore")
+FORMATS = {".geojson", ".json", ".kml", ".kmz", ".gpx", ".csv"}
+GEOMETRIES = {
+    "cables": {"LineString", "MultiLineString"},
+    "pipelines": {"LineString", "MultiLineString"},
+    "eez": {"Polygon", "MultiPolygon"},
+    "ports": {"Point", "MultiPoint"},
+    "zones": {"Polygon", "MultiPolygon"},
+    "ignore": {"Point", "MultiPoint"},
+}
+
+
+def collection(features):
+    return {"type": "FeatureCollection", "features": features}
+
+
+def fields(properties):
+    return {str(key).lower(): value for key, value in properties.items()}
+
+
+def required(properties, key):
+    value = properties.get(key)
+    if value is None or not str(value).strip():
+        raise ValueError(f"missing {key}")
+    return str(value).strip()
+
+
+def flag(value):
+    if value in (None, "", False, "false", "False", "0", 0):
+        return False
+    if value in (True, "true", "True", "1", 1):
+        return True
+    raise ValueError(f"invalid boolean {value!r}")
+
+
+def position(value):
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        raise ValueError("expected longitude, latitude")
+    lon, lat = map(float, value[:2])
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        raise ValueError("coordinates must be finite WGS84 longitude, latitude")
+    return [lon, lat]
+
+
+def geometry(value):
+    """Validate coordinate nesting and ring closure, and discard elevation."""
+    if not isinstance(value, dict):
+        raise ValueError("missing geometry")
+    kind, coords = value.get("type"), value.get("coordinates")
+
+    def line(points, ring=False):
+        result = [position(point) for point in points]
+        if len(result) < (4 if ring else 2):
+            raise ValueError("too few coordinates")
+        if ring and result[0] != result[-1]:
+            raise ValueError("polygon ring must be closed")
+        return result
+
+    def polygon(rings):
+        if not rings:
+            raise ValueError("empty polygon")
+        return [line(ring, True) for ring in rings]
+
+    if not coords:
+        raise ValueError("empty geometry")
+    if kind == "Point":
+        result = position(coords)
+    elif kind == "MultiPoint":
+        result = [position(point) for point in coords]
+    elif kind == "LineString":
+        result = line(coords)
+    elif kind == "MultiLineString":
+        result = [line(points) for points in coords]
+    elif kind == "Polygon":
+        result = polygon(coords)
+    elif kind == "MultiPolygon":
+        result = [polygon(rings) for rings in coords]
+    else:
+        raise ValueError(f"unsupported geometry {kind}")
+    return {"type": kind, "coordinates": result}
+
+
+def normalise(feature, layer, filename):
+    properties = fields(feature.get("properties") or {})
+    shape = geometry(feature.get("geometry"))
+    if shape["type"] not in GEOMETRIES[layer]:
+        raise ValueError(f"{layer} does not accept {shape['type']}")
+    placeholder = flag(properties.get("placeholder")) or properties.get("source") == "placeholder"
+    result = {
+        "name": required(properties, "name"),
+        "source": "placeholder" if placeholder else filename,
+        "input_file": filename,
+        "placeholder": placeholder,
+        "approximate": flag(properties.get("approximate")) or placeholder,
+    }
+    if layer in ("cables", "pipelines"):
+        result["owner"] = properties.get("owner") or None
+    elif layer in ("ports", "eez"):
+        country = required(properties, "country").upper()
+        if len(country) != 3 or not country.isascii() or not country.isalpha():
+            raise ValueError("country must be an ISO3 code")
+        result["country"] = country
+    elif layer in ("zones", "ignore"):
+        kind = required(properties, "kind")
+        allowed = {"thin_ais", "war_affected"} if layer == "zones" else {"platform", "buoy", "wind"}
+        if kind not in allowed:
+            raise ValueError(f"invalid {layer} kind {kind!r}")
+        result["kind"] = kind
+        if layer == "ignore":
+            radius = float(required(properties, "radius_m"))
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("radius_m must be positive and finite")
+            result["radius_m"] = radius
+    return {"type": "Feature", "geometry": shape, "properties": result}
+
+
+def local_name(element):
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def xml_properties(element):
+    properties = {}
+    for child in element:
+        if local_name(child) in {"name", "country", "owner", "kind", "radius_m", "source",
+                                 "placeholder", "approximate"}:
+            properties[local_name(child)] = child.text
+    for child in element.iter():
+        if local_name(child) == "Data":
+            value = next((node.text for node in child if local_name(node) == "value"), None)
+            properties[child.attrib["name"]] = value
+        elif local_name(child) == "SimpleData":
+            properties[child.attrib["name"]] = child.text
+        elif local_name(child) == "extensions":
+            for node in child.iter():
+                if node is not child and len(node) == 0:
+                    properties[local_name(node)] = node.text
+    return properties
+
+
+def kml_geometry(element):
+    kind = local_name(element)
+    if kind == "MultiGeometry":
+        for child in element:
+            yield from kml_geometry(child)
+        return
+    if kind not in {"Point", "LineString", "Polygon"}:
+        return
+
+    def coordinates(node):
+        text = next((child.text for child in node.iter() if local_name(child) == "coordinates"), None)
+        if not text:
+            raise ValueError("missing KML coordinates")
+        return [list(map(float, item.split(",")[:2])) for item in text.split()]
+
+    if kind == "Polygon":
+        outer = [coordinates(node) for node in element if local_name(node) == "outerBoundaryIs"]
+        inner = [coordinates(node) for node in element if local_name(node) == "innerBoundaryIs"]
+        coords = outer + inner
+    else:
+        coords = coordinates(element)
+        if kind == "Point":
+            if len(coords) != 1:
+                raise ValueError("KML point needs one coordinate")
+            coords = coords[0]
+    yield {"type": kind, "coordinates": coords}
+
+
+def xml_features(data, suffix, layer):
+    root = ET.fromstring(data)
+    if local_name(root) != ("kml" if suffix == ".kml" else "gpx"):
+        raise ValueError(f"expected {suffix} root element")
+    if suffix == ".kml":
+        for placemark in root.iter():
+            if local_name(placemark) == "Placemark":
+                for child in placemark:
+                    for shape in kml_geometry(child):
+                        yield {"properties": xml_properties(placemark), "geometry": shape}
+        return
+    for node in root.iter():
+        kind = local_name(node)
+        if kind == "wpt":
+            yield {"properties": xml_properties(node), "geometry": {
+                "type": "Point", "coordinates": [node.attrib["lon"], node.attrib["lat"]]}}
+        elif kind in {"rte", "trk"}:
+            groups = [node] if kind == "rte" else [c for c in node if local_name(c) == "trkseg"]
+            for group in groups:
+                coords = [[point.attrib["lon"], point.attrib["lat"]] for point in group
+                          if local_name(point) in {"rtept", "trkpt"}]
+                shape = {"type": "LineString", "coordinates": coords}
+                if layer in {"zones", "eez"}:
+                    shape = {"type": "Polygon", "coordinates": [coords]}
+                yield {"properties": xml_properties(node), "geometry": shape}
+
+
+def csv_features(path, layer):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = [fields(row) for row in csv.DictReader(stream)]
+    if layer in {"ports", "ignore"}:
+        for row in rows:
+            yield {"properties": row, "geometry": {"type": "Point", "coordinates": [
+                required(row, "lon"), required(row, "lat")]}}
+        return
+    groups = {}
+    for row in rows:
+        groups.setdefault(required(row, "name"), []).append(row)
+    for rows in groups.values():
+        metadata = [{key: value for key, value in row.items() if key not in {"lon", "lat"}}
+                    for row in rows]
+        if any(value != metadata[0] for value in metadata):
+            raise ValueError("CSV vertices of one name must have identical metadata")
+        coords = [[required(row, "lon"), required(row, "lat")] for row in rows]
+        shape = {"type": "LineString", "coordinates": coords}
+        if layer in {"zones", "eez"}:
+            shape = {"type": "Polygon", "coordinates": [coords]}
+        yield {"properties": rows[0], "geometry": shape}
+
+
+def load_layer(path, layer):
+    """Read one file; errors name the input and never silently drop a feature."""
+    path = Path(path)
+    if layer not in LAYERS:
+        raise ValueError(f"unknown layer {layer}")
+    try:
+        suffix = path.suffix.lower()
+        if suffix in {".geojson", ".json"}:
+            document = json.loads(path.read_text(encoding="utf-8-sig"))
+            if document.get("crs", {}).get("properties", {}).get("name") not in (
+                    None, "urn:ogc:def:crs:OGC:1.3:CRS84", "EPSG:4326",
+                    "urn:ogc:def:crs:EPSG::4326"):
+                raise ValueError("GeoJSON must use WGS84")
+            if document.get("type") == "FeatureCollection":
+                features = document["features"]
+            elif document.get("type") == "Feature":
+                features = [document]
+            else:
+                raise ValueError("expected GeoJSON FeatureCollection or Feature")
+        elif suffix == ".csv":
+            features = csv_features(path, layer)
+        elif suffix in {".kml", ".gpx"}:
+            features = xml_features(path.read_bytes(), suffix, layer)
+        elif suffix == ".kmz":
+            with zipfile.ZipFile(path) as archive:
+                members = sorted(name for name in archive.namelist() if name.lower().endswith(".kml"))
+                if not members:
+                    raise ValueError("KMZ contains no KML")
+                features = [feature for member in members
+                            for feature in xml_features(archive.read(member), ".kml", layer)]
+        else:
+            raise ValueError(f"unsupported format {suffix}")
+        return [normalise(feature, layer, path.name) for feature in features]
+    except (ValueError, TypeError, KeyError, AttributeError, StopIteration, ET.ParseError,
+            zipfile.BadZipFile) as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def load_config(path):
+    path = Path(path).resolve()
+    config = yaml.safe_load(path.read_text())
+    west, south, east, north = config["aoi"]["bbox"]
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise ValueError("invalid AOI bbox")
+    settings = config["context"]
+    for key in ("map_width_inches", "map_height_inches", "map_dpi"):
+        if not math.isfinite(settings[key]) or settings[key] <= 0:
+            raise ValueError(f"invalid context.{key}")
+    settings["placeholder_dir"] = str((path.parent / settings["placeholder_dir"]).resolve())
+    return config
+
+
+def draw_map(layers, config, path):
+    # Keep the backend and its cache local; no display or tile service is needed.
+    os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "maris-matplotlib"))
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    settings = config["context"]
+    figure = Figure(figsize=(settings["map_width_inches"], settings["map_height_inches"]),
+                    dpi=settings["map_dpi"])
+    FigureCanvasAgg(figure)
+    ax = figure.subplots()
+    colors = dict(zip(LAYERS, ("#147c8b", "#a65b00", "#737373", "#1743b1", "#a00054", "#72451c")))
+
+    def plot(shape, color, placeholder):
+        kind, coords = shape["type"], shape["coordinates"]
+        if kind == "Point":
+            ax.plot(*coords, marker="x" if placeholder else "o", color=color, markersize=5)
+            return coords
+        if kind in {"MultiPoint", "MultiLineString", "MultiPolygon"}:
+            single = {"MultiPoint": "Point", "MultiLineString": "LineString", "MultiPolygon": "Polygon"}[kind]
+            anchors = [plot({"type": single, "coordinates": part}, color, placeholder) for part in coords]
+            return anchors[0]
+        rings = coords if kind == "Polygon" else [coords]
+        for ring in rings:
+            ax.plot(*zip(*ring), color=color, linewidth=1.3,
+                    linestyle="--" if placeholder else "-")
+        return rings[0][len(rings[0]) // 2]
+
+    for layer, features in layers.items():
+        for feature in features:
+            props = feature["properties"]
+            lon, lat = plot(feature["geometry"], colors[layer], props["placeholder"])
+            label = props["name"]
+            if props["placeholder"]:
+                label += " [placeholder]"
+            elif props["approximate"]:
+                label += " [approximate]"
+            ax.annotate(label, (lon, lat), xytext=(4, 4), textcoords="offset points",
+                        fontsize=6, clip_on=True)
+    west, south, east, north = config["aoi"]["bbox"]
+    ax.set(xlim=(west, east), ylim=(south, north), xlabel="Longitude (WGS84)", ylabel="Latitude (WGS84)")
+    ax.set_aspect(1 / math.cos(math.radians((south + north) / 2)))
+    has_placeholder = any(f["properties"]["placeholder"] for items in layers.values() for f in items)
+    ax.set_title("Black Sea context — " + ("placeholder routes and positions" if has_placeholder else "source layers"))
+    handles = [Line2D([], [], color=colors[layer], label=f"{layer}: {len(layers[layer])}") for layer in LAYERS]
+    ax.legend(handles=handles, loc="upper right", fontsize=7)
+    ax.grid(alpha=0.2)
+    empty = ", ".join(layer for layer in LAYERS if not layers[layer])
+    figure.text(0.02, 0.02, f"Static context; no acquisition time. Empty layers: {empty or 'none'}. "
+                "Dashed / x = placeholder; outlines show supplied borders only.", fontsize=7)
+    figure.subplots_adjust(left=0.08, right=0.98, top=0.9, bottom=0.13)
+    figure.savefig(path, metadata={"Description": "placeholder context" if has_placeholder else "static context"})
+    figure.clear()
+
+
+def build(data_root, config):
+    started = time.monotonic()
+    output = Path(data_root) / "context"
+    placeholders = Path(config["context"]["placeholder_dir"])
+    layers, inputs, summaries = {}, [], {}
+    for layer in LAYERS:
+        incoming = output / "incoming" / layer
+        files = sorted(path for path in incoming.iterdir() if path.is_file() and not path.name.startswith(".")) if incoming.is_dir() else []
+        unsupported = [path.name for path in files if path.suffix.lower() not in FORMATS]
+        if unsupported:
+            raise ValueError(f"{incoming}: unsupported input files {unsupported}")
+        mode = "incoming" if files else "placeholder"
+        if not files:
+            files = [placeholders / f"{layer}.geojson"]
+        features = [feature for path in files for feature in load_layer(path, layer)]
+        layers[layer] = features
+        inputs.extend(str(path) for path in files)
+        summaries[layer] = {
+            "feature_count": len(features),
+            "sources": sorted({f["properties"]["source"] for f in features}),
+            "input_files": [str(path) for path in files],
+            "input_mode": mode,
+            "placeholder_count": sum(f["properties"]["placeholder"] for f in features),
+            "approximate_count": sum(f["properties"]["approximate"] for f in features),
+        }
+    summary = {
+        "context_type": "static",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "layers": summaries,
+        "input_files": inputs,
+        "thresholds": {"bbox": config["aoi"]["bbox"]},
+    }
+    # Prepare every artifact before publishing: malformed researcher data leaves
+    # the previous build intact, including its summary and map.
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".build-", dir=output) as staging:
+        staging = Path(staging)
+        for layer, features in layers.items():
+            (staging / f"{layer}.geojson").write_text(json.dumps(collection(features), allow_nan=False) + "\n")
+        draw_map(layers, config, staging / "context.png")
+        summary["runtime_seconds"] = round(time.monotonic() - started, 4)
+        (staging / "context.summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+        for path in sorted(staging.iterdir()):
+            os.replace(path, output / path.name)
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
+    parser.add_argument("--build", action="store_true", help="normalise all six layers and write the context map")
+    args = parser.parse_args()
+    if not args.build:
+        parser.error("choose --build")
+    data_root = os.environ.get("MARIS_DATA")
+    if not data_root:
+        parser.error("MARIS_DATA must point to the shared data directory")
+    try:
+        config = load_config(args.config)
+        summary = build(Path(data_root), config)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.exit(1, f"context: {error}\n")
+    print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))
+
+
+if __name__ == "__main__":
+    main()

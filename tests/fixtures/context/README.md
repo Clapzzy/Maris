@@ -1,0 +1,1 @@
+Tiny invented fixtures; cable vertices are exactly (28 E, 43 N) and (29 E, 44 N) in all five formats. The zone is a 2-degree square with a half-degree square hole. Galata coordinates and approximate status come from task 009; port positions are approximate fixture values. KMZ contains only the same cable.kml as doc.kml.
