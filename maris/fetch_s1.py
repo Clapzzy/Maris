@@ -133,7 +133,7 @@ def request_payload(scene, bbox, width, height, settings):
     nodata = settings["no_data_value"]
     evalscript = """//VERSION=3
 function setup() {
-  return {input: [{bands: ["VV", "VH", "dataMask"], units: ["LINEAR", "LINEAR", "DN"]}],
+  return {input: [{bands: ["VV", "VH", "dataMask"], units: ["LINEAR_POWER", "LINEAR_POWER", "DN"]}],
           output: {bands: 2, sampleType: "FLOAT32", nodataValue: NODATA}};
 }
 function evaluatePixel(s) { return s.dataMask ? [s.VV, s.VH] : [NODATA, NODATA]; }
@@ -187,7 +187,9 @@ def post_process(payload, settings, session):
         with build_opener(NoRedirect()).open(request, timeout=settings["timeout_seconds"]) as response:
             return response.read(), dict(response.headers)
     except HTTPError as error:
-        raise ValueError(f"CDSE Process API HTTP {error.code}; response not cached") from None
+        body = error.read().decode("utf-8", errors="replace")
+        raise ValueError(f"CDSE Process API HTTP {error.code}; response not cached; "
+                         f"server response: {body}") from None
     except URLError:
         raise ValueError("CDSE Process API connection failed; response not cached") from None
 

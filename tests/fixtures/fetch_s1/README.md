@@ -1,5 +1,11 @@
 # Offline CDSE Process response fixture
 
+`invalid-units.json` records the real CDSE HTTP 400 body from the fixer's first
+2 x 2 diagnostic request on 28 November 2026. It rejects the evalscript's
+nonexistent `LINEAR` input unit. Sentinel-1 VV/VH linear power uses
+`LINEAR_POWER`; `dataMask` uses `DN`. The HTTP error regression replays this body
+and checks that it reaches the caller without being cached as a TIFF.
+
 `response.json` records a **synthetic**, uncompressed 2 x 2 GeoTIFF HTTP response
 as base64 (no live API call or processing units). It has EPSG:4326 bounds
 10,20,12,22, two float32 bands in VV/VH order, and -9999 nodata.

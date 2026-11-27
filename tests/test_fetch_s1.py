@@ -1,5 +1,6 @@
 import base64
 from copy import deepcopy
+from io import BytesIO
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -125,7 +126,7 @@ def test_process_contract(scene, config, record):
     assert body["output"] == {"width": 2, "height": 2, "responses": [
         {"identifier": "default", "format": {"type": "image/tiff"}}]}
     assert 'bands: ["VV", "VH", "dataMask"]' in body["evalscript"]
-    assert 'units: ["LINEAR", "LINEAR", "DN"]' in body["evalscript"]
+    assert 'units: ["LINEAR_POWER", "LINEAR_POWER", "DN"]' in body["evalscript"]
     assert 'sampleType: "FLOAT32"' in body["evalscript"]
 
 
@@ -165,12 +166,26 @@ def test_invalid_response_not_cached(monkeypatch, tmp_path, scene, config, recor
     assert not (tmp_path / "raw").exists()
 
 
-def test_http_failure_redacts_response(monkeypatch, scene, config, record):
+def test_http_failure_omits_exception_reason(monkeypatch, scene, config, record):
     opener = mock_http(monkeypatch, record)
     opener.open.side_effect = HTTPError("url", 429, "do not expose body", {}, None)
     with pytest.raises(ValueError, match="HTTP 429") as error:
         fetch.post_process(fixture_payload(scene, config, record), config["sentinelhub"], Mock(session_headers={}))
     assert "do not expose" not in str(error.value)
+
+
+def test_http_failure_includes_server_body_without_caching(monkeypatch, tmp_path, scene, config, record):
+    body = (FIXTURES / "invalid-units.json").read_bytes().strip()
+    opener = mock_http(monkeypatch, record)
+    opener.open.side_effect = HTTPError("url", 400, "Bad Request", {}, BytesIO(body))
+    monkeypatch.setattr(fetch.ProcessClient, "authenticate", lambda self: Mock(session_headers={}))
+    client = fetch.ProcessClient(config["sentinelhub"], tmp_path / "raw")
+    with pytest.raises(ValueError, match="HTTP 400") as error:
+        client.get(fixture_payload(scene, config, record))
+    assert body.decode() in str(error.value)
+    assert "response not cached" in str(error.value)
+    assert client.requests == 1
+    assert not (tmp_path / "raw").exists()
 
 
 def test_budget_preflight(scene, config, capsys):
