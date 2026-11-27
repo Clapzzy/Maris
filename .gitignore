@@ -1,0 +1,12 @@
+.env
+.hk/
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pt
+*.tif
+*.SAFE/
+*.nc
+*.zip
