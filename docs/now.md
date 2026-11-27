@@ -20,7 +20,8 @@ The live state the command center needs beyond `hk status` and the task files. U
 - Job `grd-dev` (started 00:52, `--env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY`; `hk job start` takes `--env`, not `--secrets`): re-download + calibrate …040437…0FF7 with thermal-noise removal. The old outputs were kept as `no-tnr.sigma0.tif`, `no-tnr.grd.png` and `no-tnr.grd.summary.json` in the same run dir. Then inspect grd.png (tasks/004-grd-lab.inspect.md).
 - Codex `fix 021` (detached): merge main, resolve the maris/grd.py conflict and keep 004's thermal-noise removal. Then check, merge, migrate.
 - Codex `fix 010` (detached): 4 majors and 2 minors from Astra review 1127T225113-8bde17. Then check, merge (review already done).
-- Codex `probe 022` (detached): research on CASSINI winners → docs/research/cassini-winners.md (the founder asked at 00:55).
+- Codex `implement 022` (detached): research on CASSINI winners → docs/research/cassini-winners.md (the founder asked at 00:55).
+- Codex `implement 013` (detached): accuracy module.
 - pipe-grd failed only on scene-id naming (`acquisition_time disagrees`), which 021 fixes; rerun after the migration.
 
 ## Next, in order
@@ -48,3 +49,4 @@ The live state the command center needs beyond `hk status` and the task files. U
 - GFW: Cloudflare blocks Python's default User-Agent (403, error 1010); GFW v3 has SAR only as density grids, not per ship.
 - Sentinel Hub free tier rate-limits (429) after ~7 quick requests; one 8109×7793 box costs ~16 requests and ~250 processing units. Never pick a test box without checking scene footprint coverage first.
 - Task branches: answer a stopped session by editing the task file on main and resetting its branch to main (`git -C ../Maris-wt/NNN-* reset --hard main`) when the branch holds only task-file notes; otherwise the branch sync conflicts.
+- `hk spawn probe` only answers a task file's Questions section; research that writes a file needs `implement`. `hk job start` passes secrets with `--env`.
