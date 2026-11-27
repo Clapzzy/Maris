@@ -18,3 +18,7 @@ sentinelhub==3.11.3
 numpy==2.5.5
 rasterio==1.5.0
 Pillow==13.0.0
+streamlit==1.67.0
+streamlit-folium==0.28.1
+folium==1.0.0
+django-leaflet==0.34.0

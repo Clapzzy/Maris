@@ -1,0 +1,15 @@
+{
+  "scene": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+  "fallback_scene": "S1A_IW_GRDH_1SDV_20261126T120000_20261126T120025_061234_079ABC_ABCD",
+  "ships": [
+    {"type":"Feature","id":"ship-000001","properties":{"id":"ship-000001","category":"dark","mmsi":null,"length_m":120,"level":"high","reasons":"Dark +3, 1.4 km from cable Balchik–Poti +3 = 6, HIGH","chip_path":"chips/ship-000001.png"},"geometry":{"type":"Point","coordinates":[28.1,43.9]}},
+    {"type":"Feature","id":"ship-000002","properties":{"id":"ship-000002","category":"matched","mmsi":123456789,"length_m":40,"level":"low","reasons":"0, LOW"},"geometry":{"type":"Point","coordinates":[28.2,43.8]}},
+    {"type":"Feature","id":"ais-987654321","properties":{"category":"ais_only_small","mmsi":987654321,"length_m":20,"level":"medium"},"geometry":{"type":"Point","coordinates":[28.3,43.7]}}
+  ],
+  "summary_counts": {"dark":7,"matched":9,"ais_only_small":2},
+  "radar": {"west":28,"north":44,"pixel_degrees":0.1,"pixels":[[[255,0],[0,255]],[[0,255],[0,255]],[[0,0],[255,255]]]},
+  "ais": [
+    {"mmsi":123456789,"lon":28.21,"lat":43.81,"scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD"},
+    {"mmsi":987654321,"lon":28.31,"lat":43.71,"scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD"}
+  ]
+}
