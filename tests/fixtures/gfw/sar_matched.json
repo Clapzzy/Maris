@@ -1,0 +1,12 @@
+{
+  "total": 1, "limit": null, "offset": null, "nextOffset": null, "metadata": {},
+  "entries": [{"public-global-sar-presence:latest": [
+    {
+      "callsign": "", "dataset": "", "date": "2017-01-01 22:00", "detections": 1,
+      "entryTimestamp": "2017-01-01T22:33:41Z", "exitTimestamp": "2017-01-01T22:33:41Z",
+      "firstTransmissionDate": "", "flag": "", "geartype": "", "imo": "",
+      "lastTransmissionDate": "", "lat": -6.09, "lon": 106.89, "mmsi": "",
+      "shipName": "", "vesselId": "74934b786-6f6f-d027-c06f-bf814d7da7f3", "vesselType": ""
+    }
+  ]}]
+}

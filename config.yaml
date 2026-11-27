@@ -62,6 +62,17 @@ ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000
 
+gfw:
+  base_url: https://gateway.api.globalfishingwatch.org/v3
+  sar_dataset: public-global-sar-presence:latest
+  gaps_dataset: public-global-gaps-events:latest
+  spatial_resolution: HIGH  # GFW grid: HIGH = 0.01 degree, LOW = 0.1 degree.
+  temporal_resolution: HOURLY
+  max_requests: 60
+  request_interval_seconds: 1
+  timeout_seconds: 30
+  page_size: 1000
+
 match:
   max_distance_m: 2000
   port_radius_m: 1000
