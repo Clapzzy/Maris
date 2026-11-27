@@ -24,7 +24,7 @@ Code freeze is **Sunday 29 Nov 14:00**. A smaller thing that works on real data 
 
 11. Python packages: `pip install` into the shared `.venv` (already on your PATH) and pin each one in `requirements.txt`. Large data lives in `$MARIS_DATA` (git-ignored, shared by all worktrees): `raw/` (downloads, never modified), `runs/` (step outputs), `labels/`, `models/`, `ais/`. Never commit data, model weights, `.SAFE`, `.tif`, `.nc` or `.zip` files. Fixtures under `tests/fixtures/` stay under 1 MB in total.
 12. Never read `.env` and never print a credential. If your prompt passes a credential as an environment variable, use it only through the library that needs it (`sentinelhub`, `copernicusmarine`, the GFW client, aisstream).
-13. Network: only the hosts your task names, with the request budget it gives. Sentinel Hub requests cost processing units: request only the bbox and bands the task needs, at 10 m, and cache every response under `$MARIS_DATA/raw/`.
+13. Network: PyPI (`pypi.org`, `files.pythonhosted.org`) for `pip install` into `.venv` is always allowed. Other hosts: only those your task names, with the request budget it gives. Sentinel Hub requests cost processing units: request only the bbox and bands the task needs, at 10 m, and cache every response under `$MARIS_DATA/raw/`.
 14. Long work (downloads over a few minutes, YOLO training, whole-sea runs, the AIS logger) is never run inside your session. Write the command, test it on a fixture, and put the exact command under "Next" for the command center to start as a job (`scripts/hk job start` or `scripts/hk lab bg`).
 15. Never commit, push, start servers or kill processes. The command center commits through `hk`.
 

@@ -2,7 +2,7 @@
 
 **Title.** Match radar ships to AIS: matched, dark, AIS-only small, suspected spoofing
 **Size.** S
-**Status.** merged 028763cc
+**Status.** ready (scipy installed)
 **Area.** maris/match.py, config.yaml (match keys), tests/test_match.py, tests/fixtures/match/
 **Secrets.** none
 
