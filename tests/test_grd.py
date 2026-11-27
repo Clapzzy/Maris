@@ -185,7 +185,9 @@ def fixture_product(tmp_path):
             '<startTime>2026-11-20T03:47:29.259437</startTime></adsHeader></product>').encode()
         objects[f"annotation/calibration/calibration-{stem}.xml"] = (
             (FIXTURES / "calibration.xml").read_text().replace("VV", polarisation).encode())
-    objects["annotation/calibration/noise-vv.xml"] = b"<noise/>"
+
+        objects[f"annotation/calibration/noise-{stem}.xml"] = (
+            (FIXTURES / "noise.xml").read_text().replace("VV", polarisation).encode())
     objects["preview/ignored.png"] = b"not downloaded"
     catalogue = tmp_path / "scenes.json"
     catalogue.write_text(json.dumps([SCENE]))
@@ -204,7 +206,7 @@ os.environ["MARIS_DATA"] = str(root / "data")
 result = ns["grd"].main(["--scene", ns["SCENE"]["product_name"], "--catalogue", str(catalogue),
                           "--workdir", str(root / "raw"), "--delete-raw"], client=client)
 assert result == 0
-assert len(client.gets) == 7
+assert len(client.gets) == 8
 '''
     result = subprocess.run([sys.executable, "-c", program, str(tmp_path)], cwd=grd.ROOT,
                             capture_output=True, text=True, timeout=60)
@@ -215,11 +217,12 @@ assert len(client.gets) == 7
     assert summary["acquisition_time"] == SCENE["start_time"]
     assert summary["bytes_downloaded"] == summary["raw_bytes"] > 240_000
     assert summary["output_size_bytes"] == (run_dir / "sigma0.tif").stat().st_size
-    assert summary["counts"] == {"measurements": 2, "bands": 2, "components": 7}
+    assert summary["counts"] == {"measurements": 2, "bands": 2, "components": 8}
     assert 0 < summary["peak_memory_mib"] < 16 * 1024
     assert "process lifetime" in summary["peak_memory_method"]
     assert summary["runtime_seconds"] > 0
     assert set(summary["outputs"]) == {p.name for p in run_dir.iterdir()}
+    assert summary["thermal_noise_removal"] == "applied"
     assert summary["grid"]["crs"] == "EPSG:4326"
     assert summary["delete_raw_requested"] is True
     assert not [p for p in (tmp_path / "raw").rglob("*") if p.is_file()]
@@ -229,6 +232,7 @@ assert len(client.gets) == 7
         assert output.tags()["product_name"] == SCENE["product_name"]
         assert output.tags()["acquisition_time"] == SCENE["start_time"]
         assert output.descriptions == ("VV", "VH")
+        assert output.tags()["thermal_noise_removal"] == "applied"
     from PIL import Image
     with Image.open(run_dir / "grd.png") as picture:
         assert picture.info["Title"] == SCENE["product_name"]
@@ -257,7 +261,7 @@ def test_failure_preserves_raw_then_cache_retry_and_no_overwrites(tmp_path, monk
     summary = grd.run(SCENE["product_name"], catalogue, data_dir, workdir, grd.ROOT / "config.yaml",
                       delete_raw=True, client=client)
     assert summary["bytes_downloaded"] == 0
-    assert len(client.gets) == 7
+    assert len(client.gets) == 8
     assert unrelated.read_text() == "another step's data"
     snapshot = {p.name: p.read_bytes() for p in run_dir.iterdir()}
     with pytest.raises(FileExistsError, match="refusing to overwrite"):
@@ -315,3 +319,116 @@ def test_cli_help():
     assert result.returncode == 0
     assert "--delete-raw" in result.stdout
     assert "--scene" in result.stdout
+
+
+def test_noise_range_times_azimuth_and_power_subtraction(tmp_path, settings):
+    noise = grd.Noise(FIXTURES / "noise.xml")
+    # R=4+r/100+c/50; Z=1+r/100 left of c=150, 2+r/100 right.
+    assert noise.interpolate([50, 150], [75, 225]) == pytest.approx(
+        np.array([[9, 22.5], [17.5, 35]]))
+    measurement, output = tmp_path / "dn.tiff", tmp_path / "sigma.tif"
+    make_measurement(measurement)
+    with rasterio.open(measurement, "r+") as dst:
+        dst.write(np.array([[1]], dtype="uint16"), 1, window=rasterio.windows.Window(1, 0, 1, 1))
+    grd.calibrate_measurement(measurement, grd.Calibration(FIXTURES / "calibration.xml"),
+                              output, settings, SCENE, noise=noise)
+    with rasterio.open(output) as dst:
+        values = dst.read(1)
+        assert values[0, 0] == pytest.approx(24)  # (100-4)/4
+        assert values[50, 75] == pytest.approx(8.4375)  # (144-9)/16
+        assert values[150, 225] == pytest.approx(541/64)  # (576-35)/64
+        assert values[0, 1] == 0  # Negative corrected power is clipped, not nodata.
+        assert np.isnan(values[199, 299])
+        assert dst.tags()["thermal_noise_removal"] == "applied"
+
+
+def test_legacy_range_only_noise_and_invalid_azimuth(tmp_path):
+    xml = (FIXTURES / "noise.xml").read_text()
+    legacy = tmp_path / "legacy.xml"
+    legacy.write_text(xml[:xml.index('  <noiseAzimuthVectorList')] + '</noise>')
+    legacy.write_text(legacy.read_text().replace('noiseRangeVector', 'noiseVector').replace('noiseRangeLut', 'noiseLut'))
+    assert grd.Noise(legacy).interpolate([50], [75])[0, 0] == pytest.approx(6)
+    bad = tmp_path / "bad.xml"
+    bad.write_text(xml.replace('<firstRangeSample>150', '<firstRangeSample>149'))
+    with pytest.raises(ValueError, match="overlap"):
+        grd.Noise(bad).interpolate([50], [149, 150])
+    bad.write_text(xml.replace('1 2.99', '-1 2.99'))
+    with pytest.raises(ValueError, match="nonnegative"):
+        grd.Noise(bad)
+
+
+@pytest.mark.parametrize("problem", ["missing_noise", "noise_time", "noise_polarisation", "already_corrected"])
+def test_noise_component_guards(tmp_path, problem):
+    client, catalogue = fixture_product(tmp_path)
+    stem = 's1c-iw-grd-vv-fixture'
+    key = f'annotation/calibration/noise-{stem}.xml'
+    if problem == "missing_noise":
+        client.objects.pop(key, None)
+    elif problem == "noise_time":
+        client.objects[key] = client.objects[key].replace(b'03:47:29', b'03:48:29')
+    elif problem == "noise_polarisation":
+        client.objects[key] = client.objects[key].replace(b'VV', b'VH')
+    else:
+        key = f'annotation/{stem}.xml'
+        client.objects[key] = client.objects[key].replace(b'</product>', b'<imageAnnotation><processingInformation><thermalNoiseCorrectionPerformed>true</thermalNoiseCorrectionPerformed></processingInformation></imageAnnotation></product>')
+    with pytest.raises(ValueError):
+        grd.run(SCENE["product_name"], catalogue, tmp_path / "data", tmp_path / "raw",
+                grd.ROOT / "config.yaml", client=client)
+    assert not list((tmp_path / "data" / "runs" / SCENE["product_name"]).iterdir())
+
+
+def test_recorded_cdse_noise_fields():
+    noise = grd.Noise(FIXTURES / "cdse-noise-excerpt.xml")
+    assert noise.polarisation == "VV"
+    # Bilinear range at r=10,c=20, times the exact azimuth factor at line 10.
+    top = (1919.451 + 1885.182) / 2
+    bottom = (1908.902 + 1874.865) / 2
+    expected = (top + (bottom - top) * 10 / 668) * 1.106065
+    assert noise.interpolate([10], [20])[0, 0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("block_size", [32, 64, 128])
+def test_vv_column_continuity_and_exact_block_coverage(tmp_path, settings, block_size):
+    settings["block_size"] = block_size
+    measurement, output = tmp_path / "dn.tiff", tmp_path / "sigma.tif"
+    make_measurement(measurement)
+    lut = grd.Calibration(FIXTURES / "calibration.xml")
+    noise = grd.Noise(FIXTURES / "noise.xml")
+    visits = np.zeros((200, 300), dtype=int)
+    ranges = []
+    interpolate = lut.interpolate
+
+    def traced(rows, columns):
+        visits[np.ix_(rows, columns)] += 1
+        ranges.append([int(rows[0]), int(rows[-1]) + 1])
+        return interpolate(rows, columns)
+
+    lut.interpolate = traced
+    processed = grd.calibrate_measurement(measurement, lut, output, settings, SCENE, noise=noise)
+    assert processed == ranges  # One half-open row range per written 2-D block.
+    assert np.all(visits == 1)  # Including partial last blocks in both dimensions.
+    assert processed[-1] == [192 if block_size < 128 else 128, 200]
+    with rasterio.open(output) as src:
+        column = src.read(1)[:, 75]
+    # Along this VV column, no DN overrides: A=3.5+r/100, R=5.5+r/100,
+    # Z=1+r/100. Independent analytic curve crosses every block edge and r=100 LUT line.
+    rows = np.arange(200)
+    expected = (144 - (5.5 + rows / 100) * (1 + rows / 100)) / (3.5 + rows / 100)**2
+    np.testing.assert_allclose(column, expected, rtol=1e-7)
+    np.testing.assert_allclose(np.diff(column), np.diff(expected), atol=1e-6)
+
+
+def test_summary_reports_actual_block_row_ranges(tmp_path):
+    client, catalogue = fixture_product(tmp_path)
+    config = yaml.safe_load((grd.ROOT / "config.yaml").read_text())
+    config["grd"]["block_size"] = 64
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    summary = grd.run(SCENE["product_name"], catalogue, tmp_path / "data", tmp_path / "raw",
+                      config_path, client=client)
+    # 300 columns => five windows per row strip, 200 rows => four strips.
+    expected = [[0, 64]] * 5 + [[64, 128]] * 5 + [[128, 192]] * 5 + [[192, 200]] * 5
+    assert summary["block_row_ranges"] == {"VV": expected, "VH": expected}
+    assert summary["block_row_ranges_convention"] == "zero-based [start, stop), one entry per written block in row-major order"
+    path = tmp_path / "data" / "runs" / SCENE["product_name"] / "grd.summary.json"
+    assert json.loads(path.read_text())["block_row_ranges"] == summary["block_row_ranges"]

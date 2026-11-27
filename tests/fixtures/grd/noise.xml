@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<noise>
+  <adsHeader><polarisation>VV</polarisation><startTime>2026-11-20T03:47:29.259437</startTime></adsHeader>
+  <noiseRangeVectorList count="3">
+    <noiseRangeVector><line>0</line><pixel count="3">0 150 299</pixel><noiseRangeLut count="3">4 7 9.98</noiseRangeLut></noiseRangeVector>
+    <noiseRangeVector><line>100</line><pixel count="3">0 150 299</pixel><noiseRangeLut count="3">5 8 10.98</noiseRangeLut></noiseRangeVector>
+    <noiseRangeVector><line>199</line><pixel count="3">0 150 299</pixel><noiseRangeLut count="3">5.99 8.99 11.97</noiseRangeLut></noiseRangeVector>
+  </noiseRangeVectorList>
+  <noiseAzimuthVectorList count="2">
+    <noiseAzimuthVector><swath>IW1</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>199</lastAzimuthLine><firstRangeSample>0</firstRangeSample><lastRangeSample>149</lastRangeSample><line count="2">0 199</line><noiseAzimuthLut count="2">1 2.99</noiseAzimuthLut></noiseAzimuthVector>
+    <noiseAzimuthVector><swath>IW2</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>199</lastAzimuthLine><firstRangeSample>150</firstRangeSample><lastRangeSample>299</lastRangeSample><line count="2">0 199</line><noiseAzimuthLut count="2">2 3.99</noiseAzimuthLut></noiseAzimuthVector>
+  </noiseAzimuthVectorList>
+</noise>

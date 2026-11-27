@@ -2,7 +2,7 @@
 
 **Title.** Whole GRD download from EODATA S3 and calibration to sigma0, runnable on the CDSE lab
 **Size.** M
-**Status.** fix: inspection findings
+**Status.** merged 3318c1fd
 **Area.** maris/grd.py, requirements-lab.txt, requirements.txt, tests/test_grd.py, tests/fixtures/grd/
 **Secrets.** CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY
 
@@ -21,12 +21,13 @@ Whole-sea runs need whole scenes, more than the Sentinel Hub quota allows. Downl
 
 ## Approach
 
-1. Add guarded S3 product selection/download and pinned dependencies; tiny fake-S3 fixture tests prove selection, cache reuse, and safe paths. Run `make check`.
-2. Add sparse calibration LUT interpolation, blockwise DN calibration and GCP warp; a 200 × 300 fixture proves three hand-calculated values, nodata, VV/VH order and corners. Run `make check`.
-3. Complete CLI, atomic outputs, quicklook, memory/runtime summary and successful-write-only raw cleanup; offline integration tests prove provenance, failure preservation and cleanup. Run `make check`.
-4. Record receipts and exact deploy/background commands for one catalogue scene; no full-scene downloads or lab jobs in-session.
+1. Parse legacy and modern range/azimuth noise XML, subtract DN power noise before calibration, require matched noise components and mark outputs honestly. Hand-calculated tiny fixtures first fail, then prove range/azimuth interpolation, clipping, nodata and provenance. Run `make check`.
+2. Add exact per-block row ranges to the summary; a synthetic VV column crossing LUT lines and block edges proves continuous values and one visit per row. Check cached real-scene metadata for the reported line; record limits and an exact preserved-output rerun command. Run `make check`.
 
 ## Receipts
+
+- Fix increment 1: noise regression tests failed before implementation (six failures: missing parser and unguarded/no-op correction); `make check` — exit 0, **262 passed**. Covers modern range × azimuth DN power subtraction, legacy range-only XML, clipping/nodata, matching polarisation/acquisition time, already-corrected rejection, recorded live-format samples, and corrected TIFF/summary provenance. Existing upstream warnings only.
+- Fix metadata probe: one S3 listing and six XML GETs, **6,310,310 bytes**, for the inspected S1D scene; cached in `$MARIS_DATA/raw/grd/fixture-source/<product>/`. No measurement TIFFs fetched. Both annotations say `thermalNoiseCorrectionPerformed=false`; noise has 26 range vectors and three azimuth vectors with inclusive column spans 0–8902, 8903–17719, 17720–26090, covering rows 0–16692.
 
 - Increment 1: `make check` — exit 0, 129 passed (S3 selection, paging, cache reuse, path guards and interrupted-download fixture tests).
 - Increment 2: `make check` — exit 0, 133 passed (three hand-calculated sigma0 values, live-format XML, four GCPs, warped bounds, 10 m resolution, VV/VH order and nodata). NumPy 2.5/rasterio emitted upstream masked-array deprecation warnings.
@@ -38,21 +39,23 @@ Whole-sea runs need whole scenes, more than the Sentinel Hub quota allows. Downl
 
 ## Deviations
 
-- Mechanical `config.yaml` addition: GRD resolution, block/memory limits, S3 timeouts and quicklook settings. Required by the pipeline's editable-settings contract.
-- No other area changes. `requirements-lab.txt` adds matplotlib only; numpy, rasterio, boto3 and PyYAML use the existing geo environment. Matplotlib is not in the supplied geo inventory; no additional live lab package probe was run.
+- Inspection finding 1 — **fixed**: modern range × per-swath azimuth noise and legacy range-only noise are subtracted from DN² before sigma0 calibration; corrected power is clipped at zero, source nodata stays NaN. Matched noise XMLs are required and already-corrected inputs are rejected. Full-scene visual confirmation remains in Next.
+- Inspection finding 2 — **not-fixed-with-reason (real-scene line diagnosis/visual clearance)**: no measurement TIFF is cached here and the prompt forbids downloading it in-session. All 27 VV calibration vectors are numerically identical (all samples and pixel coordinates), ruling out a calibration-LUT line discontinuity for this scene. Synthetic full-column tests prove continuity through LUT rows and all 32/64/128-row block boundaries, including partial final blocks; every pixel is processed exactly once. There is no demonstrated block seam to change. The cause of the observed line remains unconfirmed until the corrected full-scene rerun; retain the measurement cache for that investigation.
+- Inspection finding 3 — **fixed**: summary records `thermal_noise_removal=applied`, the noise method, and the actual half-open row range of every successfully written 2-D block for each polarisation, in row-major order. TIFF tags and quicklook also state correction status.
+- Fix changes stay in the assigned area plus this required task update. No dependencies added or changed. The original mechanical `config.yaml` addition remains part of the original implementation; no config edits in this fix session.
 
 ## Questions
 
-None. GCP georeferencing and sigma0 calibration are implemented as requested; terrain correction and thermal-noise removal are explicitly marked as not applied in the TIFF, summary and quicklook.
+None requiring user input. Recommendation: command center runs the exact job below, verifies both panels and the VV line near 45 N, and keeps the raw files until that check passes. Terrain correction is still not applied.
 
 ## Next
 
-Command center: commit through `hk`, then deploy the committed branch, upload the existing catalogue and start one full-scene job. The lab job environment must already supply `CDSE_S3_ACCESS_KEY` and `CDSE_S3_SECRET_KEY`; no credentials are embedded in these commands. `MARIS_DATA` is persistent storage, while downloaded and intermediate GRDs use lab scratch outside `mystorage`.
+Command center: commit through `hk`, deploy, upload the existing catalogue, and run the inspected **S1D 2026-11-24** scene. The new `grd-noise-check` data directory preserves existing run outputs; the job retains raw measurements for the VV-line investigation. If that new output already exists, preserve it and choose another new directory (the CLI refuses overwrites). Credentials must already be supplied to the lab job environment; no credentials are embedded below.
 
 ```sh
 scripts/hk lab deploy 004-grd-lab
 scripts/hk lab put /home/jorobg/Coding/Maris/data/scenes.json mystorage/maris-data/scenes.json
-scripts/hk lab bg grd-20261120-034729 'MARIS_DATA="$PWD/../maris-data" conda run --no-capture-output -n geo python -m maris.grd --scene S1C_IW_GRDH_1SDV_20261120T034729_20261120T034754_010415_014D09_59F7.SAFE --workdir "$HOME/maris-grd-raw" --delete-raw'
+scripts/hk lab bg grd-noise-20261124 'MARIS_DATA="$PWD/../maris-data/grd-noise-check" conda run --no-capture-output -n geo python -m maris.grd --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7.SAFE --catalogue "$PWD/../maris-data/scenes.json" --workdir "$HOME/maris-grd-raw"'
 ```
 
-Inspect `mystorage/maris-data/runs/S1C_IW_GRDH_1SDV_20261120T034729_20261120T034754_010415_014D09_59F7.SAFE/grd.summary.json` and `grd.png` after the job. Full-scene downloads, lab deployment and background jobs were not run in-session.
+Inspect `mystorage/maris-data/grd-noise-check/runs/S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7.SAFE/grd.summary.json` and `grd.png`. Expect noise removal applied, no VH swath/azimuth bands and no full-width VV line. If the line remains, compare a measurement-space VV column against its DN², noise and corrected sigma0 before attributing it to a burst or external interference. Full-scene processing, lab deployment and jobs were not run in-session.

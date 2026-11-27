@@ -132,17 +132,17 @@ def download_product(client, prefix, product_dir, chunk_bytes):
 class Calibration:
     """Sparse LUT: interpolate A across pixels, then between adjacent lines."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, vector_list="calibrationVectorList", value_tag="sigmaNought", allow_zero=False):
         root = ET.parse(path).getroot()
         self.polarisation = root.findtext("adsHeader/polarisation")
-        vectors = root.find("calibrationVectorList")
+        vectors = root.find(vector_list)
         if vectors is None or len(vectors) < 2 or int(vectors.get("count", -1)) != len(vectors):
             raise ValueError("calibration needs at least two vectors and a matching count")
         self.lines, self.pixels, self.values = [], [], []
         for vector in vectors:
             self.lines.append(float(vector.findtext("line")))
             arrays = []
-            for tag in ("pixel", "sigmaNought"):
+            for tag in ("pixel", value_tag):
                 node = vector.find(tag)
                 if node is None:
                     raise ValueError(f"calibration vector lacks {tag}")
@@ -151,7 +151,7 @@ class Calibration:
                     raise ValueError("invalid calibration vector samples/count")
                 arrays.append(values)
             pixels, values = arrays
-            if len(pixels) != len(values) or np.any(np.diff(pixels) <= 0) or np.any(values <= 0):
+            if len(pixels) != len(values) or np.any(np.diff(pixels) <= 0) or np.any(values < 0 if allow_zero else values <= 0):
                 raise ValueError("calibration pixels must increase and sigmaNought must be positive")
             self.pixels.append(pixels)
             self.values.append(values)
@@ -181,8 +181,65 @@ class Calibration:
         return result
 
 
+class Noise(Calibration):
+    """DN power noise: range LUT multiplied by the azimuth LUT in each swath.
+
+    Older IPF products have only noiseVectorList/noiseLut (azimuth factor one).
+    Bounds in modern azimuth vectors are inclusive; gaps/overlaps fail closed.
+    """
+
+    def __init__(self, path):
+        root = ET.parse(path).getroot()
+        modern = root.find("noiseRangeVectorList") is not None
+        super().__init__(path, vector_list="noiseRangeVectorList" if modern else "noiseVectorList",
+                         value_tag="noiseRangeLut" if modern else "noiseLut", allow_zero=True)
+        self.azimuth = []
+        vectors = root.find("noiseAzimuthVectorList")
+        if vectors is not None:
+            if int(vectors.get("count", -1)) != len(vectors):
+                raise ValueError("noise azimuth vector count mismatch")
+            for vector in vectors:
+                bounds = [int(vector.findtext(tag)) for tag in (
+                    "firstAzimuthLine", "lastAzimuthLine", "firstRangeSample", "lastRangeSample")]
+                first_row, last_row, first_col, last_col = bounds
+                if min(bounds) < 0 or first_row > last_row or first_col > last_col:
+                    raise ValueError("invalid noise azimuth bounds")
+                arrays = []
+                for tag in ("line", "noiseAzimuthLut"):
+                    node = vector.find(tag)
+                    if node is None:
+                        raise ValueError(f"noise azimuth vector lacks {tag}")
+                    values = np.array((node.text or "").split(), dtype=np.float64)
+                    if (len(values) < 1 or int(node.get("count", -1)) != len(values)
+                            or not np.isfinite(values).all() or np.any(values < 0)):
+                        raise ValueError("noise azimuth samples must be finite, nonnegative and match count")
+                    arrays.append(values)
+                lines, values = arrays
+                if len(lines) != len(values) or np.any(np.diff(lines) <= 0):
+                    raise ValueError("noise azimuth lines must increase and match LUT length")
+                self.azimuth.append((bounds, lines, values))
+
+    def interpolate(self, rows, columns):
+        result = super().interpolate(rows, columns)
+        if not self.azimuth:
+            return result
+        rows, columns = np.asarray(rows), np.asarray(columns)
+        factors = np.full(result.shape, np.nan)
+        for (r0, r1, c0, c1), lines, values in self.azimuth:
+            rr = (rows >= r0) & (rows <= r1)
+            cc = (columns >= c0) & (columns <= c1)
+            selected = np.ix_(rr, cc)
+            if np.isfinite(factors[selected]).any():
+                raise ValueError("noise azimuth vectors overlap")
+            # Endpoint extension also supports single-sample azimuth vectors.
+            factors[selected] = np.interp(rows[rr], lines, values)[:, None]
+        if not np.isfinite(factors).all():
+            raise ValueError("noise azimuth vectors do not cover the measurement block")
+        return result * factors
+
+
 def components(files):
-    """Match each measurement to its own annotation and calibration XML."""
+    """Match each measurement to its own annotation, calibration and noise XML."""
     result = {}
     for relative, measurement in files.items():
         if not relative.startswith("measurement/"):
@@ -190,20 +247,27 @@ def components(files):
         stem = measurement.stem
         annotation = files.get(f"annotation/{stem}.xml")
         calibration = files.get(f"annotation/calibration/calibration-{stem}.xml")
-        if annotation is None or calibration is None:
-            raise ValueError("measurement lacks matching annotation/calibration")
+        noise_path = files.get(f"annotation/calibration/noise-{stem}.xml")
+        if annotation is None or calibration is None or noise_path is None:
+            raise ValueError("measurement lacks matching annotation/calibration/noise")
+        if ET.parse(annotation).findtext(".//thermalNoiseCorrectionPerformed", "false").lower() != "false":
+            raise ValueError("measurement already has thermal noise correction; refusing double subtraction")
         polarisation = ET.parse(annotation).findtext("adsHeader/polarisation")
         lut = Calibration(calibration)
+        noise = Noise(noise_path)
+        if noise.polarisation != polarisation:
+            raise ValueError("noise polarisation differs from measurement")
         if polarisation not in ("VV", "VH") or polarisation != lut.polarisation or polarisation in result:
             raise ValueError("ambiguous or inconsistent VV/VH components")
-        result[polarisation] = (measurement, lut, annotation)
+        result[polarisation] = (measurement, lut, annotation, noise)
     if set(result) != {"VV", "VH"}:
         raise ValueError("product must contain both VV and VH measurements")
     return result
 
 
-def calibrate_measurement(measurement, lut, output, settings, scene):
-    """Write a GCP-referenced, calibrated temporary raster using bounded blocks."""
+def calibrate_measurement(measurement, lut, output, settings, scene, noise=None):
+    """Write bounded blocks; return actual zero-based [row start, row stop) ranges."""
+    processed_rows = []
     block_size = settings["block_size"]
     with rasterio.open(measurement) as source:
         gcps, crs = source.gcps
@@ -212,13 +276,16 @@ def calibrate_measurement(measurement, lut, output, settings, scene):
         if crs.to_epsg() != 4326:
             raise ValueError("Sentinel-1 GCPs must use EPSG:4326")
         lut.validate_extent(source.height, source.width)
+        if noise is not None:
+            noise.validate_extent(source.height, source.width)
         profile = dict(driver="GTiff", width=source.width, height=source.height, count=1,
                        dtype="float32", nodata=float("nan"), gcps=gcps, crs=crs,
                        tiled=True, blockxsize=block_size, blockysize=block_size,
                        compress="deflate", BIGTIFF="IF_SAFER")
         with rasterio.open(output, "w", **profile) as destination:
             destination.update_tags(product_name=scene["product_name"], acquisition_time=scene["start_time"],
-                                    units="linear sigma0", polarisation=lut.polarisation)
+                                    units="linear sigma0", polarisation=lut.polarisation,
+                                    thermal_noise_removal="applied" if noise is not None else "not applied")
             for row in range(0, source.height, block_size):
                 for column in range(0, source.width, block_size):
                     height = min(block_size, source.height - row)
@@ -226,15 +293,22 @@ def calibrate_measurement(measurement, lut, output, settings, scene):
                     window = Window(column, row, width, height)
                     dn = source.read(1, window=window, masked=True)
                     a = lut.interpolate(np.arange(row, row + height), np.arange(column, column + width))
-                    sigma0 = np.square(dn.data.astype(np.float64) / a)
+                    power = np.square(dn.data.astype(np.float64))
+                    if noise is not None:
+                        power -= noise.interpolate(np.arange(row, row + height), np.arange(column, column + width))
+                        np.maximum(power, 0, out=power)
+                    sigma0 = power / np.square(a)
                     sigma0[np.ma.getmaskarray(dn) | (dn.data == 0)] = np.nan
                     destination.write(sigma0.astype(np.float32), 1, window=window)
+                    processed_rows.append([row, row + height])
+    return processed_rows
 
 
 def warp_measurements(calibrated, output, settings, scene):
     """GDAL streams disk-backed bands; neither source nor output is loaded whole."""
     with rasterio.open(calibrated["VV"]) as source:
         gcps, crs = source.gcps
+        noise_removal = source.tags()["thermal_noise_removal"]
         latitude = (min(g.y for g in gcps) + max(g.y for g in gcps)) / 2
         degrees_y = settings["resolution_m"] / 111320.0
         degrees_x = degrees_y / np.cos(np.deg2rad(latitude))
@@ -247,9 +321,10 @@ def warp_measurements(calibrated, output, settings, scene):
                        tiled=True, blockxsize=block_size, blockysize=block_size, compress="deflate",
                        BIGTIFF="IF_SAFER") as destination:
         destination.update_tags(product_name=scene["product_name"], acquisition_time=scene["start_time"],
-                                units="linear sigma0", calibration="DN^2 / interpolated_sigmaNought^2",
+                                units="linear sigma0", calibration="max(DN^2 - noise, 0) / interpolated_sigmaNought^2"
+                                if noise_removal == "applied" else "DN^2 / interpolated_sigmaNought^2",
                                 georeferencing="measurement GCP thin plate spline; no terrain correction",
-                                thermal_noise_removal="not applied")
+                                thermal_noise_removal=noise_removal)
         for index, polarisation in enumerate(("VV", "VH"), 1):
             destination.set_band_description(index, polarisation)
             with rasterio.open(calibrated[polarisation]) as source:
@@ -290,6 +365,7 @@ def quicklook(raster, output, settings, scene):
         height, width = max(1, round(source.height * scale)), max(1, round(source.width * scale))
         values = source.read(out_shape=(2, height, width), resampling=Resampling.nearest)
         bounds = source.bounds
+        noise_removal = source.tags()["thermal_noise_removal"]
     fig, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
     try:
         for axis, polarisation, band in zip(axes, ("VV", "VH"), values):
@@ -304,7 +380,7 @@ def quicklook(raster, output, settings, scene):
             axis.set_xlabel("Longitude")
             axis.set_ylabel("Latitude")
             fig.colorbar(artist, ax=axis, label="sigma0 (dB; display only)")
-        title = f"{scene['product_name']}\n{scene['start_time']} | GCP warp; no terrain or thermal-noise correction"
+        title = f"{scene['product_name']}\n{scene['start_time']} | GCP warp; no terrain correction; thermal-noise removal {noise_removal}"
         fig.suptitle(title, fontsize=7)
         fig.savefig(output, metadata={"Title": scene["product_name"],
                                       "Description": scene["start_time"] + "; VV, VH sigma0 quicklook"})
@@ -334,8 +410,9 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
         files, downloaded = download_product(client if client is not None else s3_client(settings),
                                              prefix, product_dir, settings["download_chunk_bytes"])
         bands = components(files)
-        for measurement, lut, annotation in bands.values():
-            for metadata in (annotation, files[f"annotation/calibration/calibration-{measurement.stem}.xml"]):
+        for measurement, lut, annotation, noise in bands.values():
+            for metadata in (annotation, files[f"annotation/calibration/calibration-{measurement.stem}.xml"],
+                             files[f"annotation/calibration/noise-{measurement.stem}.xml"]):
                 timestamp = ET.parse(metadata).findtext("adsHeader/startTime")
                 if timestamp is None:
                     raise ValueError("component annotation lacks acquisition time")
@@ -349,10 +426,12 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
                 rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024 ** 2, GDAL_NUM_THREADS="1"):
             stage = Path(stage_name)
             calibrated = {}
+            block_rows = {}
             for polarisation in ("VV", "VH"):
-                measurement, lut, _ = bands[polarisation]
+                measurement, lut, _, noise = bands[polarisation]
                 target = Path(calibrated_name) / f"{polarisation}.tif"
-                calibrate_measurement(measurement, lut, target, settings, scene)
+                block_rows[polarisation] = calibrate_measurement(
+                    measurement, lut, target, settings, scene, noise=noise)
                 calibrated[polarisation] = target
             warp_measurements(calibrated, stage / "sigma0.tif", settings, scene)
             samples = quicklook(stage / "sigma0.tif", stage / "grd.png", settings, scene)
@@ -373,9 +452,13 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
                 "output_size_bytes": (stage / "sigma0.tif").stat().st_size,
                 "outputs": list(names), "counts": {"measurements": 2, "bands": 2, "components": len(files)},
                 "bands": ["VV", "VH"], "units": "linear sigma0", "grid": grid,
-                "calibration": "DN^2 / A^2; A bilinearly interpolated from sigmaNought LUT",
+                "calibration": "max(DN^2 - noise, 0) / A^2; A bilinearly interpolated from sigmaNought LUT",
                 "georeferencing": "measurement TIFF GCPs, thin plate spline; no terrain correction",
-                "thermal_noise_removal": "not applied", "settings": settings,
+                "block_row_ranges": block_rows,
+                "block_row_ranges_convention": "zero-based [start, stop), one entry per written block in row-major order",
+                "thermal_noise_removal": "applied",
+                "noise_method": "range LUT times per-swath azimuth LUT (one when absent), before calibration",
+                "settings": settings,
                 "quicklook_valid_samples": samples, "delete_raw_requested": delete_raw,
                 "peak_memory_mib": round(peak_mib, 3),
                 "peak_memory_method": "getrusage(RUSAGE_SELF).ru_maxrss; process lifetime high-water RSS, including imports",

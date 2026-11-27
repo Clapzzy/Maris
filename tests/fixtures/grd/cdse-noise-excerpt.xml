@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='utf-8'?>
+<noise>
+  <adsHeader>
+    <missionId>S1D</missionId>
+    <productType>GRD</productType>
+    <polarisation>VV</polarisation>
+    <mode>IW</mode>
+    <swath>IW</swath>
+    <startTime>2026-11-24T04:04:37.406696</startTime>
+    <stopTime>2026-11-24T04:05:02.404985</stopTime>
+    <absoluteOrbitNumber>5604</absoluteOrbitNumber>
+    <missionDataTakeId>43995</missionDataTakeId>
+    <imageNumber>001</imageNumber>
+  </adsHeader>
+  <noiseRangeVectorList count="2">
+    <noiseRangeVector>
+      <azimuthTime>2026-11-24T04:04:37.406696</azimuthTime>
+      <line>0</line>
+      <pixel count="3">0 40 80</pixel>
+      <noiseRangeLut count="3">1.919451e+03 1.885182e+03 1.852381e+03</noiseRangeLut>
+    </noiseRangeVector>
+    <noiseRangeVector>
+      <azimuthTime>2026-11-24T04:04:38.407107</azimuthTime>
+      <line>668</line>
+      <pixel count="3">0 40 80</pixel>
+      <noiseRangeLut count="3">1.908902e+03 1.874865e+03 1.842266e+03</noiseRangeLut>
+    </noiseRangeVector>
+  </noiseRangeVectorList>
+  <noiseAzimuthVectorList count="1">
+    <noiseAzimuthVector>
+      <swath>IW1</swath>
+      <firstAzimuthLine>0</firstAzimuthLine>
+      <firstRangeSample>0</firstRangeSample>
+      <lastAzimuthLine>20</lastAzimuthLine>
+      <lastRangeSample>80</lastRangeSample>
+      <line count="3">0 10 20</line>
+      <noiseAzimuthLut count="3">1.108751e+00 1.106065e+00 1.103385e+00</noiseAzimuthLut>
+    </noiseAzimuthVector>
+  </noiseAzimuthVectorList>
+</noise>
