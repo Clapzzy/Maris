@@ -45,7 +45,7 @@ class Lab:
         self.server = e.get('LAB_SERVER', '').rstrip('/')
         if not self.server:
             user = self.hub_user()
-            self.server = f"{self.hub}/user/{urllib.parse.quote(user['name'], safe='')}"
+            self.server = f"{self.hub}/user/{urllib.parse.quote(user['name'], safe='@')}"
 
     # -- HTTP --
     def req(self, method, url, body=None, raw=False, timeout=60):
@@ -116,22 +116,23 @@ class Lab:
             return [(m['name'], m['type'], m.get('size'), m['last_modified'])]
         return sorted((c['name'], c['type'], c.get('size'), c['last_modified']) for c in m['content'])
 
-    # -- kernels --
+    # -- kernels (started through /api/sessions: CDSE resets connections to /api/kernels) --
     def kernel(self, name='python3', session=None):
         saved = json.loads(SESSIONS.read_text()) if SESSIONS.exists() else {}
-        if session and session in saved:
-            kid = saved[session]
-            if any(k['id'] == kid for k in self.api('GET', 'kernels')):
-                return kid, False
-        kid = self.api('POST', 'kernels', dict(name=name))['id']
+        entry = saved.get(session) if session else None
+        if isinstance(entry, dict) and any(s['id'] == entry['session'] for s in self.api('GET', 'sessions')):
+            return entry['kernel'], None
+        s = self.api('POST', 'sessions', dict(path=f'.hk-{session or uuid.uuid4().hex[:8]}', name='', type='console',
+                                              kernel=dict(name=name)), timeout=180)
         if session:
-            saved[session] = kid
+            saved[session] = dict(kernel=s['kernel']['id'], session=s['id'])
             SESSIONS.parent.mkdir(parents=True, exist_ok=True)
             SESSIONS.write_text(json.dumps(saved))
-        return kid, session is None
+            return s['kernel']['id'], None
+        return s['kernel']['id'], s['id']
 
     def execute(self, code, kernel='python3', session=None, timeout=3600, quiet=False):
-        kid, temporary = self.kernel(kernel, session)
+        kid, temporary = self.kernel(kernel, session)   # temporary: the session id to delete afterwards
         ws = WebSocket(self.server.replace('https://', 'wss://').replace('http://', 'ws://') +
                        f'/api/kernels/{kid}/channels?session_id={uuid.uuid4().hex}', self.token)
         msg_id = uuid.uuid4().hex
@@ -145,7 +146,7 @@ class Lab:
         try:
             while not (idle and replied):
                 if time.time() > deadline:
-                    sys.exit(f'timeout after {timeout}s (kernel {kid} keeps running; `lab kernels --kill` stops it)')
+                    sys.exit(f'timeout after {timeout}s (its kernel keeps running; `lab kernels --kill` stops kernels started by hk)')
                 raw = ws.recv(timeout=max(1, deadline - time.time()))
                 if raw is None:
                     sys.exit('kernel websocket closed')
@@ -169,7 +170,7 @@ class Lab:
         finally:
             ws.close()
             if temporary:
-                self.api('DELETE', f'kernels/{kid}', raw=True)
+                self.api('DELETE', f'sessions/{temporary}', raw=True)
         return ok
 
     def sh(self, command, timeout=3600):
@@ -297,7 +298,7 @@ def main(argv=None):
     s = sub.add_parser('put'); s.add_argument('local'); s.add_argument('remote')
     s = sub.add_parser('get'); s.add_argument('remote'); s.add_argument('local')
     s = sub.add_parser('py'); s.add_argument('code', nargs='?'); s.add_argument('-f', '--file')
-    s.add_argument('--kernel', default='python3'); s.add_argument('--session'); s.add_argument('--timeout', type=int, default=3600)
+    s.add_argument('--kernel', default='geo'); s.add_argument('--session'); s.add_argument('--timeout', type=int, default=3600)
     s = sub.add_parser('sh'); s.add_argument('command'); s.add_argument('--timeout', type=int, default=3600)
     s = sub.add_parser('deploy'); s.add_argument('ref', nargs='?', default='HEAD')
     s = sub.add_parser('bg'); s.add_argument('name'); s.add_argument('command')
@@ -324,10 +325,11 @@ def main(argv=None):
             for name, spec in lab.api('GET', 'kernelspecs')['kernelspecs'].items():
                 print(name, '|', spec['spec']['display_name'])
             return 0
-        for k in lab.api('GET', 'kernels'):
-            print(k['id'], k['name'], k['execution_state'], k['last_activity'])
-            if a.kill:
-                lab.api('DELETE', f"kernels/{k['id']}", raw=True)
+        for s in lab.api('GET', 'sessions'):
+            ours = s['path'].startswith('.hk-')
+            print(s['id'][:8], s['kernel']['name'], s['kernel']['execution_state'], s['path'], '(hk)' if ours else '')
+            if a.kill and ours:   # never touch teammates' notebooks
+                lab.api('DELETE', f"sessions/{s['id']}", raw=True)
         return 0
     if a.cmd == 'ls':
         for name, typ, size, mod in lab.ls(a.path):
