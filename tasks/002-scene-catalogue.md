@@ -2,7 +2,7 @@
 
 **Title.** Sentinel-1 scene catalogue for the AOI and hotspots, marked against the AIS window
 **Size.** S
-**Status.** merged 171946c4
+**Status.** merged f407bdc0
 **Area.** maris/scenes.py, config.yaml (hotspots), tests/test_scenes.py, tests/fixtures/scenes/
 **Secrets.** none (the CDSE catalogue is public)
 
