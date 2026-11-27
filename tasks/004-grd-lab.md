@@ -2,7 +2,7 @@
 
 **Title.** Whole GRD download from EODATA S3 and calibration to sigma0, runnable on the CDSE lab
 **Size.** M
-**Status.** merged a08fce18
+**Status.** fix: inspection findings
 **Area.** maris/grd.py, requirements-lab.txt, requirements.txt, tests/test_grd.py, tests/fixtures/grd/
 **Secrets.** CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY
 
