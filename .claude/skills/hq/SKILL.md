@@ -5,7 +5,7 @@ description: Start or resume the Maris hackathon command center. Use at the star
 
 # Start or resume the command center
 
-1. Read `docs/hq.md` if it is not already in context. Do not reread `AGENTS.md`.
+1. Read `docs/hq.md` and `docs/now.md` (the live handover: links, what is running, next steps, open decisions, lessons) if they are not already in context. Do not reread `AGENTS.md`. Keep `docs/now.md` current at each gate.
 2. Run `scripts/hk status` (at most 30 lines). It shows the next deadlines, running and lost Codex sessions, jobs, open tasks, trunk and the 5-hour windows.
 3. If something is broken, fix that first, in this order:
    - a `LOST` session (its launcher died): read `hk result ID`, then decide re-spawn or drop;
