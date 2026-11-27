@@ -2,6 +2,20 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+hotspots:
+  bosphorus: [28.8, 41.0, 29.8, 41.6]
+  bg_ro_coast: [27.6, 42.0, 29.9, 45.2]
+  poti: [40.6, 41.7, 41.8, 42.5]
+
+scenes:
+  endpoint: https://catalogue.dataspace.copernicus.eu/odata/v1/Products
+  page_size: 100
+  max_requests: 100
+  request_interval_seconds: 1
+  timeout_seconds: 30
+  ais_padding_minutes: 30
+  display_timezone: Europe/Sofia
+
 ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000
