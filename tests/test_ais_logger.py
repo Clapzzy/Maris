@@ -127,6 +127,70 @@ class FakeSocket:
         await asyncio.Future()  # silent connection, cancelled by timeout/shutdown
 
 
+def test_default_open_timeout(config):
+    assert config["ais_logger"]["open_timeout_seconds"] == 60
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf")])
+def test_invalid_open_timeout(tmp_path, config, timeout):
+    config["ais_logger"]["open_timeout_seconds"] = timeout
+    path = tmp_path / "config.yaml"
+    path.write_text(ais.yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="ais_logger.open_timeout_seconds"):
+        ais.load_config(path)
+
+
+@pytest.mark.parametrize("timeout", [60, 30])
+def test_slow_handshake_subscribes_immediately(tmp_path, messages, config, timeout):
+    async def exercise():
+        config["ais_logger"]["open_timeout_seconds"] = timeout
+        received = asyncio.Event()
+        deadline = asyncio.Event()
+        attempts = []
+
+        class SlowSocket(FakeSocket):
+            async def __aenter__(self):
+                # Model the reported 25-second handshake without a wall-clock wait.
+                await asyncio.sleep(0)
+                if attempts[-1]["open_timeout"] <= 25:
+                    raise TimeoutError("timed out during opening handshake")
+                # Any event-loop yield before send would miss this stricter deadline.
+                asyncio.get_running_loop().call_soon(deadline.set)
+                return self
+
+            async def send(self, value):
+                assert not deadline.is_set(), "subscription must be sent immediately"
+                await super().send(value)
+
+            async def recv(self):
+                assert self.sent == [ais.subscription(config, "fixture-key")]
+                received.set()
+                return await super().recv()
+
+        socket = SlowSocket([json.dumps(messages[0])])
+
+        def connector(endpoint, *, open_timeout=10, **kwargs):
+            attempts.append({"open_timeout": open_timeout})
+            return socket
+
+        archive = ais.Archive(tmp_path / "ais.sqlite")
+        task = asyncio.create_task(ais.receive(archive, config, "fixture-key", connector))
+        try:
+            await asyncio.wait_for(received.wait(), 1)
+            assert attempts == [{"open_timeout": timeout}]
+            # recv's result reaches ingest on the next event-loop turn.
+            await asyncio.sleep(0)
+            assert archive.db.execute("SELECT mmsi, lat, lon FROM positions").fetchall() == [
+                (271000001, 42.15, 28.2)
+            ]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            archive.close()
+
+    asyncio.run(exercise())
+
+
 def test_disconnect_silence_and_resubscription(tmp_path, messages, config, capsys):
     async def exercise():
         config["ais_logger"].update(silence_seconds=0.01, reconnect_initial_seconds=0.001)
@@ -151,7 +215,8 @@ def test_disconnect_silence_and_resubscription(tmp_path, messages, config, capsy
             assert len(calls) == 3
             for socket in sockets:
                 assert socket.sent == [ais.subscription(config, "fixture-key")]
-            assert calls[0] == ("wss://stream.aisstream.io/v0/stream", {"compression": "deflate", "proxy": None})
+            assert calls[0] == ("wss://stream.aisstream.io/v0/stream",
+                                {"compression": "deflate", "proxy": None, "open_timeout": 60})
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

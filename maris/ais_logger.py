@@ -47,7 +47,7 @@ def load_config(path):
     if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
         raise ValueError("invalid AOI bbox")
     settings = config["ais_logger"]
-    for key in ("commit_seconds", "silence_seconds", "status_seconds",
+    for key in ("open_timeout_seconds", "commit_seconds", "silence_seconds", "status_seconds",
                 "status_lookback_hours", "reconnect_initial_seconds",
                 "reconnect_max_seconds", "coverage_grid_degrees", "coverage_hours"):
         if not math.isfinite(settings[key]) or settings[key] <= 0:
@@ -186,7 +186,9 @@ async def receive(archive, config, key, connector):
     while True:
         started = time.monotonic()
         try:
-            async with connector(settings["endpoint"], compression="deflate", proxy=None) as socket:
+            async with connector(settings["endpoint"], compression="deflate", proxy=None,
+                                 open_timeout=settings["open_timeout_seconds"]) as socket:
+                # AIS Stream requires subscription within 3 seconds of opening.
                 await socket.send(json.dumps(subscription(config, key)))
                 while True:
                     raw = await asyncio.wait_for(socket.recv(), settings["silence_seconds"])

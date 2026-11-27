@@ -4,6 +4,7 @@ aoi:
 
 ais_logger:
   endpoint: wss://stream.aisstream.io/v0/stream
+  open_timeout_seconds: 60
   message_types: [PositionReport, StandardClassBPositionReport, ShipStaticData]
   commit_seconds: 5
   silence_seconds: 60
