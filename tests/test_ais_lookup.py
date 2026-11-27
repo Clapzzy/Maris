@@ -123,7 +123,7 @@ def test_invalid_settings(tmp_path, settings, key, value):
 
 def run_cli(data, *args):
     return subprocess.run(
-        [sys.executable, "-B", "-m", "maris.ais_lookup", "--scene", SCENE, *args],
+        [sys.executable, "-B", "-m", "maris.ais_lookup", "--scene", SCENE + ".SAFE", *args],
         cwd=ais.ROOT, env={**os.environ, "MARIS_DATA": str(data)},
         capture_output=True, text=True, timeout=15,
     )

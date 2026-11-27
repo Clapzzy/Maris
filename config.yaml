@@ -72,6 +72,10 @@ sentinelhub:
   resolution_m: 10
   max_tile_pixels: 2500
   max_requests: 40
+  max_retries: 6           # Retries after each tile's first HTTP 429.
+  retry_initial_seconds: 30
+  retry_max_seconds: 240
+  min_scene_coverage_fraction: 0.10  # Requested bbox / actual scene footprint area.
   timeout_seconds: 120
   no_data_value: -9999
   dem_instance: COPERNICUS_30

@@ -23,6 +23,7 @@ import yaml
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from maris.scene_id import data_root
 
 ROOT = Path(__file__).resolve().parents[1]
 POSITION_TYPES = {"PositionReport", "StandardClassBPositionReport"}
@@ -325,7 +326,7 @@ def main():
     parser.add_argument("--hours", type=float, help="coverage lookback; default from config.yaml")
     args = parser.parse_args()
     config = load_config(args.config)
-    path = Path(os.environ.get("MARIS_DATA", ROOT / "data")) / "ais" / "ais.sqlite"
+    path = data_root() / "ais" / "ais.sqlite"
     if args.coverage:
         hours = config["ais_logger"]["coverage_hours"] if args.hours is None else args.hours
         try:

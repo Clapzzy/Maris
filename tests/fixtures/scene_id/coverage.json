@@ -1,0 +1,15 @@
+{
+  "footprint": {
+    "type": "Polygon",
+    "coordinates": [[[28, 42], [29, 42], [29, 43], [28, 43], [28, 42]]]
+  },
+  "cases": [
+    {"bbox": [28, 42, 28.05, 43], "fraction": 0.05, "accepted": false},
+    {"bbox": [27, 42, 28.05, 43], "fraction": 0.05, "accepted": false},
+    {"bbox": [28, 42, 28.1, 43], "fraction": 0.1, "accepted": true},
+    {"bbox": [28, 42, 28.5, 43], "fraction": 0.5, "accepted": true},
+    {"bbox": [27, 41, 30, 44], "fraction": 1.0, "accepted": true},
+    {"bbox": [30, 42, 31, 43], "fraction": 0.0, "accepted": false}
+  ],
+  "backoff_seconds": [30, 60, 120, 240, 240, 240]
+}

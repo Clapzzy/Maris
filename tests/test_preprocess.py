@@ -59,7 +59,8 @@ def test_config_validation(tmp_path, config, field, value):
 
 def test_scene_metadata():
     assert prep.scene_metadata(SCENE)["acquisition_time"] == "2026-11-27T12:00:00+00:00"
-    for name in ("../scene", "scene", SCENE + ".SAFE", SCENE.replace("20261127", "20261327")):
+    assert prep.scene_metadata(SCENE + ".SAFE") == prep.scene_metadata(SCENE)
+    for name in ("../scene", "scene", SCENE.replace("20261127", "20261327")):
         with pytest.raises(ValueError):
             prep.scene_metadata(name)
 

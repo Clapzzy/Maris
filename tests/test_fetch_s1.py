@@ -16,7 +16,7 @@ from maris import fetch_s1 as fetch
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch_s1"
-PRODUCT = "S1D_IW_GRDH_1SDV_20261125T155129_20261125T155154_005626_00ACA7_80F6.SAFE"
+PRODUCT = "S1D_IW_GRDH_1SDV_20261125T155129_20261125T155154_005626_00ACA7_80F6"
 
 
 @pytest.fixture
@@ -239,7 +239,7 @@ def integration(tmp_path, config, monkeypatch):
 
 
 def cli_args(config_path):
-    return ["--scene", PRODUCT, "--hotspot", "tiny", "--config", str(config_path)]
+    return ["--scene", PRODUCT + ".SAFE", "--hotspot", "tiny", "--config", str(config_path)]
 
 
 def test_cli_mosaic_summary_and_preview(integration, tmp_path, capsys):
@@ -294,6 +294,26 @@ def test_identical_rerun_is_read_only(integration, tmp_path, monkeypatch):
     assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
 
 
+def test_legacy_identity_and_equivalent_times_are_read_only(integration, tmp_path):
+    path, calls, _ = integration
+    fetch.main(cli_args(path))
+    directory = tmp_path / "runs" / PRODUCT
+    summary_path = directory / "fetch.summary.json"
+    summary = json.loads(summary_path.read_text())
+    for key in ("product_name", "scene_id"):
+        summary[key] += ".SAFE"
+    for key in ("start_time", "stop_time", "acquisition_time_utc"):
+        summary[key] = summary[key].replace("Z", "+00:00")
+    summary_path.write_text(json.dumps(summary))
+    with rasterio.open(directory / "sigma0.tif", "r+") as image:
+        image.update_tags(product_name=PRODUCT + ".SAFE", scene_id=PRODUCT + ".SAFE",
+                          acquisition_time_utc="2026-11-25T15:51:29.422289+00:00")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+    fetch.main(cli_args(path))
+    assert len(calls) == 4
+    assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+
+
 def test_cached_rebuild_costs_nothing(integration, tmp_path, monkeypatch):
     path, calls, _ = integration
     fetch.main(cli_args(path))
@@ -311,9 +331,11 @@ def test_cached_rebuild_costs_nothing(integration, tmp_path, monkeypatch):
     assert len(calls) == 4
 
 
-def test_failed_run_keeps_completed_cache_only(integration, tmp_path):
+def test_failed_run_keeps_completed_cache_only(integration, tmp_path, monkeypatch):
     path, calls, opener = integration
     normal_post = opener.open.side_effect
+    waits = []
+    monkeypatch.setattr(fetch.time, "sleep", waits.append)
 
     def failing_post(*args, **kwargs):
         if len(calls) == 2:
@@ -324,6 +346,8 @@ def test_failed_run_keeps_completed_cache_only(integration, tmp_path):
     with pytest.raises(SystemExit) as error:
         fetch.main(cli_args(path))
     assert error.value.code == 2
+    assert waits == [30, 60, 120, 240, 240, 240]
+    assert opener.open.call_count == 9  # Two cached successes, then seven attempts.
     directory = tmp_path / "runs" / PRODUCT
     assert list(directory.iterdir()) == []
     assert len(list((tmp_path / "raw" / "sh").glob("*/response.tif"))) == 2
@@ -355,6 +379,9 @@ def test_no_overwrite(integration, tmp_path, partial):
 
 def test_full_hotspot_budget_before_network(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    rows = json.loads((FIXTURES / "scenes.json").read_text())
+    rows[0]["footprint"] = json.loads((FIXTURES.parent / "scene_id" / "coverage.json").read_text())["footprint"]
+    (tmp_path / "scenes.json").write_text(json.dumps(rows))
     auth = Mock(side_effect=AssertionError("unexpected auth"))
     monkeypatch.setattr(fetch.ProcessClient, "authenticate", auth)
     with pytest.raises(SystemExit) as error:

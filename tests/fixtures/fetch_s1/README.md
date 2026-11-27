@@ -15,7 +15,9 @@ Tests replay these bytes through the mocked HTTP boundary.
 
 `scenes.json` copies the central S1D orbit-160 bg_ro_coast slice's name and
 acquisition timestamps from the team's saved catalogue (25 November 2026,
-17:51:29 Sofia). Its AIS coverage flag is false; this fixture claims no match.
+17:51:29 Sofia). Its footprint is a synthetic rectangle matching the tiny mosaic
+bbox, so the integration requests cover 100% of it; it is not a real scene
+footprint. Its AIS coverage flag is false; this fixture claims no match.
 
 The split fixture is a hand-defined 5 x 3 grid over [10,20,15,23], one degree
 per pixel. A 2-pixel request limit yields six windows (2,2), (2,2), (1,2),

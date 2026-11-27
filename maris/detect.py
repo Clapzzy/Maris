@@ -17,8 +17,9 @@ from rasterio.enums import Resampling
 from rasterio.windows import Window
 import yaml
 
+from maris.scene_id import data_root, run_dir
 from maris.cfar import candidates
-from maris.preprocess import ROOT, png_metadata, scene_metadata, validate_input
+from maris.preprocess import ROOT, png_metadata, scene_metadata, validate_input, validate_tags
 
 
 OUTPUTS = ("detect.geojson", "chips", "detect.png", "detect.summary.json")
@@ -63,9 +64,7 @@ def validate_rasters(power, prepared, mask, metadata):
         if (source.shape != power.shape or source.crs != power.crs
                 or source.transform != power.transform):
             raise ValueError(f"{name} grid must match sigma0.tif exactly")
-        for key in ("scene_id", "acquisition_time"):
-            if source.tags().get(key) != metadata[key]:
-                raise ValueError(f"{name} {key} missing or disagrees with requested scene")
+        validate_tags(source.tags(), metadata, name, required=True)
 
 
 def write_chips(stage, prepared, detections, settings, metadata):
@@ -134,7 +133,7 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
         raise ValueError("only method cfar is available")
     metadata = scene_metadata(scene)
     settings = load_config(config_path)["detect"]
-    run = Path(data_dir) / "runs" / scene
+    run = run_dir(scene, data_dir)
     for name in OUTPUTS:
         if (run / name).exists() or (run / name).is_symlink():
             raise FileExistsError(f"refusing to overwrite {run / name}")
@@ -196,9 +195,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     args = parser.parse_args(argv)
     try:
-        if not os.environ.get("MARIS_DATA"):
-            raise ValueError("set MARIS_DATA to the shared data directory")
-        summary = detect(args.scene, os.environ["MARIS_DATA"], args.config, args.method)
+        summary = detect(args.scene, data_root(), args.config, args.method)
         print(json.dumps(summary, allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
         parser.exit(1, f"detect: {error}\n")

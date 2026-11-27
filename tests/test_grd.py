@@ -15,6 +15,7 @@ from maris import grd
 
 FIXTURES = Path(__file__).parent / "fixtures" / "grd"
 SCENE = json.loads((FIXTURES / "scene.json").read_text())
+SCENE["product_name"] = SCENE["product_name"].removesuffix(".SAFE")
 PREFIX = SCENE["s3_path"].removeprefix("/eodata/") + "/"
 
 
@@ -46,6 +47,7 @@ def test_scene_identity(tmp_path):
     catalogue = tmp_path / "scenes.json"
     catalogue.write_text(json.dumps([SCENE]))
     assert grd.load_scene(catalogue, SCENE["product_name"]) == (SCENE, PREFIX)
+    assert grd.load_scene(catalogue, SCENE["product_name"] + ".SAFE") == (SCENE, PREFIX)
     bad = dict(SCENE, s3_path=SCENE["s3_path"].replace("/2026/", "/2025/"))
     catalogue.write_text(json.dumps([bad]))
     with pytest.raises(ValueError, match="S3Path"):
@@ -255,7 +257,7 @@ def test_failure_preserves_raw_then_cache_retry_and_no_overwrites(tmp_path, monk
     assert not list(run_dir.iterdir())
     assert len(list(workdir.rglob("*.tiff"))) == 2
     assert not list(workdir.rglob(".grd-calibrated-*"))
-    unrelated = workdir / SCENE["product_name"] / "keep.txt"
+    unrelated = workdir / (SCENE["product_name"] + ".SAFE") / "keep.txt"
     unrelated.write_text("another step's data")
     monkeypatch.setattr(grd, "quicklook", original)
     summary = grd.run(SCENE["product_name"], catalogue, data_dir, workdir, grd.ROOT / "config.yaml",

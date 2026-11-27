@@ -419,10 +419,12 @@ def test_cli_missing_inputs_environment_and_bad_scene(tmp_path, monkeypatch, cap
     assert result.returncode == 1
     assert "detect.geojson" in result.stderr
     assert not (tmp_path / "runs").exists()
+    from maris import scene_id
     monkeypatch.delenv("MARIS_DATA", raising=False)
+    monkeypatch.setattr(scene_id, "ROOT", tmp_path)
     with pytest.raises(SystemExit) as error:
         match.main(["--scene", SCENE])
     assert error.value.code == 1
-    assert "set MARIS_DATA" in capsys.readouterr().err
+    assert "MARIS_DATA=" in capsys.readouterr().err
     with pytest.raises(ValueError, match="official Sentinel-1"):
         match.match_scene("../escape", tmp_path)

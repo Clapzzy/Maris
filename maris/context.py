@@ -16,6 +16,7 @@ import zipfile
 
 import yaml
 
+from maris.scene_id import data_root
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYERS = ("cables", "pipelines", "eez", "ports", "zones", "ignore")
@@ -397,12 +398,10 @@ def main():
     args = parser.parse_args()
     if not args.build:
         parser.error("choose --build")
-    data_root = os.environ.get("MARIS_DATA")
-    if not data_root:
-        parser.error("MARIS_DATA must point to the shared data directory")
+    data = data_root()
     try:
         config = load_config(args.config)
-        summary = build(Path(data_root), config)
+        summary = build(data, config)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"context: {error}\n")
     print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))

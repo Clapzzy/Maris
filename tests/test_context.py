@@ -180,8 +180,11 @@ def test_explicit_empty_layer_and_no_maris_data(tmp_path, config, monkeypatch):
     summary = context.build(tmp_path, config)
     assert summary["layers"]["ignore"]["feature_count"] == 0
     assert summary["layers"]["ignore"]["input_mode"] == "incoming"
+    from maris import scene_id
     monkeypatch.delenv("MARIS_DATA", raising=False)
+    monkeypatch.setattr(scene_id, "ROOT", tmp_path)
+    calls = []
+    monkeypatch.setattr(context, "build", lambda *args: calls.append(args) or {"layers": {}})
     monkeypatch.setattr("sys.argv", ["context", "--build"])
-    with pytest.raises(SystemExit) as error:
-        context.main()
-    assert error.value.code == 2
+    context.main()
+    assert calls[0][0] == tmp_path / "data"

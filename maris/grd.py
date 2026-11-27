@@ -22,6 +22,9 @@ from rasterio.windows import Window
 import yaml
 
 
+from maris.scene_id import canonical, data_root, run_dir as scene_run_dir
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "https://eodata.dataspace.copernicus.eu"
 BUCKET = "eodata"
@@ -29,17 +32,18 @@ PRODUCT = re.compile(r"S1[ABCD]_IW_GRDH_1SDV_\d{8}T\d{6}_\d{8}T\d{6}_\d{6}_[0-9A
 
 
 def load_scene(catalogue, name):
-    if not PRODUCT.fullmatch(name):
-        raise ValueError("--scene must be an official dual-polarisation IW GRDH product name (.SAFE)")
+    name = canonical(name)
+    if not PRODUCT.fullmatch(name + ".SAFE"):
+        raise ValueError("--scene must be an official dual-polarisation IW GRDH product name")
     scenes = json.loads(Path(catalogue).read_text())
-    matches = [scene for scene in scenes if scene["product_name"] == name]
+    matches = [scene for scene in scenes if canonical(scene["product_name"]) == name]
     if len(matches) != 1:
         raise ValueError("scene must occur exactly once in scenes.json")
-    scene = matches[0]
+    scene = dict(matches[0], product_name=name)
     prefix = scene.get("s3_path") or ""
     prefix = prefix.removeprefix("s3://eodata/").removeprefix("/eodata/").rstrip("/")
     date = name.split("_")[4][:8]
-    expected = f"Sentinel-1/SAR/IW_GRDH_1S/{date[:4]}/{date[4:6]}/{date[6:]}/{name}"
+    expected = f"Sentinel-1/SAR/IW_GRDH_1S/{date[:4]}/{date[4:6]}/{date[6:]}/{name}.SAFE"
     if prefix != expected:
         raise ValueError("catalogue S3Path does not match the product name/date")
     if not scene.get("start_time"):
@@ -283,7 +287,8 @@ def calibrate_measurement(measurement, lut, output, settings, scene, noise=None)
                        tiled=True, blockxsize=block_size, blockysize=block_size,
                        compress="deflate", BIGTIFF="IF_SAFER")
         with rasterio.open(output, "w", **profile) as destination:
-            destination.update_tags(product_name=scene["product_name"], acquisition_time=scene["start_time"],
+            destination.update_tags(product_name=canonical(scene["product_name"]),
+                                    scene_id=canonical(scene["product_name"]), acquisition_time=scene["start_time"],
                                     units="linear sigma0", polarisation=lut.polarisation,
                                     thermal_noise_removal="applied" if noise is not None else "not applied")
             for row in range(0, source.height, block_size):
@@ -320,7 +325,8 @@ def warp_measurements(calibrated, output, settings, scene):
                        dtype="float32", crs="EPSG:4326", transform=transform, nodata=float("nan"),
                        tiled=True, blockxsize=block_size, blockysize=block_size, compress="deflate",
                        BIGTIFF="IF_SAFER") as destination:
-        destination.update_tags(product_name=scene["product_name"], acquisition_time=scene["start_time"],
+        destination.update_tags(product_name=canonical(scene["product_name"]),
+                                scene_id=canonical(scene["product_name"]), acquisition_time=scene["start_time"],
                                 units="linear sigma0", calibration="max(DN^2 - noise, 0) / interpolated_sigmaNought^2"
                                 if noise_removal == "applied" else "DN^2 / interpolated_sigmaNought^2",
                                 georeferencing="measurement GCP thin plate spline; no terrain correction",
@@ -392,9 +398,10 @@ def quicklook(raster, output, settings, scene):
 def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False, client=None):
     started = time.monotonic()
     settings = load_settings(config_path)
+    scene_name = canonical(scene_name)
     scene, prefix = load_scene(catalogue, scene_name)
     data_dir, workdir = Path(data_dir), Path(workdir)
-    run_dir = data_dir / "runs" / scene_name
+    run_dir = scene_run_dir(scene_name, data_dir)
     names = ("sigma0.tif", "grd.png", "grd.summary.json")
     run_dir.mkdir(parents=True, exist_ok=True)
     for name in names:
@@ -406,7 +413,7 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
         pass
     published = []
     try:
-        product_dir = workdir / scene_name
+        product_dir = workdir / (scene_name + ".SAFE")
         files, downloaded = download_product(client if client is not None else s3_client(settings),
                                              prefix, product_dir, settings["download_chunk_bytes"])
         bands = components(files)
@@ -490,14 +497,14 @@ def main(argv=None, *, client=None):
     parser.add_argument("--workdir", type=Path, help="default: $MARIS_DATA/raw/grd")
     parser.add_argument("--delete-raw", action="store_true")
     args = parser.parse_args(argv)
-    data_dir = Path(os.environ.get("MARIS_DATA", ROOT / "data"))
+    data_dir = data_root()
     try:
         summary = run(args.scene, args.catalogue or data_dir / "scenes.json", data_dir,
                       args.workdir or data_dir / "raw" / "grd", args.config, args.delete_raw, client=client)
     except (ValueError, OSError, KeyError, ET.ParseError) as error:
         parser.exit(1, f"GRD failed: {error}\n")
-    print(json.dumps({"product_name": args.scene, "bytes_downloaded": summary["bytes_downloaded"],
-                      "output": str(data_dir / "runs" / args.scene / "sigma0.tif")}))
+    print(json.dumps({"product_name": summary["product_name"], "bytes_downloaded": summary["bytes_downloaded"],
+                      "output": str(scene_run_dir(args.scene, data_dir) / "sigma0.tif")}))
     return 0
 
 

@@ -22,6 +22,8 @@ from shapely.ops import transform
 import yaml
 
 
+from maris.scene_id import canonical, data_root, run_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 GEOD = Geod(ellps="WGS84")
 
@@ -139,8 +141,7 @@ def lookup(path, target, footprint, settings):
 
 def resolve_scene(catalogue, scene, explicit_time=None, bbox=None):
     """Read task-002 scene fields; accept common UTC field-name spellings."""
-    if not scene or scene in {".", ".."} or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in scene):
-        raise ValueError("scene must be a product name, without path separators")
+    scene = canonical(scene)
     if (explicit_time is None) != (bbox is None):
         raise ValueError("--time and --bbox must be supplied together")
     records = []
@@ -151,7 +152,7 @@ def resolve_scene(catalogue, scene, explicit_time=None, bbox=None):
             records = records["scenes"]
         if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
             raise ValueError("scenes.json must contain a scene list")
-    found = [record for record in records if record.get("name", record.get("product_name")) == scene]
+    found = [record for record in records if canonical(record.get("name", record.get("product_name"))) == scene]
     if len(found) > 1:
         raise ValueError("duplicate scene in catalogue")
     if found:
@@ -198,11 +199,12 @@ OUTPUT_SCHEMA = pa.schema([
 
 def write_scene(data, scene, settings, config_path, explicit_time=None, bbox=None):
     started = time.monotonic()
+    scene = canonical(scene)
     data = Path(data).resolve()
     catalogue = data / "scenes.json"
     target, footprint, provenance = resolve_scene(catalogue, scene, explicit_time, bbox)
     archive = data / "ais" / "ais.sqlite"
-    directory = data / "runs" / scene
+    directory = run_dir(scene, data)
     parquet_path = directory / "ais_at_scene.parquet"
     summary_path = directory / "ais_lookup.summary.json"
     for path in (parquet_path, summary_path):
@@ -268,7 +270,7 @@ def main():
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
-        data = Path(os.environ.get("MARIS_DATA", ROOT / "data"))
+        data = data_root()
         summary = write_scene(data, args.scene, settings, args.config, args.time, args.bbox)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, yaml.YAMLError) as error:
         parser.error(f"AIS lookup: {error}")

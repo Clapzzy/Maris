@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import argparse
 import csv
-from datetime import datetime, timezone
 import json
 import math
 import os
 from pathlib import Path
-import re
 import tempfile
 import time
 
@@ -22,23 +20,14 @@ from rasterio.windows import Window, transform as window_transform
 import yaml
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SCENE = re.compile(
-    r"S1[ABCD]_[A-Z0-9]{2}_[A-Z0-9_]{4}_[0-2][AS][SD][HV]_"
-    r"(\d{8}T\d{6})_(\d{8}T\d{6})_\d{6}_[0-9A-F]{6}_[0-9A-F]{4}"
-)
+from maris.scene_id import ROOT, canonical, interval, acquisition_in_interval, data_root, run_dir
 
 
 def scene_metadata(scene):
-    match = SCENE.fullmatch(scene)
-    if not match:
-        raise ValueError("scene must be an official Sentinel-1 product name (without .SAFE)")
-    times = [datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
-             for value in match.groups()]
-    if times[1] < times[0]:
-        raise ValueError("scene acquisition ends before it starts")
-    return {"scene_id": scene, "acquisition_time": times[0].isoformat(),
-            "acquisition_end": times[1].isoformat()}
+    scene = canonical(scene)
+    start, stop = interval(scene)
+    return {"scene_id": scene, "acquisition_time": start.isoformat(),
+            "acquisition_end": stop.isoformat()}
 
 
 def load_config(path=ROOT / "config.yaml"):
@@ -74,10 +63,20 @@ def validate_input(source, metadata):
             or source.crs != CRS.from_epsg(4326)
             or source.nodata is None or not math.isnan(source.nodata)):
         raise ValueError("sigma0.tif must have two float32 VV/VH bands, EPSG:4326, NaN nodata")
-    for key in ("scene_id", "acquisition_time"):
-        value = source.tags().get(key)
-        if value is not None and value != metadata[key]:
-            raise ValueError(f"sigma0.tif {key} disagrees with requested scene")
+    validate_tags(source.tags(), metadata, "sigma0.tif")
+
+
+def validate_tags(tags, metadata, name, required=False):
+    for key in ("scene_id", "product_name"):
+        value = tags.get(key)
+        if value is not None and canonical(value) != metadata["scene_id"]:
+            raise ValueError(f"{name} {key} disagrees with requested scene")
+    for key in ("acquisition_time", "acquisition_time_utc"):
+        value = tags.get(key)
+        if value is not None and not acquisition_in_interval(value, metadata["scene_id"]):
+            raise ValueError(f"{name} {key} disagrees with requested scene")
+    if required and any(key not in tags for key in ("scene_id", "acquisition_time")):
+        raise ValueError(f"{name} scene_id/acquisition_time missing")
 
 
 def sigma0_to_rgb(sigma0, settings):
@@ -190,7 +189,7 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
     config = load_config(config_path)
     settings = config["preprocess"]
     data_dir = Path(data_dir)
-    run = data_dir / "runs" / scene
+    run = run_dir(scene, data_dir)
     input_path = run / "sigma0.tif"
     land_path = data_dir / "context" / "land.gpkg"
     for name in OUTPUTS:
@@ -263,9 +262,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     args = parser.parse_args(argv)
     try:
-        if not os.environ.get("MARIS_DATA"):
-            raise ValueError("set MARIS_DATA to the shared data directory")
-        summary = preprocess(args.scene, os.environ["MARIS_DATA"], args.config)
+        summary = preprocess(args.scene, data_root(), args.config)
         print(json.dumps(summary, allow_nan=False))
     except (ValueError, OSError, rasterio.errors.RasterioError) as error:
         parser.exit(1, f"preprocess: {error}\n")

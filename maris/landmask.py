@@ -27,6 +27,7 @@ from shapely.geometry import box, mapping
 from shapely.ops import transform
 
 from maris.preprocess import ROOT, load_config
+from maris.scene_id import data_root
 
 
 def polygon_parts(geometry):
@@ -149,9 +150,7 @@ def main(argv=None):
     started = time.perf_counter()
     try:
         config = load_config(args.config)
-        if not os.environ.get("MARIS_DATA"):
-            raise ValueError("set MARIS_DATA to the shared data directory")
-        data = Path(os.environ["MARIS_DATA"])
+        data = data_root()
         output = data / "context" / "land.gpkg"
         summary_path = output.with_name("landmask.summary.json")
         if output.exists() or summary_path.exists():

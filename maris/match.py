@@ -18,6 +18,7 @@ from scipy.optimize import linear_sum_assignment
 import yaml
 
 from maris.preprocess import scene_metadata
+from maris.scene_id import data_root
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -341,9 +342,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     args = parser.parse_args(argv)
     try:
-        if not os.environ.get("MARIS_DATA"):
-            raise ValueError("set MARIS_DATA to the shared data directory")
-        summary = match_scene(args.scene, os.environ["MARIS_DATA"], args.config)
+        summary = match_scene(args.scene, data_root(), args.config)
         print(json.dumps(summary, allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError, pa.ArrowException) as error:
         parser.exit(1, f"match: {error}\n")

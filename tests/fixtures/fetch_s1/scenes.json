@@ -7,6 +7,33 @@
     "hotspots": [
       "bg_ro_coast"
     ],
-    "in_ais_window": false
+    "in_ais_window": false,
+    "footprint": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            10,
+            20
+          ],
+          [
+            10.0003,
+            20
+          ],
+          [
+            10.0003,
+            20.0003
+          ],
+          [
+            10,
+            20.0003
+          ],
+          [
+            10,
+            20
+          ]
+        ]
+      ]
+    }
   }
 ]

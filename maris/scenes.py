@@ -18,6 +18,9 @@ from zoneinfo import ZoneInfo
 import yaml
 
 
+from maris.scene_id import canonical, data_root
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
 
@@ -173,7 +176,7 @@ def normalize(product, hotspots):
         raise ValueError("catalogue acquisition ends before it starts")
     footprint = product["GeoFootprint"]
     return {
-        "product_name": product["Name"], "id": product["Id"],
+        "product_name": canonical(product["Name"]), "id": product["Id"],
         "start_time": iso(start), "stop_time": iso(stop), "footprint": footprint,
         "orbit_direction": attributes.get("orbitDirection"),
         "relative_orbit": attributes.get("relativeOrbitNumber"),
@@ -297,7 +300,7 @@ def main(argv=None):
         parser.error("--list cannot be combined with --start/--end")
     if not args.list and (args.start is None or args.end is None):
         parser.error("provide both --start and --end, or --list")
-    data_dir = Path(os.environ.get("MARIS_DATA", ROOT / "data"))
+    data_dir = data_root()
     try:
         config = load_config(args.config)
         if args.list:

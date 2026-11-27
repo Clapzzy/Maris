@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from maris.scene_id import data_root
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = ("preprocess", "detect", "ais_lookup", "match", "risk", "alerts")
 SHIP_FILES = ("risk.geojson", "match.geojson", "detect.geojson")
@@ -294,9 +295,7 @@ def main(argv=None):
     parser.add_argument("--scene", required=True)
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     args = parser.parse_args(argv)
-    root = os.environ.get("MARIS_DATA")
-    if not root:
-        parser.error("MARIS_DATA must point to the cached data directory")
+    root = data_root()
     try:
         summary = prepare_overlay(root, args.scene, load_settings(args.config))
     except (OSError, ValueError, KeyError) as error:

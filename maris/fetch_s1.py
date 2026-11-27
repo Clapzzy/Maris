@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import math
@@ -18,13 +19,16 @@ from urllib.request import Request, build_opener
 
 import numpy as np
 from PIL import Image, PngImagePlugin
-from pyproj import Geod
+from pyproj import Geod, Transformer
 import rasterio
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
 from rasterio.windows import Window, bounds as window_bounds
 import yaml
+from shapely.geometry import box, shape
+from shapely.ops import transform
 
+from maris.scene_id import acquisition_in_interval, canonical, data_root, run_dir
 from maris.scenes import NoRedirect, iso, utc, validate_box
 
 
@@ -57,11 +61,21 @@ def load_config(path):
         raise ValueError("invalid sentinelhub.quicklook_db_range")
     if settings["dem_instance"] != "COPERNICUS_30":
         raise ValueError("sentinelhub.dem_instance must be COPERNICUS_30")
+    for key, maximum in (("max_retries", 6), ("retry_initial_seconds", 30),
+                         ("retry_max_seconds", 240)):
+        if type(settings[key]) is not int or not 1 <= settings[key] <= maximum:
+            raise ValueError(f"invalid sentinelhub.{key}")
+    if settings["retry_initial_seconds"] > settings["retry_max_seconds"]:
+        raise ValueError("initial retry delay must not exceed maximum")
+    coverage = settings["min_scene_coverage_fraction"]
+    if not isinstance(coverage, (int, float)) or not math.isfinite(coverage) or not 0 < coverage <= 1:
+        raise ValueError("invalid sentinelhub.min_scene_coverage_fraction")
     return config
 
 
 def resolve_scene(data_dir, product, explicit_time=None):
     """Use exact catalogue times, or the official product's encoded interval."""
+    product = canonical(product)
     match = PRODUCT.fullmatch(product)
     if not match:
         raise ValueError("--scene must be an official Sentinel-1 IW GRDH dual-VV/VH product name")
@@ -71,8 +85,7 @@ def resolve_scene(data_dir, product, explicit_time=None):
         raise ValueError("product acquisition interval is invalid")
     catalogue = Path(data_dir) / "scenes.json"
     records = json.loads(catalogue.read_text()) if catalogue.exists() else []
-    matches = [s for s in records if s["product_name"].removesuffix(".SAFE") ==
-               product.removesuffix(".SAFE")]
+    matches = [s for s in records if canonical(s["product_name"]) == product]
     if len(matches) > 1:
         raise ValueError("scene has duplicate catalogue records")
     if matches:
@@ -88,7 +101,30 @@ def resolve_scene(data_dir, product, explicit_time=None):
         if not start <= value <= stop:
             raise ValueError("--time must fall within the named scene's acquisition interval")
     return {"product_name": product, "start_time": iso(start), "stop_time": iso(stop),
-            "acquisition_time_utc": iso(start + (stop - start) / 2), "source": source}
+            "acquisition_time_utc": iso(start + (stop - start) / 2), "source": source,
+            "footprint": matches[0].get("footprint") if matches else None}
+
+
+def check_coverage(scene, bbox, settings):
+    """Fraction of the actual scene covered by the bbox, in equal-area metres."""
+    validate_box(bbox)
+    if not scene.get("footprint"):
+        raise ValueError("scene footprint required in scenes.json to check bbox coverage")
+    footprint = shape(scene["footprint"])
+    if (footprint.geom_type not in {"Polygon", "MultiPolygon"} or
+            footprint.is_empty or not footprint.is_valid or footprint.area <= 0):
+        raise ValueError("scene footprint must be a valid nonempty polygon")
+    project = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True).transform
+    area = transform(project, footprint).area
+    intersection = footprint.intersection(box(*bbox))
+    coverage = transform(project, intersection).area / area
+    if not math.isfinite(coverage):
+        raise ValueError("scene footprint coverage is not finite")
+    minimum = settings["min_scene_coverage_fraction"]
+    print(f"Scene footprint coverage: {coverage:.2%}; minimum: {minimum:.2%}", flush=True)
+    if coverage + 1e-12 < minimum:
+        raise ValueError(f"bbox covers {coverage:.2%} of scene footprint; minimum {minimum:.2%}")
+    return coverage
 
 
 @dataclass(frozen=True)
@@ -174,6 +210,27 @@ def validate_tiff(content, payload):
         image.read()  # Decode now, so truncated compressed tiles never enter the cache.
 
 
+class RateLimited(ValueError):
+    def __init__(self, message, retry_after):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def retry_delay(retry_after, fallback):
+    """Retry-After supports either delay seconds or an HTTP-date."""
+    if retry_after is not None:
+        try:
+            seconds = float(retry_after)
+        except (TypeError, ValueError):
+            try:
+                seconds = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                seconds = float("nan")
+        if math.isfinite(seconds):
+            return max(0, seconds)
+    return fallback
+
+
 def post_process(payload, settings, session):
     try:
         headers = session.session_headers
@@ -188,8 +245,13 @@ def post_process(payload, settings, session):
             return response.read(), dict(response.headers)
     except HTTPError as error:
         body = error.read().decode("utf-8", errors="replace")
-        raise ValueError(f"CDSE Process API HTTP {error.code}; response not cached; "
-                         f"server response: {body}") from None
+        message = (f"CDSE Process API HTTP {error.code}; response not cached; "
+                   f"server response: {body}")
+        if error.code == 429:
+            header = next((value for key, value in (error.headers or {}).items()
+                           if key.lower() == "retry-after"), None)
+            raise RateLimited(message, header) from None
+        raise ValueError(message) from None
     except URLError:
         raise ValueError("CDSE Process API connection failed; response not cached") from None
 
@@ -234,8 +296,20 @@ class ProcessClient:
         else:
             if self.session is None:
                 self.session = self.authenticate()
-            self.requests += 1
-            content, headers = post_process(payload, self.settings, self.session)
+            for attempt in range(self.settings["max_retries"] + 1):
+                self.requests += 1
+                try:
+                    content, headers = post_process(payload, self.settings, self.session)
+                    break
+                except RateLimited as error:
+                    if attempt == self.settings["max_retries"]:
+                        raise ValueError(f"{error}; exhausted {attempt} retries") from None
+                    fallback = min(self.settings["retry_initial_seconds"] * 2 ** attempt,
+                                   self.settings["retry_max_seconds"])
+                    delay = retry_delay(error.retry_after, fallback)
+                    print(f"HTTP 429: retry {attempt + 1}/{self.settings['max_retries']} "
+                          f"in {delay:g} s", flush=True)
+                    time.sleep(delay)
             validate_tiff(content, payload)
             units = next((value for key, value in headers.items()
                           if key.lower() == "x-processingunits-spent"), None)
@@ -298,11 +372,17 @@ def check_existing(directory, identity):
         raise FileExistsError("refusing to overwrite partial or linked fetch outputs; "
                               "preserve them or choose another MARIS_DATA")
     summary = json.loads((directory / "fetch.summary.json").read_text())
+    for key in ("product_name", "scene_id"):
+        if key in summary:
+            summary[key] = canonical(summary[key])
+    for key in ("start_time", "stop_time", "acquisition_time_utc"):
+        if key in summary:
+            summary[key] = iso(utc(summary[key]))
     if any(summary.get(key) != value for key, value in identity.items()):
         raise FileExistsError("refusing to overwrite fetch outputs with different scene/grid/settings")
     with rasterio.open(directory / "sigma0.tif") as image:
-        if (image.tags().get("product_name") != identity["product_name"] or
-                image.tags().get("acquisition_time_utc") != identity["acquisition_time_utc"] or
+        if (canonical(image.tags().get("product_name")) != identity["product_name"] or
+                not acquisition_in_interval(image.tags().get("acquisition_time_utc"), identity["scene_id"]) or
                 image.count != 2 or image.dtypes != ("float32", "float32") or
                 image.crs != rasterio.crs.CRS.from_epsg(4326) or
                 [image.width, image.height] != identity["size"] or
@@ -338,9 +418,11 @@ def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time
     started = time.monotonic()
     data_dir = Path(data_dir)
     scene = resolve_scene(data_dir, product, explicit_time)
+    product = scene["product_name"]
+    coverage = check_coverage(scene, bbox, settings)
     grid = make_grid(bbox, settings["resolution_m"])
     identity = output_identity(scene, grid, settings)
-    directory = data_dir / "runs" / product
+    directory = run_dir(product, data_dir)
     existing = check_existing(directory, identity)
     if existing is not None:
         print("Identical fetch outputs already exist; no network requests or writes", flush=True)
@@ -382,6 +464,8 @@ def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time
         known_units = [value for value in client.processing_units if value is not None]
         summary = {
             **identity, "scene_source": scene["source"], "hotspot": hotspot,
+            "scene_coverage_fraction": coverage,
+            "coverage_method": "bbox intersection / footprint in equal-area EPSG:6933",
             "bands": ["VV", "VH"], "dtype": "float32", "crs": "EPSG:4326",
             "backscatter": "sigma0_ellipsoid", "units": "linear", "nodata": "NaN",
             "resolution_degrees_requested": list(grid.resolution_degrees),
@@ -434,13 +518,13 @@ def main(argv=None):
         if args.hotspot is not None and args.hotspot not in config["hotspots"]:
             raise ValueError(f"unknown hotspot: {args.hotspot}")
         bbox = config["hotspots"][args.hotspot] if args.hotspot is not None else args.bbox
-        data_dir = Path(os.environ.get("MARIS_DATA", ROOT / "data"))
+        data_dir = data_root()
         summary = fetch_scene(data_dir, args.scene, bbox, config["sentinelhub"], args.config,
                               explicit_time=args.time, hotspot=args.hotspot, force=args.force)
     except (OSError, ValueError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
         parser.error(str(error))
     print(f"Fetched {summary['product_name']}; size={summary['size']}; "
-          f"output={data_dir / 'runs' / args.scene / 'sigma0.tif'}")
+          f"output={run_dir(args.scene, data_dir) / 'sigma0.tif'}")
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ def test_query(config):
 def test_recorded_fields(pages, config):
     first = scenes.normalize(pages[0]["value"][0], config["hotspots"])
     assert first == {
-        "product_name": "S1A_IW_GRDH_1SDV_20241120T041316_20241120T041341_056633_06F272_9023.SAFE",
+        "product_name": "S1A_IW_GRDH_1SDV_20241120T041316_20241120T041341_056633_06F272_9023",
         "id": "aec9f83c-cd56-4218-a85a-44da2b73bbd3",
         "start_time": "2024-11-20T04:13:16.548807Z",
         "stop_time": "2024-11-20T04:13:41.548590Z",

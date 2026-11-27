@@ -18,6 +18,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import yaml
 
+from maris.scene_id import data_root
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = "https://gateway.api.globalfishingwatch.org/v3"
@@ -347,7 +349,7 @@ def main(argv=None):
     try:
         settings = load_config(args.config)
         summary = collect(args.kind, settings, args.bbox, args.start, args.end,
-                          Path(os.environ.get("MARIS_DATA", ROOT / "data")), args.config)
+                          data_root(), args.config)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(f"GFW {args.kind}: {summary['features']} features, {summary['requests']} requests; "

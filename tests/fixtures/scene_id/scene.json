@@ -1,0 +1,15 @@
+{
+  "product_name": "S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005626_00ACA7_0FF7",
+  "annotation_time": "2026-11-24T04:04:37.406696Z",
+  "midpoint_time": "2026-11-24T04:04:49.500000Z",
+  "shape": [64, 64],
+  "bbox": [28.0, 43.9936, 28.0064, 44.0],
+  "background_power": [0.01, 0.001],
+  "ship_row": 32,
+  "ship_columns": [30, 31, 32],
+  "ship_power": [1.0, 0.01],
+  "expected_sea_pixels": 4096,
+  "expected_ships": 1,
+  "expected_ship_column": 31,
+  "expected_ship_length_m": 30
+}

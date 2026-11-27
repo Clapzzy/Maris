@@ -279,12 +279,16 @@ def test_existing_output_refused(scene_files, name):
     assert (run / name).is_symlink()
 
 
-def test_cli_requires_data_dir(monkeypatch, capsys):
+def test_cli_defaults_data_dir(monkeypatch, capsys, tmp_path):
+    from maris import scene_id
+
     monkeypatch.delenv("MARIS_DATA", raising=False)
-    with pytest.raises(SystemExit) as error:
-        detect.main(["--scene", json.loads((FIXTURES / "scene.json").read_text())["scene_id"]])
-    assert error.value.code == 1
-    assert "set MARIS_DATA" in capsys.readouterr().err
+    monkeypatch.setattr(scene_id, "ROOT", tmp_path)
+    calls = []
+    monkeypatch.setattr(detect, "detect", lambda *args: calls.append(args) or {})
+    detect.main(["--scene", json.loads((FIXTURES / "scene.json").read_text())["scene_id"]])
+    assert calls[0][1] == tmp_path / "data"
+    assert f"MARIS_DATA={tmp_path / 'data'}" in capsys.readouterr().err
 
 
 def test_publish_failure_removes_only_own_files(tmp_path, monkeypatch):
