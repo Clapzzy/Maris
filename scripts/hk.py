@@ -163,13 +163,14 @@ def worktree(task):
 
 def checkpoint(wt, message):
     git('add', '-A', cwd=wt)
-    staged = git('diff', '--cached', '--name-only', cwd=wt).splitlines()
+    staged = git('diff', '--cached', '--name-only', '--diff-filter=ACMR', cwd=wt).splitlines()   # deletions are always allowed
+    removed = git('diff', '--cached', '--name-only', '--diff-filter=D', cwd=wt).splitlines()
     bad = [p for p in staged if p in ('.env', '.venv', 'data', '.hk') or p.startswith(('data/', '.hk/', '.venv/'))
            or p.endswith(('.pt', '.tif', '.zip', '.SAFE', '.nc'))]
     if bad:
         git('reset', '-q', cwd=wt)
         raise SystemExit('refused to commit: ' + ', '.join(bad[:5]))
-    if staged:
+    if staged or removed:
         git('commit', '-q', '-m', message, cwd=wt)
 
 
