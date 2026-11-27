@@ -1,0 +1,10 @@
+{
+  "metadata": {"datasets": ["public-global-gaps-events:v5.0"]},
+  "entries": [
+    {"id":"recent-open","type":"gap_start","start":"2026-11-25T00:00:00Z","end":null,"position":{"lon":0.18,"lat":0},"vessel":{"id":"vessel-1","ssvid":"111111111"}},
+    {"id":"old-open","type":"gap","start":"2026-11-19T00:00:00Z","end":null,"position":{"lon":0.18,"lat":0},"vessel":{"id":"vessel-1","ssvid":"111111111"}},
+    {"id":"acquisition-open","type":"gap_start","start":"2026-11-27T12:00:00Z","end":null,"position":{"lon":0.18,"lat":0},"vessel":{"id":"vessel-1","ssvid":"111111111"}},
+    {"id":"future-open","type":"gap_start","start":"2026-11-27T12:00:01Z","end":null,"position":{"lon":0.18,"lat":0},"vessel":{"id":"vessel-1","ssvid":"111111111"}},
+    {"id":"identity-only-open","type":"gap_start","start":"2026-11-25T00:00:00Z","end":null,"position":{"lon":0.18,"lat":0},"vessel":{"id":"111111111","ssvid":"not-an-mmsi"}}
+  ]
+}

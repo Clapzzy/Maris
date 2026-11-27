@@ -1,0 +1,1 @@
+{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Fixture pipeline","approximate":true},"geometry":{"type":"LineString","coordinates":[[-1,-1],[-1,1]]}}]}

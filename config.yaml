@@ -32,6 +32,35 @@ context:
   map_height_inches: 6
   map_dpi: 100
 
+# Distances are metres, speed is AIS knots, length is metres; endpoints are inclusive
+# except speed/length/offshore, whose rules say under/over.
+risk:
+  points:
+    dark: 3
+    zone_dark: 1
+    suspected_spoofing: 3
+    infrastructure_near: 3
+    infrastructure_outer: 1
+    slow_near_cable: 2
+    ais_gap: 2
+    offshore_neighbour: 2
+    long_ship: 1
+  thresholds:
+    infrastructure_near_m: 2000
+    infrastructure_outer_m: 10000
+    slow_speed_knots: 2
+    slow_cable_distance_m: 10000
+    gap_lookback_days: 7
+    neighbour_distance_m: 500
+    offshore_distance_m: 10000
+    long_ship_m: 100
+  levels:
+    medium_min: 3
+    high_min: 6
+  line_segment_degrees: 0.01
+  quicklook_width_px: 900
+  quicklook_height_px: 600
+
 hotspots:
   bosphorus: [28.8, 41.0, 29.8, 41.6]
   bg_ro_coast: [27.6, 42.0, 29.9, 45.2]

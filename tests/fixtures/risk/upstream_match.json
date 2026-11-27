@@ -1,0 +1,23 @@
+{
+  "competition": {
+    "radar": [
+      {"type":"Feature","id":"paired","geometry":{"type":"Point","coordinates":[0.01,0]},"properties":{"length_m":null}},
+      {"type":"Feature","id":"competing","geometry":{"type":"Point","coordinates":[0.011,0]},"properties":{}}
+    ],
+    "ais": [{"mmsi":111111111,"lon":0.01,"lat":0,"sog":1.5,"length":101}]
+  },
+  "spoof": {
+    "radar": [
+      {"type":"Feature","id":"dark-1","geometry":{"type":"Point","coordinates":[0.012576414,0]},"properties":{"length_m":90,"chip_path":"chips/dark-1.png"}}
+    ],
+    "ais": [{"mmsi":111111111,"lon":0.18,"lat":0,"sog":1,"length":101}]
+  },
+  "ignored": {
+    "radar": [
+      {"type":"Feature","id":"vessel","geometry":{"type":"Point","coordinates":[0.3,0]},"properties":{"length_m":90}},
+      {"type":"Feature","id":"platform","geometry":{"type":"Point","coordinates":[0.301,0]},"properties":{"length_m":150}}
+    ],
+    "ais": [],
+    "ignore": [{"type":"Feature","geometry":{"type":"Point","coordinates":[0.301,0]},"properties":{"name":"Platform","radius_m":50}}]
+  }
+}

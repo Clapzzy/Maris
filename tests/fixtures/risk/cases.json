@@ -1,0 +1,18 @@
+[
+  {"id":"dark", "category":"dark", "lon":0.2, "expected":3},
+  {"id":"spoof", "category":"suspected_spoofing", "lon":0.2, "expected":3},
+  {"id":"near", "category":"matched", "lon":0.012576414, "expected":3},
+  {"id":"outer", "category":"matched", "lon":0.05, "expected":1},
+  {"id":"slow", "category":"matched", "lon":0.05, "mmsi":111111111, "sog":1.5, "expected":3},
+  {"id":"gap", "category":"matched", "lon":0.2, "mmsi":111111111, "gap":true, "expected":2},
+  {"id":"neighbour", "category":"matched", "lon":0.2, "neighbour":true, "land":true, "expected":2},
+  {"id":"long", "category":"ais_only", "lon":0.2, "length":101, "expected":1},
+  {"id":"thin", "category":"dark", "lon":0.2, "zone":"thin_ais", "expected":1},
+  {"id":"war", "category":"dark", "lon":0.2, "zone":"war_affected", "expected":1},
+  {"id":"zone_near", "category":"dark", "lon":0.012576414, "zone":"thin_ais", "expected":6},
+  {"id":"zone_outer", "category":"dark", "lon":0.05, "zone":"war_affected", "expected":4},
+  {"id":"combined", "category":"suspected_spoofing", "lon":0.012576414, "mmsi":111111111, "sog":1, "length_m":101, "gap":true, "neighbour":true, "land":true, "expected":13},
+  {"id":"no_evidence", "category":"ais_only_small", "lon":0.2, "sog":0, "neighbour":true, "expected":0},
+  {"id":"speed_boundary", "category":"matched", "lon":0.05, "mmsi":111111111, "sog":2, "expected":1},
+  {"id":"length_boundary", "category":"matched", "lon":0.2, "length_m":100, "expected":0}
+]

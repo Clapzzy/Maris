@@ -1,0 +1,57 @@
+{
+  "type": "FeatureCollection",
+  "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+  "acquisition_time": "2026-11-27T12:00:00+00:00",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "dark-1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0.012576414,
+          0
+        ]
+      },
+      "properties": {
+        "length_m": 90,
+        "chip_path": "chips/dark-1.png",
+        "detection_id": "dark-1",
+        "source": "radar",
+        "mmsi": null,
+        "distance_m": null,
+        "nearest_ais_mmsi": 111111111,
+        "nearest_ais_distance_m": 18616.679078255795,
+        "category": "dark",
+        "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+        "acquisition_time": "2026-11-27T12:00:00+00:00"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "ais-111111111",
+      "properties": {
+        "mmsi": 111111111,
+        "lon": 0.18,
+        "lat": 0,
+        "sog": 1,
+        "length": 101,
+        "source": "ais",
+        "distance_m": null,
+        "length_unknown": false,
+        "nearest_unmatched_radar_id": "dark-1",
+        "nearest_unmatched_radar_distance_m": 18616.679078255795,
+        "category": "suspected_spoofing",
+        "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+        "acquisition_time": "2026-11-27T12:00:00+00:00"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0.18,
+          0
+        ]
+      }
+    }
+  ]
+}

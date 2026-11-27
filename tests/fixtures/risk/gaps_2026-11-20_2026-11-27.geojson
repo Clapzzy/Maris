@@ -1,0 +1,1 @@
+{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"mmsi":111111111,"start":"2026-11-25T00:00:00Z","end":"2026-11-26T00:00:00Z"},"geometry":{"type":"Point","coordinates":[0.2,0]}},{"type":"Feature","properties":{"vessel_id":"111111111","start":"2026-11-25T00:00:00Z","end":"2026-11-26T00:00:00Z"},"geometry":{"type":"Point","coordinates":[0.2,0]}}]}
