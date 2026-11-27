@@ -376,6 +376,8 @@ def cmd_merge(a):
     git('add', str(tf.relative_to(ROOT)))
     git('commit', '-q', '-m', f'{task}: {title}')
     print(f'merged {task} -> {trunk} {git("rev-parse", "--short", "HEAD")}' + (' (unchecked)' if a.no_check else ''))
+    # Main now holds everything the branch had; restart the branch from main so a later fix session cannot conflict with its own squash.
+    git('reset', '-q', '--hard', trunk, cwd=wt)
     if a.push:
         return push(c)
     return 0
