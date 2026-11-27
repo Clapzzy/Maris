@@ -1,4 +1,4 @@
-# Now (handover, Sat 28 Nov 00:35)
+# Now (handover, Sat 28 Nov 01:00)
 
 The live state the command center needs beyond `hk status` and the task files. Update it at each gate; delete what is no longer true.
 
@@ -16,9 +16,12 @@ The live state the command center needs beyond `hk status` and the task files. U
 
 ## Running at handover
 
-- Job `ais` (AIS logger, since 27 Nov 23:40), ~135 ships/hour. Must never stop.
-- Job `grd-dev`: re-download + calibrate S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 with thermal-noise removal (004 merged). Then inspect grd.png: the VH sub-swath steps and the VV stripe at ~45.0 N must be gone (tasks/004-grd-lab.inspect.md).
-- Codex 010-risk and 021-scene-ids, started detached (outputs in .hk/detached/).
+- Job `ais` (AIS logger, since 27 Nov 23:40), ~138 ships/hour. Must never stop.
+- Job `grd-dev` (started 00:52, `--env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY`; `hk job start` takes `--env`, not `--secrets`): re-download + calibrate …040437…0FF7 with thermal-noise removal. The old outputs were kept as `no-tnr.sigma0.tif`, `no-tnr.grd.png` and `no-tnr.grd.summary.json` in the same run dir. Then inspect grd.png (tasks/004-grd-lab.inspect.md).
+- Codex `fix 021` (detached): merge main, resolve the maris/grd.py conflict and keep 004's thermal-noise removal. Then check, merge, migrate.
+- Codex `fix 010` (detached): 4 majors and 2 minors from Astra review 1127T225113-8bde17. Then check, merge (review already done).
+- Codex `probe 022` (detached): research on CASSINI winners → docs/research/cassini-winners.md (the founder asked at 00:55).
+- pipe-grd failed only on scene-id naming (`acquisition_time disagrees`), which 021 fixes; rerun after the migration.
 
 ## Next, in order
 
