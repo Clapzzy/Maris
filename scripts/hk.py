@@ -342,6 +342,28 @@ def cmd_check(a):
     return code
 
 
+UNION_FILES = ('config.yaml', 'requirements.txt', 'requirements-lab.txt')
+
+
+def union_resolve(wt):
+    """Both sides only appended sections to a shared settings file: keep both. Anything else stays a conflict."""
+    conflicted = git('diff', '--name-only', '--diff-filter=U', cwd=wt).splitlines()
+    if not conflicted or any(f not in UNION_FILES for f in conflicted):
+        return False
+    pattern = re.compile(r'<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n', re.S)
+    for f in conflicted:
+        path = wt / f
+        text = pattern.sub(lambda m: m[1] + ('\n' if f == 'config.yaml' else '') + m[2], path.read_text())
+        if '<<<<<<<' in text or '>>>>>>>' in text:
+            return False
+        if f == 'config.yaml':
+            import yaml  # noqa: needs the venv; a broken file must fail here, not later
+            yaml.safe_load(text)
+        path.write_text(text)
+        git('add', f, cwd=wt)
+    return True
+
+
 def passing(task, sha):
     p = receipt_path(task, sha)
     if not p.exists():
@@ -361,6 +383,9 @@ def cmd_merge(a):
         sys.exit(f'repo checkout is not on {trunk}')
     if subprocess.run(['git', 'merge-base', '--is-ancestor', trunk, 'HEAD'], cwd=wt).returncode:
         r = subprocess.run(['git', 'merge', '-q', '--no-edit', trunk], cwd=wt, capture_output=True, text=True)
+        if r.returncode and union_resolve(wt):
+            git('commit', '-q', '--no-edit', cwd=wt)
+            r = subprocess.CompletedProcess([], 0)
         if r.returncode:
             subprocess.run(['git', 'merge', '--abort'], cwd=wt)
             sys.exit(f'{task} conflicts with {trunk}; spawn a fix session with "merge {trunk} and resolve"')

@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 -B "$(dirname "$0")/hk.py" "$@"
+exec "$(dirname "$0")/../.venv/bin/python" -B "$(dirname "$0")/hk.py" "$@"
