@@ -1,0 +1,303 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+from maris import cfar
+from maris import detect
+from maris.preprocess import scene_metadata, sigma0_to_rgb
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "detect"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def config():
+    return yaml.safe_load((ROOT / "config.yaml").read_text())
+
+
+@pytest.fixture
+def planted_scene():
+    fixture = json.loads((FIXTURES / "scene.json").read_text())
+    rng = np.random.default_rng(fixture["seed"])
+    power = rng.gamma(fixture["gamma_shape"], fixture["mean_power"] / fixture["gamma_shape"],
+                      fixture["shape"]).astype("float32")
+    sea = np.ones(power.shape, dtype=bool)
+    sea[:, fixture["land_start_col"]:] = False
+    for ship in fixture["ships"]:
+        row, col, half = ship["row"], ship["col"], ship["length_px"] // 2
+        if ship["axis"] == "horizontal":
+            power[row, col-half:col+half+1] = fixture["ship_power"]
+        else:
+            power[row-half:row+half+1, col] = fixture["ship_power"]
+    return power, sea, fixture
+
+
+def test_hand_calculated_ring():
+    fixture = json.loads((FIXTURES / "ring.json").read_text())
+    power = np.array(fixture["power"], dtype=float)
+    mean, std, count = cfar.ring_statistics(power, np.ones(power.shape, dtype=bool),
+        fixture["guard_radius"], fixture["background_radius"])
+    for index, key in [((1, 1), "centre"), ((0, 0), "corner")]:
+        expected = fixture[key]
+        assert count[index] == expected["count"]
+        assert mean[index] == pytest.approx(expected["mean"])
+        assert std[index] ** 2 == pytest.approx(expected["variance"])
+
+
+def test_seeded_gamma_ships(planted_scene, config):
+    power, sea, fixture = planted_scene
+    actual = cfar.candidates(power, sea, config["detect"])
+    expected = [ship for ship in fixture["ships"] if ship["sea"]]
+    assert len(actual) == fixture["expected_count"]
+    for result, ship in zip(actual, expected):
+        assert result["pixel_row"] == pytest.approx(ship["row"], abs=1)
+        assert result["pixel_col"] == pytest.approx(ship["col"], abs=1)
+        assert result["length_m"] == pytest.approx(ship["length_px"] * 10, abs=10)
+        assert result["pixel_count"] == ship["length_px"]
+
+
+def test_guard_mask_threshold_confidence_and_small_blobs(config):
+    power = np.ones((64, 64))
+    sea = np.ones_like(power, dtype=bool)
+    power[20, 20:23] = 100
+    power[40, 40:42] = 100  # Two pixels are below minimum area.
+    power[30:33, 50] = 100
+    sea[:, 50:] = False
+    power[3, 3:7] = [np.nan, np.inf, 0, -1]
+    result = cfar.candidates(power, sea, config["detect"])
+    assert len(result) == 1
+    assert result[0]["pixel_row"] == 20
+    assert result[0]["pixel_col"] == 21
+    assert result[0]["length_m"] == 30
+    assert result[0]["confidence"] == pytest.approx(20)  # 10 log10(100/1)
+    # Land clutter must not inflate the sea background ring.
+    power[:, 50:] = 1e6
+    assert cfar.candidates(power, sea, config["detect"]) == result
+
+
+def test_diagonal_connectivity_and_pixel_footprint_length(config):
+    power = np.ones((64, 64))
+    power[20, 20] = power[21, 21] = power[22, 22] = 100
+    result = cfar.candidates(power, np.ones_like(power, dtype=bool), config["detect"])
+    assert len(result) == 1
+    assert result[0]["pixel_count"] == 3
+    assert result[0]["length_m"] == pytest.approx(30 * np.sqrt(2))
+
+
+def test_no_valid_background_or_shape_mismatch(config):
+    power = np.ones((4, 4))
+    assert cfar.candidates(power, power.astype(bool), config["detect"]) == []
+    assert cfar.candidates(power, np.zeros_like(power, dtype=bool), config["detect"]) == []
+    with pytest.raises(ValueError, match="matching two-dimensional"):
+        cfar.candidates(power, np.ones((3, 3)), config["detect"])
+
+
+@pytest.fixture
+def scene_files(tmp_path, planted_scene, config):
+    import rasterio
+    from rasterio.transform import from_origin
+
+    power, sea, fixture = planted_scene
+    scene = fixture["scene_id"]
+    run = tmp_path / "runs" / scene
+    run.mkdir(parents=True)
+    profile = dict(driver="GTiff", width=power.shape[1], height=power.shape[0],
+                   crs="EPSG:4326", transform=from_origin(fixture["west"], fixture["north"],
+                   fixture["pixel_degrees"], fixture["pixel_degrees"]))
+    sigma = np.stack([power, power / 10])
+    rgb, _ = sigma0_to_rgb(sigma, config["preprocess"])
+    rgb[:, ~sea] = 0
+    for name, values, nodata in [("sigma0.tif", sigma, float("nan")),
+                                 ("prep.tif", rgb, None),
+                                 ("mask.tif", sea[None].astype("uint8"), None)]:
+        with rasterio.open(run / name, "w", **profile, count=values.shape[0],
+                           dtype=str(values.dtype), nodata=nodata) as target:
+            target.write(values)
+            target.update_tags(**scene_metadata(scene))
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    return tmp_path, run, config_path, fixture, rgb
+
+
+@pytest.mark.parametrize("field,value", [("guard_radius_px", -1),
+    ("background_radius_px", 5), ("k", 0), ("k", float("inf")),
+    ("min_blob_pixels", 0), ("min_background_pixels", 10000),
+    ("pixel_size_m", -10), ("chip_size_px", 0), ("chip_size_px", 2.5),
+    ("quicklook_max_px", 0), ("circle_radius_px", 0),
+    ("length_histogram_edges_m", [0, 50, 50])])
+def test_detect_config_validation(tmp_path, config, field, value):
+    config["detect"][field] = value
+    path = tmp_path / "bad.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError):
+        detect.load_config(path)
+
+
+def test_cli_outputs_and_preserves_inputs(scene_files):
+    import hashlib
+    import os
+    import subprocess
+    import sys
+    from PIL import Image
+
+    data, run, config_path, fixture, rgb = scene_files
+    inputs = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in run.iterdir()}
+    command = [sys.executable, "-B", "-m", "maris.detect", "--scene", fixture["scene_id"],
+               "--method", "cfar", "--config", str(config_path)]
+    result = subprocess.run(command, env=dict(os.environ, MARIS_DATA=str(data)),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    summary = json.loads((run / "detect.summary.json").read_text())
+    assert json.loads(result.stdout) == summary
+    assert summary["count"] == fixture["expected_count"]
+    assert summary["length_histogram"]["counts"] == fixture["expected_length_histogram"]
+    assert summary["length_histogram"]["underflow"] == summary["length_histogram"]["overflow"] == 0
+    assert summary["thresholds"] == detect.load_config(config_path)["detect"]
+    assert summary["pixel_size_m"] == 10
+    assert summary["runtime_seconds"] > 0
+    assert summary["input_files"] == [str(run / name) for name in ("sigma0.tif", "prep.tif", "mask.tif")]
+    assert summary["output_files"] == list(detect.OUTPUTS)
+    assert summary["scene_id"] == fixture["scene_id"]
+    assert summary["acquisition_time"] == "2026-11-27T12:00:00+00:00"
+    geojson = json.loads((run / "detect.geojson").read_text())
+    assert geojson["type"] == "FeatureCollection"
+    assert geojson["scene_id"] == fixture["scene_id"]
+    assert len(geojson["features"]) == fixture["expected_count"]
+    ships = [ship for ship in fixture["ships"] if ship["sea"]]
+    for feature, ship in zip(geojson["features"], ships):
+        props = feature["properties"]
+        assert feature["geometry"]["type"] == "Point"
+        lon = fixture["west"] + (ship["col"] + .5) * fixture["pixel_degrees"]
+        lat = fixture["north"] - (ship["row"] + .5) * fixture["pixel_degrees"]
+        assert feature["geometry"]["coordinates"] == pytest.approx([lon, lat])
+        assert [props["lon"], props["lat"]] == pytest.approx([lon, lat])
+        assert props["pixel_row"] == ship["row"]
+        assert props["pixel_col"] == ship["col"]
+        assert props["length_m"] == pytest.approx(ship["length_px"] * 10)
+        assert props["method"] == "cfar"
+        assert props["confidence_unit"] == "dB"
+        assert props["scene_id"] == fixture["scene_id"]
+        assert props["acquisition_time"] == summary["acquisition_time"]
+        # Independent direct ring enumeration verifies linear-power confidence.
+        power, sea, _ = _read_fixture_power(data, fixture)
+        ratios = []
+        for offset in range(-ship["length_px"] // 2 + 1, ship["length_px"] // 2 + 1):
+            row = ship["row"] + (offset if ship["axis"] == "vertical" else 0)
+            col = ship["col"] + (offset if ship["axis"] == "horizontal" else 0)
+            ring = [float(power[y, x]) for y in range(max(0, row-15), min(power.shape[0], row+16))
+                    for x in range(max(0, col-15), min(power.shape[1], col+16))
+                    if sea[y, x] and (abs(y-row) > 5 or abs(x-col) > 5)]
+            ratios.append(float(power[row, col]) / (sum(ring) / len(ring)))
+        assert props["confidence"] == pytest.approx(10 * np.log10(max(ratios)), abs=1e-8)
+        with Image.open(run / props["chip_path"]) as chip:
+            assert chip.size == (64, 64)
+            assert chip.info["scene_id"] == fixture["scene_id"]
+            assert chip.info["acquisition_time"] == summary["acquisition_time"]
+            expected = np.zeros((64, 64, 3), dtype="uint8")
+            top, left = ship["row"] - 32, ship["col"] - 32
+            y0, x0, y1, x1 = max(top, 0), max(left, 0), min(top+64, 192), min(left+64, 192)
+            expected[y0-top:y1-top, x0-left:x1-left] = rgb[:, y0:y1, x0:x1].transpose(1, 2, 0)
+            np.testing.assert_array_equal(np.array(chip), expected)
+    assert len(list((run / "chips").glob("*.png"))) == fixture["expected_count"]
+    with Image.open(run / "detect.png") as quicklook:
+        assert quicklook.size == (192, 192)
+        assert quicklook.info["scene_id"] == fixture["scene_id"]
+        assert quicklook.info["acquisition_time"] == summary["acquisition_time"]
+        image = np.array(quicklook)
+        for ship in ships:
+            region = image[max(0, ship["row"]-7):ship["row"]+8,
+                           max(0, ship["col"]-7):ship["col"]+8]
+            assert np.any(np.all(region == [255, 0, 0], axis=2))
+    for name, digest in inputs.items():
+        assert hashlib.sha256((run / name).read_bytes()).hexdigest() == digest
+    before = {str(path.relative_to(run)): path.read_bytes() for path in run.rglob("*") if path.is_file()}
+    repeat = subprocess.run(command, env=dict(os.environ, MARIS_DATA=str(data)),
+                            capture_output=True, text=True, timeout=15)
+    assert repeat.returncode == 1
+    assert "refusing to overwrite" in repeat.stderr
+    assert {str(path.relative_to(run)): path.read_bytes() for path in run.rglob("*") if path.is_file()} == before
+    assert not list(run.glob(".detect-*"))
+
+
+def _read_fixture_power(data, fixture):
+    import rasterio
+    run = data / "runs" / fixture["scene_id"]
+    with rasterio.open(run / "sigma0.tif") as source, rasterio.open(run / "mask.tif") as mask:
+        return source.read(1), mask.read(1).astype(bool), fixture
+
+
+def test_empty_scene_and_downsampled_quicklook(scene_files, config):
+    import rasterio
+    from PIL import Image
+    data, run, config_path, fixture, _ = scene_files
+    with rasterio.open(run / "mask.tif", "r+") as mask:
+        mask.write(np.zeros((192, 192), dtype="uint8"), 1)
+    config["detect"]["quicklook_max_px"] = 96
+    config_path.write_text(yaml.safe_dump(config))
+    summary = detect.detect(fixture["scene_id"], data, config_path)
+    assert summary["count"] == summary["sea_pixels"] == 0
+    assert summary["length_histogram"]["counts"] == [0] * 6
+    assert json.loads((run / "detect.geojson").read_text())["features"] == []
+    assert list((run / "chips").iterdir()) == []
+    with Image.open(run / "detect.png") as image:
+        assert image.size == (96, 96)
+
+
+@pytest.mark.parametrize("name,change", [("sigma0.tif", "scene"),
+    ("prep.tif", "scene"), ("mask.tif", "scene"),
+    ("prep.tif", "time"), ("mask.tif", "grid"), ("prep.tif", "grid"),
+    ("mask.tif", "values")])
+def test_bad_input_fails_before_outputs(scene_files, name, change):
+    import rasterio
+    from rasterio.transform import Affine
+    data, run, config_path, fixture, _ = scene_files
+    with rasterio.open(run / name, "r+") as source:
+        if change == "scene":
+            source.update_tags(scene_id=fixture["scene_id"].replace("S1A", "S1B"))
+        elif change == "time":
+            source.update_tags(acquisition_time="2026-11-28T12:00:00+00:00")
+        elif change == "grid":
+            source.transform = source.transform @ Affine.translation(1, 0)
+        else:
+            source.write(np.full(source.shape, 255, dtype="uint8"), 1)
+    with pytest.raises(ValueError):
+        detect.detect(fixture["scene_id"], data, config_path)
+    assert sorted(path.name for path in run.iterdir()) == ["mask.tif", "prep.tif", "sigma0.tif"]
+
+
+@pytest.mark.parametrize("name", detect.OUTPUTS)
+def test_existing_output_refused(scene_files, name):
+    data, run, config_path, fixture, _ = scene_files
+    # Broken symlinks are also existing output names and must be preserved.
+    (run / name).symlink_to("missing-target")
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        detect.detect(fixture["scene_id"], data, config_path)
+    assert (run / name).is_symlink()
+
+
+def test_cli_requires_data_dir(monkeypatch, capsys):
+    monkeypatch.delenv("MARIS_DATA", raising=False)
+    with pytest.raises(SystemExit) as error:
+        detect.main(["--scene", json.loads((FIXTURES / "scene.json").read_text())["scene_id"]])
+    assert error.value.code == 1
+    assert "set MARIS_DATA" in capsys.readouterr().err
+
+
+def test_publish_failure_removes_only_own_files(tmp_path, monkeypatch):
+    stage, run = tmp_path / "stage", tmp_path / "run"
+    stage.mkdir()
+    run.mkdir()
+    (stage / "chips").mkdir()
+    (stage / "chips" / "ship.png").write_bytes(b"staged")
+    (stage / "detect.geojson").write_text("staged")
+    (stage / "detect.png").write_bytes(b"staged")
+    # Simulate another publisher creating an output after the initial checks.
+    (run / "detect.png").write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        detect.publish(stage, run)
+    assert [path.name for path in run.iterdir()] == ["detect.png"]
+    assert (run / "detect.png").read_bytes() == b"existing"

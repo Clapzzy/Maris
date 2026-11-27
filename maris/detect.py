@@ -1,0 +1,208 @@
+"""Detect ships with linear-VV CFAR and publish inspectable scene artifacts."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import time
+
+import numpy as np
+from PIL import Image, ImageDraw
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.windows import Window
+import yaml
+
+from maris.cfar import candidates
+from maris.preprocess import ROOT, png_metadata, scene_metadata, validate_input
+
+
+OUTPUTS = ("detect.geojson", "chips", "detect.png", "detect.summary.json")
+
+
+def load_config(path=ROOT / "config.yaml"):
+    with Path(path).open() as source:
+        config = yaml.safe_load(source)
+    settings = config["detect"]
+    for key in ("guard_radius_px", "background_radius_px", "min_background_pixels",
+                "min_blob_pixels", "chip_size_px", "quicklook_max_px", "circle_radius_px"):
+        if type(settings[key]) is not int or settings[key] < 0:
+            raise ValueError(f"invalid detect.{key}")
+    if not settings["background_radius_px"] > settings["guard_radius_px"]:
+        raise ValueError("background radius must exceed guard radius")
+    for key in ("min_background_pixels", "min_blob_pixels", "chip_size_px",
+                "quicklook_max_px", "circle_radius_px"):
+        if settings[key] == 0:
+            raise ValueError(f"detect.{key} must be positive")
+    ring_area = ((2 * settings["background_radius_px"] + 1) ** 2
+                 - (2 * settings["guard_radius_px"] + 1) ** 2)
+    if settings["min_background_pixels"] > ring_area:
+        raise ValueError("minimum background count exceeds ring area")
+    for key in ("k", "pixel_size_m"):
+        if (type(settings[key]) not in (int, float) or not math.isfinite(settings[key])
+                or settings[key] <= 0):
+            raise ValueError(f"invalid detect.{key}")
+    edges = settings["length_histogram_edges_m"]
+    if (not isinstance(edges, list) or len(edges) < 2
+            or any(type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                   for value in edges)
+            or any(a >= b for a, b in zip(edges, edges[1:]))):
+        raise ValueError("invalid detect.length_histogram_edges_m")
+    return config
+
+
+def validate_rasters(power, prepared, mask, metadata):
+    validate_input(power, metadata)
+    for source, count, name in ((prepared, 3, "prep.tif"), (mask, 1, "mask.tif")):
+        if source.count != count or source.dtypes != ("uint8",) * count:
+            raise ValueError(f"{name} must have {count} uint8 band(s)")
+        if (source.shape != power.shape or source.crs != power.crs
+                or source.transform != power.transform):
+            raise ValueError(f"{name} grid must match sigma0.tif exactly")
+        for key in ("scene_id", "acquisition_time"):
+            if source.tags().get(key) != metadata[key]:
+                raise ValueError(f"{name} {key} missing or disagrees with requested scene")
+
+
+def write_chips(stage, prepared, detections, settings, metadata):
+    directory = stage / "chips"
+    directory.mkdir()
+    size = settings["chip_size_px"]
+    for index, detection in enumerate(detections, 1):
+        detection["id"] = f"ship-{index:06d}"
+        detection["chip_path"] = f"chips/{detection['id']}.png"
+        row, col = (math.floor(detection[key] + .5) for key in ("pixel_row", "pixel_col"))
+        top, left = row - size // 2, col - size // 2
+        rgb = prepared.read(window=Window(left, top, size, size), boundless=True,
+                            fill_value=0).transpose(1, 2, 0)
+        tags = dict(metadata, method="cfar", detection_id=detection["id"],
+                    pixel_row=detection["pixel_row"], pixel_col=detection["pixel_col"],
+                    x_offset=left, y_offset=top, pixel_size_m=settings["pixel_size_m"],
+                    padding="zero outside source raster")
+        Image.fromarray(rgb).save(stage / detection["chip_path"], pnginfo=png_metadata(tags))
+
+
+def write_quicklook(stage, prepared, detections, settings, metadata):
+    scale = min(1, settings["quicklook_max_px"] / max(prepared.width, prepared.height))
+    width, height = max(1, round(prepared.width * scale)), max(1, round(prepared.height * scale))
+    rgb = prepared.read(out_shape=(3, height, width),
+                        resampling=Resampling.nearest).transpose(1, 2, 0)
+    image = Image.fromarray(rgb)
+    draw = ImageDraw.Draw(image)
+    radius = settings["circle_radius_px"]
+    for detection in detections:
+        # Map pixel centres, including the half-pixel offset during downsampling.
+        x = (detection["pixel_col"] + .5) * width / prepared.width - .5
+        y = (detection["pixel_row"] + .5) * height / prepared.height - .5
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), outline="red", width=1)
+    image.save(stage / "detect.png", pnginfo=png_metadata(dict(metadata, method="cfar",
+               count=len(detections), legend="red circles: CFAR candidates")))
+
+
+def publish(stage, run):
+    """Link staged outputs without replacement; the summary is the completion marker."""
+    linked = []
+    own_chips = False
+    try:
+        for name in OUTPUTS:
+            if name == "chips":
+                (run / name).mkdir()
+                own_chips = True
+                for chip in sorted((stage / name).iterdir()):
+                    target = run / name / chip.name
+                    os.link(chip, target)
+                    linked.append(target)
+            else:
+                target = run / name
+                os.link(stage / name, target)
+                linked.append(target)
+    except OSError:
+        for target in reversed(linked):
+            target.unlink()
+        if own_chips:
+            (run / "chips").rmdir()
+        raise
+
+
+def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
+    started = time.perf_counter()
+    if method != "cfar":
+        raise ValueError("only method cfar is available")
+    metadata = scene_metadata(scene)
+    settings = load_config(config_path)["detect"]
+    run = Path(data_dir) / "runs" / scene
+    for name in OUTPUTS:
+        if (run / name).exists() or (run / name).is_symlink():
+            raise FileExistsError(f"refusing to overwrite {run / name}")
+    inputs = [run / name for name in ("sigma0.tif", "prep.tif", "mask.tif")]
+    with rasterio.open(inputs[0]) as power, rasterio.open(inputs[1]) as prepared, \
+            rasterio.open(inputs[2]) as mask:
+        validate_rasters(power, prepared, mask, metadata)
+        sea = mask.read(1)
+        if not np.isin(sea, [0, 1]).all():
+            raise ValueError("mask.tif must use 1=valid sea and 0=excluded")
+        vv = power.read(1)
+        detections = candidates(vv, sea, settings)
+        with tempfile.TemporaryDirectory(prefix=".detect-", dir=run) as temporary:
+            stage = Path(temporary)
+            write_chips(stage, prepared, detections, settings, metadata)
+            features = []
+            for detection in detections:
+                lon, lat = power.transform @ (detection["pixel_col"] + .5,
+                                              detection["pixel_row"] + .5)
+                properties = dict(detection, **metadata, method=method, lon=lon, lat=lat,
+                                  pixel_size_m=settings["pixel_size_m"], confidence_unit="dB")
+                features.append(dict(type="Feature", id=detection["id"], properties=properties,
+                                     geometry=dict(type="Point", coordinates=[lon, lat])))
+            collection = dict(type="FeatureCollection", **metadata, features=features)
+            (stage / "detect.geojson").write_text(json.dumps(collection, indent=2, allow_nan=False) + "\n")
+            write_quicklook(stage, prepared, detections, settings, metadata)
+            lengths = [item["length_m"] for item in detections]
+            edges = settings["length_histogram_edges_m"]
+            counts, _ = np.histogram(lengths, bins=edges)
+            summary = dict(metadata, step="detect", method=method, count=len(detections),
+                length_histogram=dict(edges_m=edges, counts=counts.tolist(),
+                    underflow=sum(value < edges[0] for value in lengths),
+                    overflow=sum(value > edges[-1] for value in lengths)),
+                thresholds=settings, pixel_size_m=settings["pixel_size_m"],
+                input_files=[str(path) for path in inputs], output_files=list(OUTPUTS),
+                config_file=str(Path(config_path).resolve()), crs=power.crs.to_string(),
+                transform=list(power.transform)[:6], width=power.width, height=power.height,
+                sea_pixels=int(np.count_nonzero(sea)),
+                valid_sea_pixels=int(np.count_nonzero(sea.astype(bool) & np.isfinite(vv) & (vv > 0))),
+                power_source="sigma0.tif band 1: native linear VV; no inversion of clipped RGB",
+                background_rule="valid positive finite sea samples in square ring; clipped at image edges",
+                threshold_rule="VV > ring mean + k * population standard deviation",
+                connectivity=8, position_rule="pixel-footprint centroid; row/col index centres start at zero",
+                length_rule="longest side of minimum rotated pixel-footprint rectangle * nominal pixel_size_m",
+                confidence_rule="peak 10*log10(VV / local ring mean) over blob, in dB",
+                chip_rule="native RGB; nearest centroid pixel at size//2; zero-pad outside image",
+                memory_mode="full-raster NumPy arrays; whole-scene memory not benchmarked",
+                provenance="acquisition times parsed from official product name; input tags checked",
+                runtime_seconds=time.perf_counter() - started)
+            (stage / "detect.summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+            publish(stage, run)
+    return summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--method", choices=["cfar"], default="cfar")
+    parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
+    args = parser.parse_args(argv)
+    try:
+        if not os.environ.get("MARIS_DATA"):
+            raise ValueError("set MARIS_DATA to the shared data directory")
+        summary = detect(args.scene, os.environ["MARIS_DATA"], args.config, args.method)
+        print(json.dumps(summary, allow_nan=False))
+    except (ValueError, OSError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
+        parser.exit(1, f"detect: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

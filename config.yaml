@@ -14,6 +14,18 @@ preprocess:
   land_download_url: https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip
   download_timeout_seconds: 120
 
+detect:
+  guard_radius_px: 5       # Exclude the centred 11 x 11 square.
+  background_radius_px: 15  # Ring extends to the centred 31 x 31 square.
+  k: 5
+  min_background_pixels: 32
+  min_blob_pixels: 3
+  pixel_size_m: 10         # Nominal native sampling; no geographic-degree conversion.
+  chip_size_px: 64
+  quicklook_max_px: 1000
+  circle_radius_px: 6
+  length_histogram_edges_m: [0, 25, 50, 100, 200, 400, 1000]
+
 context:
   placeholder_dir: data_sources
   map_width_inches: 12

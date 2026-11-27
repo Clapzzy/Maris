@@ -1,0 +1,7 @@
+{
+  "power": [[1, 2, 3], [4, 100, 6], [7, 8, 9]],
+  "guard_radius": 0,
+  "background_radius": 1,
+  "centre": {"count": 8, "mean": 5, "variance": 7.5},
+  "corner": {"count": 3, "mean": 35.333333333333336, "variance": 2091.5555555555557}
+}
