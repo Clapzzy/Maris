@@ -42,3 +42,7 @@ CFAR 169, xView3 53, 10 in common. "Both" crops: clear ships. CFAR-only crops: s
 ## Fine-tuned YOLO (030, LS-SSDD VV 8-bit, 49 epochs, 30 min, val mAP50 0.55), 14:05
 
 A1F4: 5 detections = the same 5 ships as CFAR/xView3, AIS 4/4. 0FF7: 4,340 detections (95 shared with CFAR); crop grid yolo_compare.ft-vv.png shows it firing on isolated bright speckle in very dark water (~30.0–30.2 E, 44.2–44.4 N), the region with suspected VV calibration problems (fix 004 pending). Detector robustness so far: xView3 > CFAR > fine-tuned YOLO. Re-test after fix 004.
+
+## A5000 validation after 004 recalibration (16:50)
+
+A1F4: hybrid r34 = 5, xView3 full ensemble = 5 (same ships). 0FF7 (recalibrated; VV now valid at the Danube mouth): CFAR 109; xView3 candidates 3,139 (was 53 on the old calibration); hybrid 1,503 = 75 CFAR confirmed + 1,428 xView3-only (add threshold 0.75). Suspect: 004 keeps *uncorrected* sigma0 (noise not removed) in the affected swath, raising the noise floor there; or the A5000 tile size (256 px) differs from local. Not checked against crops yet. Evidence: .hk/scratch/032-xview3-detector/evidence-dmicvw_7/.
