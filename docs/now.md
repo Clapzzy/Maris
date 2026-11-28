@@ -1,4 +1,4 @@
-# Now (handover, Sat 28 Nov 20:50 Sofia)
+# Now (handover, Sat 28 Nov 21:10 Sofia)
 
 The live state the command center needs beyond `hk status` and the task files. Read this, then `scripts/hk status`, then `/loop /tick`. Update it at each gate; delete what is no longer true.
 
@@ -19,20 +19,20 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 - A5000: `sudo wg-quick up maris-a5000` (not on at boot), `ssh a5000` (gorobg@192.168.1.75). 2× RTX A5000 free (andrey's llama stopped), **13 GB disk free there**. Launchers `scripts/a5000.sh`, `scripts/a5000_classify.sh`. Codex cannot ssh or use GPUs: GPU jobs are started by Claude with `hk job start`.
 - Disk here: ~55 GB free. /tmp is a 7.8 GB tmpfs (RAM).
 
-## Jobs running at handover
+## Jobs running at handover (21:10)
 
-- `ais` (logger → data/ais/ais.sqlite, ~17k msgs since 27 Nov), `demo-app` (Streamlit), `sunday-batch` (watching for Sun scene, runs maris.run), `sunday-a5000` (waits for sunday-batch, then A5000 hybrid).
-- `xv3-benchmark-evening` (started 20:10 from **trunk code**, not by me — Martin or a Codex app session): `maris.benchmark run --all --methods cfar,xview3,hybrid --a5000` on the 6 ingested xView3 scenes (data/runs/xv3_*). I stopped my duplicate run from the 042 worktree to avoid colliding. When it ends: read dist/benchmark/xview3.md. If it fails on the bug the 042 fix addressed, merge 042 first (below) and rerun.
+- `ais`, `demo-app`, `sunday-batch` (watches for the Sun scene, runs maris.run incl. aisgaps), `sunday-a5000` (waits for sunday-batch, then A5000 hybrid).
+- `xv3-benchmark-evening` (started 20:10 by a Codex app session Martin ran while Claude was rate-limited): `maris.benchmark run --all --methods cfar,xview3,hybrid --a5000` on the 6 ingested scenes. When it ends read dist/benchmark/xview3.md, check per-scene counts against validation.csv, and state that the xView3 models were trained on xView3 (not independent).
+- `dl-xv3-more`: 3 more validation scenes (9b89b9dcce7dc85ev, 590dd08f71056cacv, 8204efcfe9f09f94v), unpacked then archive removed, metadata.json written. A detached chain (.hk/detached/xv3-more-chain.out) starts `xv3-ingest-more` when the download and the evening benchmark have both finished. Then run `maris.benchmark run --scene xv3_<id> --methods cfar,xview3,hybrid --a5000` for each and produce one report over all 9 (check how the report aggregates first). The signed links expire Sun 00:12. The 6 original archives were deleted after extraction and verification to free disk.
+- Disk: ~46 GB free before the 3 new scenes (~6 GB each after the archive is removed). Keep ≥ 20 GB for Sunday's GRD and run.
 
-## ⚠ Trunk is dirty (not mine)
+## Merged at 21:05 (all pushed; main = f99ffc8)
 
-Between 20:10 and 20:22 someone edited trunk directly: README.md, app.py, config.yaml, docs/data-sources.md, maris/app_data.py, tasks/035-evaluate.md, tests/test_app_*.py, tests/test_evaluate.py, plus new tasks/044-ais-coverage.inspect.md (an inspection of 044 in the app: published 0FF7 app fails on `no-tnr.grd.summary.json` provenance; wording fixes). Ask Martin whose it is before committing or stashing. `hk merge` refuses until trunk is clean.
-
-## Ready to merge (checks green, blocked only by dirty trunk)
-
-- **045 classifier v2** (`hk check` green): model data/models/classify/opensarship-v2-045. Test 1032 chips, classes cargo/tanker/other: balanced accuracy 0.568 vs baseline 0.333, macro-F1 0.471 vs 0.285 → gate passed. Plain accuracy 0.580 < always-cargo 0.745. Tanker precision 0.30. Domain shift (Chinese ports → Black Sea) unmeasured. If shown in the app, label it "probable type (experimental)". After merge: `python -m maris.shiptype --scene <A1F4|0FF7>`, then look at the app.
-- **025 fix** (`hk check` green): forced reruns now move stale demo caches aside and regenerate them (tonight `--force match/risk` broke the app on both scenes; I moved caches to runs/*/app-cache-before-044-* and re-prepared by hand).
-- **042 fix** (not yet checked): ingest "Write failed" fix, per-scene status, exception chain. Run `hk check 042-xview3-benchmark`, merge.
+- 045 classifier v2: test 1032 chips (cargo/tanker/other). Balanced accuracy 0.568 vs baseline 0.333; macro-F1 0.471 vs 0.285, so the gate passed. Plain accuracy is 0.580, below always-cargo at 0.745, and tanker precision is 0.30. The Black Sea domain shift is unmeasured. Not yet run on the scenes: `python -m maris.shiptype --scene <A1F4|0FF7>`, then look at the app; label it "probable type (experimental)".
+- 025 fix: forced reruns move stale demo caches aside and regenerate them.
+- 042 fix: ingest write failure fixed, per-scene status shown, exception chain printed.
+- Codex app session work (Martin ran it 20:08–20:43 directly in trunk; reviewed and merged by Claude via branch codex-app-inspect-044, make check green): honest AIS captions for no reception, a "no alert drafted" state, OSM/EMODnet route credits in the app, a summary fallback when the cached scene is unreadable, and tasks/044-ais-coverage.inspect.md, 045-classifier-v2.inspect.md and 046-evening-handover.md (046 is an empty stub). Backup of the raw edits: git stash@{0}.
+- The 0FF7 app failed to open because of my leftover diagnostics (no-tnr.*, grd-before-noise-guard.*). They are now moved to runs/<0FF7>/experiments-recal-20261128/. Not yet re-checked in the app.
 
 ## Done and verified tonight
 
@@ -44,7 +44,7 @@ Between 20:10 and 20:22 someone edited trunk directly: README.md, app.py, config
 
 ## Next, in order
 
-1. Clear trunk ownership with Martin; merge 045, 025, 042 (`hk check` each again if main moved).
+1. Look at the app on both scenes (0FF7 should open now; Unverified wording; route credits). Run shiptype on both scenes, then look again.
 2. Benchmark result → dist/benchmark/xview3.md; check per-scene counts against validation.csv; state that xView3 models were trained on xView3 (not independent).
 3. Look at the app myself on both scenes (Unverified wording, attribution, 044 inspection findings) — never claim UI state without looking.
 4. Labels when they arrive → evaluate → only numbers from code-generated held-out evaluation go on slides.
