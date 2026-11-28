@@ -18,7 +18,7 @@ The live state the command center needs beyond `hk status` and the task files. U
 
 - Command center died 01:15–10:40: OOM. `detect` on the full …0FF7 GRD read whole bands (11 GB RSS); the jobs were in Claude's tmux scope and systemd stopped the whole scope. The AIS logger survived. Until 023 merges, start every job and spawn under `systemd-run --user --scope -p MemoryMax=9G` and run only one full-scene step at a time.
 - Job `ais`: fine, ~125 ships/hour.
-- Job `grd-gold` (scope maris-grd-gold, 9G cap): GRD + calibration of the **golden scene S1C_IW_GRDH_1SDV_20261128T042050_20261128T042115_010532_0150E8_2931** (28 Nov 06:20 Sofia, Varna–Balchik, inside AIS).
+- Job `grd-gold` (scope maris-grd-gold, 9G cap): GRD + calibration of the golden scene **S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4** (job grd-a1f4; 23 AIS ships ±15 min). …2931 was a mistake: inland Romania, no sea; its sigma0 (4.8 GB) can be deleted with the founder’s ok.
 - Codex detached: `implement 023` (hk job scopes), `fix 006` (tiled CFAR, under 3 GB), `fix 003` (SH no-data), `fix 013` (accuracy split major).
 - Context layers built (`maris.context --build`): cables 1, pipelines 2, ports 8, ignore 1, eez 0, zones 0 (placeholders).
 - data/scenes.json is now 28–29 Nov; the 20–27 Nov list is kept as data/scenes.2026-11-27.json.
