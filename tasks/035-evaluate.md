@@ -2,7 +2,7 @@
 
 **Title.** One command turns returned labels into a slide-ready detector comparison
 **Size.** S
-**Status.** merged 2dc52c1f
+**Status.** merged 2dc52c1f. Evening fixture repair is in the working tree. All 28 evaluator tests pass; the full check encountered a sandbox restriction in the recording test.
 **Area.** maris/evaluate.py, tests/test_evaluate.py, tests/fixtures/evaluate/
 **Secrets.** none
 
@@ -21,7 +21,11 @@ Teammates are labelling ships in ArcGIS (task 026 kit). When their files land in
 3. Aggregate counts (micro metrics), union labelled areas per scene, and publish a single comparison table plus JSON and tagged scene reports without replacement. CLI fixtures prove metrics, area, caveats, source paths and rerun refusal.
 Run `make check` after each increment; no real-scene inference, external requests or shared-data mutations.
 
+Evening fixture repair (one increment). Reproduce the rejected-feature failure, isolate the synthetic evaluator tests from the checkout's label kits, retain their existing diagnostic assertions, then run the module and `make check`.
+
 ## Receipts
+- Evening `make check` exited 2 after 915 passes (100.59 s). In `tests/test_record_demo.py::test_recording_arguments_and_server_lifecycle`, Node received `listen EPERM` on `127.0.0.1`. The suite stops at its first failure. Local log at `/tmp/maris-035-evening-fixture-check.log`.
+- Evening fixture repair reproduced the rejected-feature test failure (exit 1). A checkout label kit conflicted with the synthetic manifest before feature validation ran. After passing test-local kit paths, the named test passed (exit 0, 1 passed) and `.venv/bin/python -B -m pytest -q tests/test_evaluate.py` passed (exit 0, 28 passed). The rejection still checks the source filename, feature index and invalid-class reason.
 - Increment 3 `make check`: **exit 0, 1,165 passed** (123.55 s), `check-3.log`. All three increments are green; stopped at the requested increment budget.
 - Increment 3 targeted CLI/report suite: **exit 0, 28 passed** (2.52 s), `targeted-3b.log`; includes a real module subprocess, zipped populated/empty shapefiles, hand-counted micro metrics and areas, missing-only results, rejection/publication refusal, mixed-model refusal and original-data preservation.
 - CLI `--help` and `git diff --check`: **exit 0**. Logs are under `/home/jorobg/Coding/Maris/.hk/scratch/035-evaluate/`. No real label evaluation or detector metrics claimed.

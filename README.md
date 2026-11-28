@@ -82,7 +82,7 @@ The runner executes GRD → preprocessing → detection → AIS lookup → match
 
 ## Limits
 
-Bundled cable/pipeline routes are approximate, illustrative lines. Test labels come from a single annotator. AIS coverage has gaps: “dark” means no matching broadcast here, and a position discrepancy does not establish spoofing. Coastal masking hides some ships; detection has false positives and misses. GRD is not terrain-corrected; summaries flag skipped noise corrections. Risk scores prioritise review. Pitch precision/recall must come from code-generated held-out evaluation naming its label file; none is claimed here.
+The bundled Balchik–Poti cable is illustrative. Bundled pipelines use approximate OpenStreetMap linework with unspecified positional accuracy. Test labels come from a single annotator. AIS coverage has gaps: “dark” means no matching broadcast here, and a position discrepancy does not establish spoofing. Coastal masking hides some ships; detection has false positives and misses. GRD is not terrain-corrected; summaries flag skipped noise corrections. Risk scores prioritise review. Pitch precision/recall must come from code-generated held-out evaluation naming its label file; none is claimed here.
 
 ## Working in this repo
 

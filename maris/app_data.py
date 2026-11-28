@@ -21,6 +21,7 @@ DEMO_STEPS = (("scene", "The radar scene"), ("detections", "Radar detections"),
               ("ais", "Compare with AIS"), ("risk", "Infrastructure and risk"),
               ("alert", "Draft for review"))
 DETECTOR_LABELS = {"cfar": "CFAR", "xview3": "xView3", "hybrid": "Hybrid"}
+REPLAY_SUMMARY_MAX_BYTES = 1024 * 1024
 
 
 def demo_options(argv=None):
@@ -141,6 +142,45 @@ def summary_counts(summary):
         if isinstance(value, dict):
             return value
     return {}
+
+
+def replay_summary_counts(data_dir, scene):
+    """Read aggregate evidence independently of the full replay."""
+    run = run_path(data_dir, scene)
+    summaries = {}
+    for step in ("match", "alerts"):
+        name = f"{step}.summary.json"
+        try:
+            path = safe_asset(run, name)
+            if path is None or (run / name).is_symlink():
+                continue
+            with path.open("rb") as stream:
+                raw = stream.read(REPLAY_SUMMARY_MAX_BYTES + 1)
+            if len(raw) > REPLAY_SUMMARY_MAX_BYTES:
+                continue
+            document = json.loads(raw)
+            if not isinstance(document, dict) or document.get("step") != step:
+                continue
+            if document.get("scene_id", document.get("product_name")) != scene:
+                continue
+            if document.get("product_name", scene) != scene or not document.get("acquisition_time"):
+                continue
+            check_provenance(document, scene, path)
+            summaries[step] = document
+        except (OSError, ValueError, TypeError, RecursionError):
+            continue
+    match = summaries.get("match", {})
+    coverage = match.get("coverage")
+    categories = summary_counts(match)
+    values = {
+        "AIS reports received": (coverage.get("reports") if isinstance(coverage, dict)
+                                 and coverage.get("archive_present") is True else None),
+        "Unverified (no AIS coverage)": categories.get("no_ais_coverage"),
+        "Dark": categories.get("dark"),
+        "Drafted alerts": summaries.get("alerts", {}).get("count"),
+    }
+    return {label: value if type(value) is int and value >= 0 else None
+            for label, value in values.items()}
 
 
 def load_scene(data_dir, scene, settings=None):

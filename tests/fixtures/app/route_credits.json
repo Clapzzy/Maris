@@ -1,0 +1,14 @@
+{
+  "cables": {
+    "features": [
+      {"properties": {"source": "placeholder", "placeholder": true}},
+      {"properties": {"source": "EMODnet Human Activities", "attribution": "EMODnet Human Activities", "licence": "CC BY 4.0", "licence_url": "https://creativecommons.org/licenses/by/4.0/"}}
+    ]
+  },
+  "pipelines": {
+    "features": [
+      {"properties": {"source": "OpenStreetMap", "attribution": "© OpenStreetMap contributors", "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/"}},
+      {"properties": {"source": "OpenStreetMap", "attribution": "© OpenStreetMap contributors", "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/"}}
+    ]
+  }
+}

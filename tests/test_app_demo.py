@@ -200,6 +200,40 @@ def test_demo_scene_flag_selection_and_scene_change_reset(demo_run, monkeypatch)
     assert "Requested scene has no cached run" in app.error[0].value
 
 
+@pytest.mark.parametrize("summaries_available", [True, False])
+def test_guided_captions_distinguish_zero_from_unavailable(tmp_path, monkeypatch, summaries_available):
+    import sys
+    from streamlit.testing.v1 import AppTest
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/app/no_reception.json").read_text())
+    folder = tmp_path / "runs" / SCENE
+    collection = {"type": "FeatureCollection", "scene_id": SCENE, "features": [fixture["candidate"]]}
+    for name in ("detect", "match", "risk"):
+        write_json(folder / f"{name}.geojson", collection)
+    if summaries_available:
+        write_json(folder / "match.summary.json", dict(fixture["match_summary"], scene_id=SCENE))
+        write_json(folder / "alerts.summary.json", dict(fixture["alerts_summary"], scene_id=SCENE))
+        write_json(folder / "alerts/alerts.json", [])
+    monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", SCENE])
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    for _ in range(2):
+        app.button[1].click().run(timeout=20)
+    assert not app.exception and not app.error
+    assert ("no reports" in app.caption[0].value) is summaries_available
+    assert any("No cached AIS positions available" in info.value for info in app.info) is not summaries_available
+    if summaries_available:
+        assert [(metric.label, metric.value) for metric in app.metric] == [
+            ("dark", "0"), ("Unverified (no AIS coverage)", "1")]
+    for _ in range(2):
+        app.button[1].click().run(timeout=20)
+    assert not app.exception and not app.error
+    assert app.subheader[0].value == "5 / 5 · Candidate for review"
+    assert app.caption[0].value == ("No alert was drafted for this scene." if summaries_available
+                                    else "No cached draft is available for this scene.")
+    assert any("No AIS reception here at this time" in item.value for item in app.markdown)
+
+
 def test_scene_option_does_not_change_normal_replay():
     assert not data.demo_options(["--scene", SCENE]).demo
     assert data.demo_options(["--demo"]).scene is None

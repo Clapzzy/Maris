@@ -297,9 +297,12 @@ demo:
   captions:
     scene: "A Copernicus radar pass gives the analyst a dated view of the Black Sea, even through cloud and darkness."
     detections: "Each marked radar return is a vessel candidate that can be checked against the original image."
-    ais: "Comparing radar with received AIS separates matched vessels from candidates with no matching broadcast."
+    ais: "Where AIS reception is documented, radar candidates can be checked against reported vessel positions."
+    ais_no_reception: "The AIS archive contains no reports for this scene and time window, so vessel broadcasts cannot be verified."
     risk: "Proximity to cables and pipelines helps the analyst decide which vessel needs attention first."
     alert: "The evidence becomes a draft for human review, with the radar chip and reasons kept alongside it."
+    alert_none: "No alert was drafted for this scene."
+    alert_unavailable: "No cached draft is available for this scene."
 
 ais_lookup:
   window_minutes: 30

@@ -78,7 +78,7 @@ def test_rejected_feature_names_source_and_reason(tmp_path):
     collection["features"][0]["properties"]["class"] = "boat"
     evaluate.write_json(path, collection)
     with pytest.raises(ValueError, match="class must be ship, platform or unsure") as error:
-        evaluate.collect_incoming(incoming, tmp_path / "work")
+        evaluate.collect_incoming(incoming, tmp_path / "work", tmp_path / "kits")
     assert str(path) in str(error.value) and '"feature_index": 0' in str(error.value)
     assert not (tmp_path / "work" / "collected" / "labels").exists()
 
@@ -90,7 +90,7 @@ def test_zip_traversal_refused(tmp_path, member):
     with zipfile.ZipFile(incoming / "bad.zip", "w") as archive:
         archive.writestr(member, "{}")
     with pytest.raises(ValueError, match="unsafe zip"):
-        evaluate.collect_incoming(incoming, tmp_path / "work")
+        evaluate.collect_incoming(incoming, tmp_path / "work", tmp_path / "kits")
 
 
 def test_train_returns_refused(tmp_path):
@@ -100,7 +100,7 @@ def test_train_returns_refused(tmp_path):
     kit["split"] = "train"
     evaluate.write_json(folder / "manifest.json", kit)
     with pytest.raises(ValueError, match="held-out test"):
-        evaluate.collect_incoming(incoming, tmp_path / "work")
+        evaluate.collect_incoming(incoming, tmp_path / "work", tmp_path / "kits")
 
 
 def detections(data, scene=SCENE, name="detect.geojson", method="cfar", positions=None):
@@ -117,7 +117,7 @@ def collected(tmp_path):
     incoming = tmp_path / "incoming"
     returned(incoming)
     work = tmp_path / "work"
-    return evaluate.collect_incoming(incoming, work), work
+    return evaluate.collect_incoming(incoming, work, tmp_path / "kits"), work
 
 
 def test_scores_saved_variants_hand_counts_and_sizes(tmp_path, collected):
@@ -212,7 +212,7 @@ def test_full_comparison_micro_counts_area_provenance_and_preservation(tmp_path)
     evaluate.write_json(data / "labels" / f"{SCENE}.geojson", {"sentinel": "existing labels"})
     evaluate.write_json(data / "runs" / SCENE / "accuracy.summary.json", {"sentinel": "existing score"})
     before = {str(p): p.read_bytes() for p in data.rglob("*") if p.is_file()}
-    report = evaluate.evaluate_incoming(incoming, data, ("cfar", "xview3"), out)
+    report = evaluate.evaluate_incoming(incoming, data, ("cfar", "xview3"), out, kit_root=tmp_path / "kits")
     methods = {m["method"]: m for m in report["methods"]}
     cfar, xview = methods["cfar"], methods["xview3.r34"]
     assert (cfar["overall"]["tp"], cfar["overall"]["fp"], cfar["overall"]["fn"]) == (3, 1, 1)
@@ -242,14 +242,14 @@ def test_full_comparison_micro_counts_area_provenance_and_preservation(tmp_path)
             assert (Path(scene_report).parent / name).is_file()
     existing = {str(p): p.read_bytes() for p in out.rglob("*") if p.is_file()}
     with pytest.raises(FileExistsError, match="fresh directory"):
-        evaluate.evaluate_incoming(incoming, data, ("cfar",), out)
+        evaluate.evaluate_incoming(incoming, data, ("cfar",), out, kit_root=tmp_path / "kits")
     assert existing == {str(p): p.read_bytes() for p in out.rglob("*") if p.is_file()}
 
 
 def test_all_missing_produces_unavailable_not_zero_scores(tmp_path):
     incoming, out = tmp_path / "incoming", tmp_path / "out"
     returned(incoming)
-    report = evaluate.evaluate_incoming(incoming, tmp_path / "data", output=out)
+    report = evaluate.evaluate_incoming(incoming, tmp_path / "data", output=out, kit_root=tmp_path / "kits")
     assert len(report["missing_outputs"]) == 4
     for method in report["methods"]:
         assert method["available"] is False
@@ -284,7 +284,7 @@ def test_zipped_shapefile_cli(tmp_path, monkeypatch, capsys, empty):
     data, out = tmp_path / "data", tmp_path / "out"
     detections(data, positions=[] if empty else FIXTURE["cfar"][:1])
     monkeypatch.setenv("MARIS_DATA", str(data))
-    evaluate.main(["--incoming", str(incoming), "--out", str(out)])
+    evaluate.main(["--incoming", str(incoming), "--out", str(out), "--kits", str(tmp_path / "kits")])
     captured = capsys.readouterr()
     assert "Missing:" in captured.err and "xview3" in captured.err
     assert json.loads(captured.out)["labelled_ship_count"] == (0 if empty else 1)
@@ -302,7 +302,8 @@ def test_cli_rejections_print_feature_source_reason_and_publish_nothing(tmp_path
     evaluate.write_json(path, collection)
     monkeypatch.setenv("MARIS_DATA", str(tmp_path / "data"))
     with pytest.raises(SystemExit) as error:
-        evaluate.main(["--incoming", str(incoming), "--methods", "cfar", "--out", str(out)])
+        evaluate.main(["--incoming", str(incoming), "--methods", "cfar", "--out", str(out),
+                       "--kits", str(tmp_path / "kits")])
     assert error.value.code == 1
     stderr = capsys.readouterr().err
     assert str(path) in stderr and '"feature_index": 0' in stderr and "class must be" in stderr
@@ -313,7 +314,8 @@ def test_cli_rejections_print_feature_source_reason_and_publish_nothing(tmp_path
 def test_invalid_method_request_refused_before_outputs(tmp_path, methods):
     out = tmp_path / "out"
     with pytest.raises(ValueError, match="comma-separated subset"):
-        evaluate.evaluate_incoming(tmp_path / "incoming", tmp_path / "data", tuple(methods.split(",")), out)
+        evaluate.evaluate_incoming(tmp_path / "incoming", tmp_path / "data", tuple(methods.split(",")), out,
+                                   kit_root=tmp_path / "kits")
     assert not out.exists()
 
 
@@ -331,7 +333,7 @@ def test_different_model_provenance_cannot_be_pooled(tmp_path):
     detections(data, OTHER, name="detections_xview3.same-tag.geojson", method="xview3:full")
     out = tmp_path / "out"
     with pytest.raises(ValueError, match="different model provenance"):
-        evaluate.evaluate_incoming(incoming, data, ("xview3",), out)
+        evaluate.evaluate_incoming(incoming, data, ("xview3",), out, kit_root=tmp_path / "kits")
     assert not out.exists()
 
 
@@ -352,7 +354,8 @@ def test_module_entrypoint(tmp_path):
     incoming, out = tmp_path / "incoming", tmp_path / "out"
     returned(incoming, zipped=True)
     completed = subprocess.run([sys.executable, "-B", "-m", "maris.evaluate", "--incoming", str(incoming),
-                                "--methods", "cfar", "--out", str(out)], capture_output=True, text=True,
+                                "--methods", "cfar", "--out", str(out), "--kits", str(tmp_path / "kits")],
+                               capture_output=True, text=True,
                                env=dict(os.environ, MARIS_DATA=str(tmp_path / "data")))
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout)["scene_count"] == 1

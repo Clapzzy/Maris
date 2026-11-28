@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from html import escape
 import os
+import re
 
 import folium
 from branca.element import MacroElement
@@ -32,6 +33,40 @@ class LocalPopup(MacroElement):
 
 def image_uri(content):
     return "data:image/png;base64," + base64.b64encode(content).decode("ascii")
+
+
+def route_credits(context):
+    """Credit each source once per displayed route layer."""
+    def plain(value):
+        return re.sub(r"([\\`*_\[\]<>])", r"\\\1", str(value))
+
+    captions = []
+    for layer in ("cables", "pipelines"):
+        credits = set()
+        for feature in context[layer]["features"]:
+            props = feature["properties"]
+            if props.get("placeholder"):
+                credits.add("illustrative route")
+                continue
+            credit = props.get("attribution") or props.get("source")
+            if not credit:
+                continue
+            if credit == "© OpenStreetMap contributors":
+                credit = f"[{credit}](https://www.openstreetmap.org/copyright)"
+            else:
+                credit = plain(credit)
+            licence = props.get("licence")
+            if licence:
+                licence = plain(licence)
+                url = props.get("licence_url")
+                if url in ("https://opendatacommons.org/licenses/odbl/1-0/",
+                           "https://creativecommons.org/licenses/by/4.0/"):
+                    licence = f"[{licence}]({url})"
+                credit += f" ({licence})"
+            credits.add(credit)
+        if credits:
+            captions.append(f"{layer.title()} · " + ", ".join(sorted(credits)))
+    return captions
 
 
 def detail_html(detail):
@@ -202,12 +237,27 @@ def set_demo_step(index):
     st.session_state.demo_step = index
 
 
+def show_summary_only(root, scene):
+    st.subheader("Cached summary only")
+    try:
+        counts = app_data.replay_summary_counts(root, scene)
+    except (OSError, ValueError):
+        counts = {}
+    if all(value is None for value in counts.values()):
+        st.info("Verified aggregate counts are unavailable for this scene.")
+        return
+    for column, (label, value) in zip(st.columns(len(counts)), counts.items()):
+        source = "alerts.summary.json" if label == "Drafted alerts" else "match.summary.json"
+        column.metric(label, value if value is not None else "Unavailable", help=source)
+
+
 def demo_main(options):
     st.title("Maris · From radar to review")
     root = os.environ.get("MARIS_DATA")
     if not root:
         st.info("Set MARIS_DATA to the prepared shared data directory.")
         return
+    scene_root = None
     try:
         choices = [item["scene_id"] for item in app_data.discover_scenes(root)]
         if not choices:
@@ -217,10 +267,12 @@ def demo_main(options):
             st.error("Requested scene has no cached run. Prepare it before the pitch.")
             return
         scene = st.selectbox("Scene", choices, index=choices.index(options.scene) if options.scene else 0)
-        root = app_data.select_detector(root, scene)
-        view = app_data.load_demo_view(root, scene)
-    except (OSError, ValueError, KeyError) as error:
+        scene_root = app_data.select_detector(root, scene)
+        view = app_data.load_demo_view(scene_root, scene)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         st.error(f"Cannot read cached demo: {error}")
+        if scene_root is not None:
+            show_summary_only(scene_root, scene)
         return
     if st.session_state.get("demo_scene") != scene:
         st.session_state.demo_scene = scene
@@ -228,8 +280,18 @@ def demo_main(options):
     demo_style(view["settings"]["demo"]["palette"])
     index = st.session_state.demo_step
     step = view["steps"][index]
-    st.subheader(f"{index + 1} / {len(view['steps'])} · {step['title']}")
-    st.caption(step["caption"])
+    title, caption = step["title"], step["caption"]
+    captions = view["settings"]["demo"]["captions"]
+    coverage = view["summaries"].get("match", {}).get("coverage") or {}
+    no_reception = coverage.get("archive_present") is True and coverage.get("reports") == 0
+    if step["key"] == "ais" and no_reception:
+        caption = captions["ais_no_reception"]
+    if step["key"] == "alert" and (step["alert"] is None or step["alert"]["fallback"]):
+        title = "Candidate for review" if step["alert"] else "Review evidence"
+        confirmed_empty = view["summaries"].get("alerts", {}).get("count") == 0
+        caption = captions["alert_none" if confirmed_empty else "alert_unavailable"]
+    st.subheader(f"{index + 1} / {len(view['steps'])} · {title}")
+    st.caption(caption)
     if view["metadata_source"]:
         st.markdown(f'<span title="{escape(view["metadata_source"])}">{escape(view["scene_label"])}</span>', unsafe_allow_html=True)
     else:
@@ -248,10 +310,12 @@ def demo_main(options):
         st.info("Radar quicklook unavailable; run the preparation command before the pitch.")
     if step["key"] == "ais":
         st.caption("Radar categories use the matching colours; grey circles show received AIS, hollow when unmatched.")
-        if not view["ais"]:
+        if not view["ais"] and not no_reception:
             st.info("No cached AIS positions available.")
     if step["infrastructure"]:
-        st.caption("Ships: charcoal low · warm medium · rust high · grey unscored. Routes labelled placeholder are illustrative.")
+        st.caption("Ships: charcoal low · warm medium · rust high · grey unscored.")
+        for credit in route_credits(view["context"]):
+            st.caption(credit)
         for name in ("cables", "pipelines"):
             if not view["context"][name]["features"]:
                 st.info(f"No cached {name} features.")
@@ -294,6 +358,7 @@ def main(argv=None):
     if not root:
         st.info("Set MARIS_DATA to the prepared shared data directory.")
         return
+    scene_root = None
     try:
         scenes = app_data.discover_scenes(root)
         if not scenes:
@@ -302,10 +367,12 @@ def main(argv=None):
         choices = [item["scene_id"] for item in scenes]
         risk_scenes = {item["scene_id"] for item in scenes if item["has_risk"]}
         scene = st.selectbox("Scene", choices, format_func=lambda value: value + (" · risk ready" if value in risk_scenes else " · partial"))
-        root = app_data.select_detector(root, scene)
-        view = app_data.load_view(root, scene)
-    except (OSError, ValueError, KeyError) as error:
+        scene_root = app_data.select_detector(root, scene)
+        view = app_data.load_view(scene_root, scene)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         st.error(f"Cannot read cached scene: {error}")
+        if scene_root is not None:
+            show_summary_only(scene_root, scene)
         return
     st.markdown(f"**{view['utc']}** · {view['local']} ({view['timezone']})")
     counts = view["category_counts"]
@@ -321,8 +388,10 @@ def main(argv=None):
         st.warning(warning)
     if view["overlay"] is None:
         st.info("Radar overlay unavailable; prepare it before the replay.")
-    st.caption("Context routes labelled placeholder are illustrative. Empty EEZ layers contain no invented boundaries. AIS hollow circles are unmatched; click a ship for its chip, reasons and draft alerts.")
+    st.caption("Empty EEZ layers contain no invented boundaries. AIS hollow circles are unmatched; click a ship for its chip, reasons and draft alerts.")
     st_folium(build_map(view), key=scene, height=650, use_container_width=True, returned_objects=[])
+    for credit in route_credits(view["context"]):
+        st.caption(credit)
 
 
 if __name__ == "__main__":

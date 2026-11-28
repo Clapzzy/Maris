@@ -1,0 +1,18 @@
+{
+  "match_summary": {
+    "coverage": {"archive_present": true, "reports": 0},
+    "counts_by_category": {"dark": 0, "no_ais_coverage": 1}
+  },
+  "alerts_summary": {"count": 0},
+  "candidate": {
+    "type": "Feature",
+    "id": "fixture-vessel",
+    "geometry": {"type": "Point", "coordinates": [0, 0]},
+    "properties": {
+      "category": "no_ais_coverage",
+      "level": "low",
+      "points": 0,
+      "reasons": ["No AIS reception here at this time"]
+    }
+  }
+}

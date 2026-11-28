@@ -8,6 +8,7 @@ from maris import app_data as data
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/app/fixture.json").read_text())
 SCENE = FIXTURE["scene"]
 FRACTIONAL = json.loads((Path(__file__).parent / "fixtures/app/fractional_summaries.json").read_text())
+ROUTE_CREDITS = Path(__file__).parent / "fixtures/app/route_credits.json"
 
 
 def write_json(path, document):
@@ -89,6 +90,10 @@ def test_real_shape_fractional_summaries_in_both_app_modes(tmp_path, monkeypatch
     folder = tmp_path / "runs" / scene
     for name, summary in FRACTIONAL["summaries"].items():
         write_json(folder / name, summary)
+    for name, collection in json.loads(ROUTE_CREDITS.read_text()).items():
+        feature = collection["features"][0]
+        feature.update(type="Feature", geometry={"type": "LineString", "coordinates": [[0, 0], [1, 1]]})
+        write_json(tmp_path / "context" / f"{name}.geojson", {"type": "FeatureCollection", "features": [feature]})
     feature = json.loads(json.dumps(FIXTURE["ships"][0]))
     feature["properties"].update(scene_id=scene, acquisition_time="2026-11-28T04:21:15.202805Z")
     for name in ("detect", "match", "risk"):
@@ -108,9 +113,28 @@ def test_real_shape_fractional_summaries_in_both_app_modes(tmp_path, monkeypatch
             assert app.subheader[0].value.startswith(f"{index + 1} / 5")
             if index == 1:
                 assert app.metric[0].value == "5"
+            if index == 3:
+                assert any("Pipelines · [© OpenStreetMap contributors]" in item.value for item in app.caption)
+                assert any(item.value == "Cables · illustrative route" for item in app.caption)
         assert any("reasons fallback" in item.value for item in app.markdown)
     else:
         assert next(metric.value for metric in app.metric if metric.label == "matched") == "4"
+        assert any("Pipelines · [© OpenStreetMap contributors]" in item.value for item in app.caption)
+        assert any(item.value == "Cables · illustrative route" for item in app.caption)
+
+
+def test_route_credits_follow_only_displayed_features():
+    from app import route_credits
+
+    context = json.loads(ROUTE_CREDITS.read_text())
+    osm = ("Pipelines · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) "
+           "([ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/))")
+    assert route_credits(context) == [
+        "Cables · EMODnet Human Activities ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), illustrative route",
+        osm,
+    ]
+    context["cables"]["features"].clear()
+    assert route_credits(context) == [osm]
 
 
 @pytest.mark.parametrize("level,color", [("low", "green"), ("medium", "orange"), ("HIGH", "red"), (None, "grey")])
