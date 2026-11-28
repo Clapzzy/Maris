@@ -1,0 +1,27 @@
+{
+ "type": "FeatureCollection",
+ "simulated": true,
+ "description": "ILLUSTRATIVE scenario for the investor demo. Invented ships placed on neutral sea texture (|anomaly| < 0.1 K within 180 m) of the real constellr Bulgaria-Shabla sample (8 Nov 2026). MMSIs 999xxxxxx are fake. Not evidence.",
+ "acquisition_time": "2026-11-08T11:46:05+00:00",
+ "features": [
+  {"type": "Feature", "id": "sim-dark-1", "geometry": {"type": "Point", "coordinates": [28.5130, 43.3419]},
+   "properties": {"id": "sim-dark-1", "category": "dark", "mmsi": null, "length_m": 180, "engine": "running", "cog": 40,
+                  "story": "Dark ship, engine running, heading towards the Balchik-Poti cable route"}},
+  {"type": "Feature", "id": "sim-dark-2", "geometry": {"type": "Point", "coordinates": [28.4290, 43.2166]},
+   "properties": {"id": "sim-dark-2", "category": "dark", "mmsi": null, "length_m": 70, "engine": "off",
+                  "story": "Dark ship with no heat: drifting or loitering"}},
+  {"type": "Feature", "id": "sim-ais-1", "geometry": {"type": "Point", "coordinates": [28.3853, 43.2457]},
+   "properties": {"id": "sim-ais-1", "category": "matched", "mmsi": 999000001, "length_m": 190, "sog": 12.4, "cog": 200,
+                  "story": "Cargo ship on AIS, under way"}},
+  {"type": "Feature", "id": "sim-ais-2", "geometry": {"type": "Point", "coordinates": [28.3414, 43.1976]},
+   "properties": {"id": "sim-ais-2", "category": "matched", "mmsi": 999000002, "length_m": 120, "sog": 0.1, "cog": null,
+                  "story": "Ship on AIS at anchor"}},
+  {"type": "Feature", "id": "sim-small-1", "geometry": {"type": "Point", "coordinates": [28.4087, 43.1055]},
+   "properties": {"id": "sim-small-1", "category": "dark", "mmsi": null, "length_m": 25, "engine": "running",
+                  "story": "Small boat: radar sees it, too small to heat a 30 m pixel above the floor"}},
+  {"type": "Feature", "id": "sim-wood-1", "geometry": {"type": "Point", "coordinates": [28.4499, 43.1315]},
+   "properties": {"id": "sim-wood-1", "category": null, "mmsi": null, "length_m": 60, "engine": "running", "cog": 120,
+                  "sar_detected": false,
+                  "story": "Wooden fishing boat missed by radar, seen by heat only"}}
+ ]
+}

@@ -374,3 +374,45 @@ yolo_train:
   hsv_s: 0.0
   hsv_v: 0.0
   deterministic: true
+
+# constellr LSTprecision thermal cues (30 m TIR). Sample scenes only until tasking is funded.
+thermal:
+  output_dir: thermal              # Under $MARIS_DATA; separate from Sentinel-1 runs/.
+  block_px: 16                     # Background block (16 x 30 m = 480 m).
+  min_block_fraction: 0.25         # A block needs this share of valid sea pixels.
+  min_neighbour_blocks: 5          # Of the 3 x 3 blocks around a pixel.
+  anomaly_sigma: 4.0               # Robust (MAD) sigma multiple above local sea background.
+  min_anomaly_k: 1.0               # Absolute floor: sea texture alone exceeds 4 sigma hundreds of times.
+  coast_buffer_m: 900              # Mixed land/sea pixels are the main false alarm.
+  min_sea_c: -2.0                  # Colder 'water' is sea ice (seawater freezes at -1.8 C); excluded.
+  min_cluster_px: 1
+  max_cluster_px: 40               # 40 x 900 m2; larger warm patches are sea-surface structure.
+  wake_radius_m: 1500              # Look for a cold trail this far from the hot peak.
+  wake_min_k: 0.3                  # Cold anomaly at least this strong counts as a wake hint.
+  display_range_k: [-1.0, 1.0]
+  quicklook_max_px: 1000
+
+# SAR + thermal fusion. Only meaningful when both images are near-simultaneous.
+fuse:
+  max_time_gap_minutes: 15         # Beyond this, ships move too far to pair detections.
+  match_distance_m: 300            # Geolocation tolerance between S1 and constellr.
+  max_speed_knots: 25              # Widens the radius by speed x gap for small gaps.
+  hot_min_k: 1.0                   # A SAR ship counts as "warm" at or above this local anomaly.
+
+# Clearly labelled simulation of a coincident constellr pass (investor demo, not evidence).
+thermal_sim:
+  output_dir: thermal_sim          # Under $MARIS_DATA; every product name starts with SIMULATED_.
+  texture_clip_k: 0.6              # Real sea texture kept, real cues clipped below the detection floor.
+  running_base_k: 0.6              # Peak heat of a running ship: base + per_100m x length / 100 m.
+  running_per_100m_k: 1.2
+  running_max_k: 4.0
+  idle_k: 0.1                      # Engine off: hull close to sea temperature.
+  default_length_m: 100
+  footprint_sigma_min_m: 30
+  footprint_sigma_length_fraction: 0.25
+  wake_length_m: 1500
+  wake_k: -0.35
+  wake_sigma_m: 40
+  running_min_sog_knots: 1.0       # AIS speed at or above this means engine running.
+  assumed_running_fraction: 0.7    # Ships without AIS speed: deterministic pseudo-random by id.
+  seed: 7
