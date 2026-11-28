@@ -287,7 +287,7 @@ def shiptype(scene, data_dir, config_path=ROOT / "config.yaml", model_file=None)
             kind = evidence["type_model"]
             fields = dict(type_class=kind, type_source="classify",
                           type_confidence=evidence["type_model_score"],
-                          type_label=f"probably {kind} (SAR classifier)",
+                          type_label=f"probable type: {kind} (experimental)",
                           type_model_file=str(run / "classify.geojson"),
                           type_model_id=feature_id(cached))
         props.update(metadata, **fields)

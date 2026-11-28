@@ -44,6 +44,62 @@ def scene_files(tmp_path):
     return tmp_path, run, archive, model
 
 
+@pytest.fixture
+def classifier_evidence(monkeypatch):
+    from maris import classify
+
+    evidence = {}
+    for feature in collection(SCENE_FIXTURE["ships"])["features"]:
+        feature["properties"].update(type_model="cargo", type_model_score=0.73)
+        evidence[feature["id"]] = feature
+    # Isolate wording from the reader's gate/provenance checks (test_classify.py).
+    monkeypatch.setattr(classify, "ship_evidence", lambda *args: (evidence, {"passed": True}))
+    return evidence
+
+
+@pytest.mark.parametrize("kind", ["cargo", "tanker", "fishing", "other", "merchant"])
+def test_classifier_label_and_provenance(scene_files, classifier_evidence, kind):
+    data, run, _, _ = scene_files
+    classifier_evidence["ship-000003"]["properties"]["type_model"] = kind
+    summary = shiptype.shiptype(SCENE, data)
+    output = json.loads((run / "shiptype.geojson").read_text())
+    props = output["features"][2]["properties"]
+    expected = f"probable type: {kind} (experimental)"
+    assert props["type_label"] == expected
+    assert props["type_class"] == kind
+    assert props["type_source"] == "classify"
+    assert props["type_confidence"] == 0.73
+    assert props["type_model_file"] == str(run / "classify.geojson")
+    assert props["type_model_id"] == "ship-000003"
+    assert props["reasons"] == f"Dark +3, Length 140 m +1 = 4, MEDIUM; {expected}"
+    assert summary["counts_by_source"] == {"ais": 1, "xview3": 1, "classify": 1}
+    assert summary["classifier_gate"] == {"passed": True}
+    assert summary["classifier_limitations"] == "OpenSARShip Chinese ports; Black Sea domain shift unmeasured"
+    assert json.loads((run / "shiptype.summary.json").read_text()) == summary
+
+
+@pytest.mark.parametrize("fishing,expected", [
+    (True, b"probably fishing (radar model)"),
+    (False, b"vessel; type unknown (radar model)"),
+])
+def test_classifier_does_not_change_ais_or_xview3_text(scene_files, classifier_evidence, fishing, expected):
+    data, run, _, model = scene_files
+    document = json.loads(model.read_text())
+    document["features"][0]["properties"]["is_fishing"] = fishing
+    write_json(model, document)
+    shiptype.shiptype(SCENE, data)
+    props = [f["properties"] for f in json.loads((run / "shiptype.geojson").read_text())["features"]]
+    assert [p["type_source"] for p in props] == ["ais", "xview3", "classify"]
+    assert props[0]["type_label"].encode("utf-8") == b"likely tanker (AIS)"
+    assert props[0]["reasons"].encode("utf-8") == b"Length 140 m +1 = 1, LOW; likely tanker (AIS)"
+    assert props[0]["type_class"] == "tanker"
+    assert props[0]["type_confidence"] == "high"
+    assert props[1]["type_label"].encode("utf-8") == expected
+    assert props[1]["reasons"].encode("utf-8") == b"Dark +3 = 3, MEDIUM; " + expected
+    assert props[1]["type_class"] == ("fishing" if fishing else "unknown")
+    assert props[1]["type_confidence"] == (0.82 if fishing else 0.91)
+
+
 @pytest.mark.parametrize("code,expected", CASES["mapping"].items())
 def test_ais_mapping(code, expected):
     assert shiptype.ais_class(code) == expected
@@ -284,6 +340,62 @@ def test_cached_popup_and_step5_are_read_only(scene_files, monkeypatch):
     assert alert["text_source"] == "alerts/alert_1.md + shiptype.geojson"
     assert (run / "alerts" / "alert_1.md").read_text() == "Draft for human review"
     assert before == {p: p.read_bytes() for p in before}
+
+
+@pytest.mark.parametrize("draft_mode", ["fallback", "plain", "labelled"])
+def test_classifier_label_in_cached_app_and_alerts(scene_files, classifier_evidence, monkeypatch, draft_mode):
+    import app
+    import rasterio
+    from streamlit.testing.v1 import AppTest
+    from maris import alerts, app_data, classify
+
+    data, run, _, _ = scene_files
+    shiptype.shiptype(SCENE, data)
+    label = "probable type: cargo (experimental)"
+    output = json.loads((run / "shiptype.geojson").read_text())
+    record = alerts.build_records(output, SCENE)[0]
+    assert record["id"] == "ship-000003"
+    assert record["text"].count(label) == 1
+    assert record["reasons"] == f"Dark +3, Length 140 m +1 = 4, MEDIUM; {label}"
+    if draft_mode != "fallback":
+        draft = "Draft for human review" if draft_mode == "plain" else record["text"]
+        write_json(run / "alerts" / "alerts.json", {"scene_id": SCENE, "alerts": [record]})
+        (run / "alerts" / "alert_1.md").write_text(draft)
+    before = {p: p.read_bytes() for p in data.rglob("*") if p.is_file()}
+
+    def no_computation(*args, **kwargs):
+        pytest.fail("cached rendering must not classify or read radar")
+
+    monkeypatch.setattr(shiptype, "classify", no_computation)
+    monkeypatch.setattr(classify, "ship_evidence", no_computation)
+    monkeypatch.setattr(rasterio, "open", no_computation)
+    feature = json.loads((run / "risk.geojson").read_text())["features"][2]
+    detail = app_data.ship_details(data, SCENE, feature)
+    assert detail["type_source"] == "classify"
+    assert detail["type_label"] == label
+    assert detail["reasons"].count(label) == 1
+    assert label in app.detail_html(detail)
+    alert = app_data.demo_alert(data, SCENE)
+    assert alert["fallback"] is (draft_mode == "fallback")
+    assert alert["type_label"] == label
+    assert alert["text"].count(label) == 1
+    if draft_mode == "plain":
+        assert alert["text"] == f"Draft for human review; {label}"
+    elif draft_mode == "labelled":
+        assert alert["text"] == draft
+
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", SCENE])
+    ui = AppTest.from_file(str(app_data.ROOT / "app.py"))
+    ui.session_state["demo_scene"] = SCENE
+    ui.session_state["demo_step"] = 4
+    ui.run(timeout=20)
+    assert not ui.exception and not ui.error
+    assert ui.subheader[0].value.startswith("5 / 5")
+    rendered = "\n".join(element.value for element in ui.markdown)
+    assert rendered.count(label) == 1
+    assert "probably cargo (SAR classifier)" not in rendered
+    assert before == {p: p.read_bytes() for p in data.rglob("*") if p.is_file()}
 
 
 def test_app_without_type_cache_preserves_original_text(scene_files):

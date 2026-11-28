@@ -2,7 +2,7 @@
 
 **Title.** Label SAR-classifier ship types "probable type (experimental)"
 **Size.** S
-**Status.** ready
+**Status.** merged eca68997
 **Area.** maris/shiptype.py, tests/test_shiptype*.py
 **Secrets.** none
 
@@ -28,10 +28,26 @@ Not applicable (polish of shipped steps).
 
 ## Approach
 
+1. Change only the SAR classifier label in `maris/shiptype.py`; use the tiny shiptype scene fixture to verify exact wording, classifier provenance and limitations. Run `make check`.
+2. Add fixture regressions proving AIS and xView3 labels remain byte-for-byte unchanged and retain source precedence. Run `make check`.
+3. Verify cached classifier wording in app step 5, alert text and popup HTML, including read-only rendering. Run `make check`, then finish this task file.
+No real-scene runs, source-selection, threshold or gate changes.
+
 ## Receipts
+
+- Increment 1: `make check` exit 0; 1,442 passed (160.01 s). Exact experimental wording for all five classifier kinds, source, confidence, model reference and limitation string verified on the tiny shiptype fixture.
+- Increment 2: `make check` exit 0; 1,444 passed (162.18 s). AIS and fishing/non-fishing xView3 label/reason bytes, confidence and precedence unchanged with classifier evidence available. Full log: `/home/jorobg/Coding/Maris/.hk/scratch/047-shiptype-label/increment-2-check.log`.
+- Increment 3: targeted headless app tests exit 0 (3 passed); `make check` exit 0, 1,447 passed (161.36 s). Verified step 5, popup HTML, generated alert text, reasons fallback, plain drafts and already-labelled drafts; rendering leaves fixture files byte-for-byte unchanged and never classifies or reads radar. Full log: `/home/jorobg/Coding/Maris/.hk/scratch/047-shiptype-label/increment-3-check.log`.
 
 ## Deviations
 
+None. Only the assigned code/tests and this task file changed; existing tiny fixtures reused. No real-scene pipeline runs or shared-data changes.
+
 ## Questions
 
+None.
+
 ## Next
+
+Command center review command: `git diff -- maris/shiptype.py tests/test_shiptype.py tasks/047-shiptype-label.md`.
+Then the command center refreshes `maris.shiptype` outputs on A1F4 and 0FF7 using its normal cache-refresh workflow and inspects app step 5, alert text and popups. Existing output overwrite protection remains in place. No implementer work remains.
