@@ -1,0 +1,23 @@
+{
+  "headings": [
+    "1 / 5 · The radar scene",
+    "2 / 5 · Radar detections",
+    "3 / 5 · Compare with AIS",
+    "4 / 5 · Infrastructure and risk",
+    "5 / 5 · Draft for review"
+  ],
+  "captions": [
+    "An analyst's radar pass: through cloud and darkness, 100% cached.",
+    "Vessel candidates from the radar image.",
+    "Compare radar with received AIS at acquisition time.",
+    "Infrastructure proximity puts candidates first; routes remain illustrative.",
+    "A candidate for human review, with evidence and reasons."
+  ],
+  "render_errors": [
+    "Cannot read cached demo: stale cache",
+    "Requested scene has no cached run. Prepare it before the pitch.",
+    "Cached evidence unavailable for this step; prepare the complete run before the pitch.",
+    "Radar quicklook unavailable; run the preparation command before the pitch.",
+    "Radar chip unavailable in the cached alert."
+  ]
+}

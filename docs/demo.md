@@ -120,3 +120,43 @@ and verifies that the cached run stays unchanged:
 ```bash
 make check
 ```
+
+## Backup video
+
+From the checkout containing `scripts/record_demo.sh`, activate the shared Python
+environment and record the prepared golden scene with this exact command:
+
+```bash
+source /home/jorobg/Coding/Maris/.venv/bin/activate
+MARIS_DATA=/home/jorobg/Coding/Maris/data scripts/record_demo.sh S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --seconds-per-step 8 --captions
+```
+
+The output is
+`dist/video/maris-demo-S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4.mp4`.
+It is a silent 1920×1080 H.264 MP4, with eight seconds at each of the five stages
+plus loading and transitions. `--captions` burns the displayed step sentences at
+the bottom; omit it for the app's own captions only. Edit those sentences in
+`config.yaml` under `demo.captions`. Use `--seconds-per-step 36` for roughly three
+minutes, and `--out dist/video/maris-demo-sunday.mp4` to save a new take. Existing
+outputs are refused; choose a fresh filename for each re-recording. `dist/` is
+git-ignored. The command prints the absolute output path, duration and byte size.
+
+Prerequisites are `node`, `streamlit` from the activated shared environment,
+system `ffmpeg` with `libx264` (and `drawtext` for burned captions), and Chromium
+already installed for Playwright at
+`/home/jorobg/Coding/nophyx/web/node_modules/playwright`. The recorder uses that
+installation directly; no npm installation or remote service is needed. Set
+`FFMPEG=/absolute/path/to/ffmpeg` to select another compatible executable.
+`MARIS_DATA` defaults to this checkout's `data/` when omitted. Prepare caches
+using the instructions above before recording; the recorder reads them as-is.
+
+The command starts its own headless demo app on a free loopback port, waits for
+health and for each stage's heading and map images, then clicks **Next** four
+times. Each stage starts at the top and gently scrolls down halfway through its
+pause to show evidence below the viewport. Browser requests stay local. It stops
+and reaps that app by its exact PID before conversion, including on failure or
+Ctrl-C. A cached-demo error, missing
+stage or failed conversion exits non-zero and leaves no finished MP4. Review the
+saved video before copying it to the pitch laptop. `make check` covers argument
+parsing, port/PID handling with a fake server, the five-stage sequence with a fake
+browser, and tiny real ffmpeg conversion; it launches no browser.
