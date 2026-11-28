@@ -1,0 +1,9 @@
+# Optional GPU runtime. A5000 already has torch==2.9.1+cu128; never replace it.
+# Install only missing imports with --no-deps into ~/maris/venv.
+torch==2.9.1
+torchvision==0.24.1
+numpy==2.5.5
+Pillow==13.0.0
+PyYAML==6.0.3
+rasterio==1.5.0
+shapely==2.1.2

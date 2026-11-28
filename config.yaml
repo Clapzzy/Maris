@@ -383,3 +383,26 @@ yolo_train:
   hsv_s: 0.0
   hsv_v: 0.0
   deterministic: true
+
+classify:
+  model_run: opensarship-v1-041
+  max_scene_archive_bytes: 200000000
+  max_source_pixels: 1000000
+  source_band_order: [VH, VV]  # OpenSARShip Patch_Cal fallback; XML overrides if populated.
+  split_fractions: [0.7, 0.15, 0.15]
+  split_attempts: 1000         # Find scene-disjoint coverage of all four classes.
+  seed: 41
+  epochs: 20
+  batch_size: 64
+  workers: 2
+  learning_rate: 0.0003
+  patience: 4
+  max_train_seconds: 2400      # Leave time for held-out evaluation within 45 minutes.
+  imagenet_mean: [0.485, 0.456, 0.406]
+  imagenet_std: [0.229, 0.224, 0.225]
+  a5000_gpu: 1
+  transfer_timeout_seconds: 600
+  job_timeout_seconds: 2700
+  source_url: https://opensar.sjtu.edu.cn/openSAR/OpenSARShip_1.zip
+  source_bytes: 915975292
+  download_timeout_seconds: 120
