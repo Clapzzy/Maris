@@ -6,6 +6,7 @@ run:
   memory_max: 9G
   memory_swap_max: 2G
   method: cfar
+  alerts_min_level: MEDIUM
   sea_bbox: [28.0, 41.5, 31.5, 45.3]
   min_sea: 0.2
   ais_window_minutes: 15

@@ -43,6 +43,7 @@ STEPS = (
     Step("ais_lookup", ("ais_at_scene.parquet",)),
     Step("match", ("match.geojson", "match.png")),
     Step("risk", ("risk.geojson", "risk.png")),
+    Step("alerts", ("alerts",)),
     Step("app", ("app.png",), "app_data"),
 )
 
@@ -60,6 +61,8 @@ def load_settings(path):
         memory_bytes(settings[key])
     if not isinstance(settings["method"], str) or not settings["method"].strip():
         raise ValueError("run.method must be nonempty")
+    if settings["alerts_min_level"] not in ("LOW", "MEDIUM", "HIGH"):
+        raise ValueError("run.alerts_min_level must be LOW, MEDIUM or HIGH")
     west, south, east, north = settings["sea_bbox"]
     if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
         raise ValueError("invalid run.sea_bbox")
@@ -117,6 +120,8 @@ def step_command(step, scene, config_path, method):
         command.append("--delete-raw")
     elif step.name == "detect":
         command.extend(("--method", method))
+    elif step.name == "alerts":
+        command.extend(("--min-level", load_settings(config_path)["alerts_min_level"]))
     elif step.name == "app":
         command.append("--prepare")
     return command
@@ -421,6 +426,15 @@ def main(argv=None):
             # Share pacing and the request budget across all watch polls.
             client = scenes.Catalogue(scenes.load_config(config_path)["scenes"])
             while True:
+                now = now_utc()
+                if args.since is not None and args.since >= now:
+                    print(f"window not open yet: since={scenes.iso(args.since)}", flush=True)
+                    if not args.watch:
+                        return 0
+                    print(f"watch: next check {scenes.iso(now + timedelta(seconds=every))} "
+                          f"(in {every:g} seconds)", flush=True)
+                    time.sleep(every)
+                    continue
                 catalogue, catalogue_summary, choice = refresh_catalogue(
                     data, config_path, settings, args.since, min_sea, client)
                 if choice:

@@ -14,7 +14,7 @@ from maris import run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "run"
 SCENE = "S1D_IW_GRDH_1SDV_20261129T041200_20261129T041225_005626_00ACA7_0FF7"
-NAMES = ["grd", "preprocess", "detect", "ais_lookup", "match", "risk", "app"]
+NAMES = ["grd", "preprocess", "detect", "ais_lookup", "match", "risk", "alerts", "app"]
 
 
 @pytest.fixture
@@ -42,9 +42,10 @@ def test_commands():
     commands = [run.step_command(step, SCENE, Path("config.yaml"), "other") for step in run.STEPS]
     assert [command[2] for command in commands] == [
         "maris.grd", "maris.preprocess", "maris.detect", "maris.ais_lookup",
-        "maris.match", "maris.risk", "maris.app_data"]
+        "maris.match", "maris.risk", "maris.alerts", "maris.app_data"]
     assert commands[0][-1] == "--delete-raw"
     assert commands[2][-2:] == ["--method", "other"]
+    assert commands[-2][-2:] == ["--min-level", "MEDIUM"]
     assert commands[-1][-1] == "--prepare"
     assert all(command[3:5] == ["--scene", SCENE] for command in commands)
 
@@ -56,7 +57,7 @@ def test_order_counts_and_environment(fake):
                for call in calls(fake))
     result = summary(fake)
     assert result["status"] == "ok"
-    assert [record["status"] for record in result["steps"]] == ["ok"] * 7
+    assert [record["status"] for record in result["steps"]] == ["ok"] * len(NAMES)
     assert result["counts"] == {"detections": 3, "matched": 2, "dark": 1, "high_risk": 1}
     assert result["product_name"] == SCENE
 
@@ -65,7 +66,7 @@ def test_resume(fake, capsys):
     assert run.run_scene(SCENE, fake) == 0
     original = (fake / "runs" / SCENE / "run.summary.json").read_bytes()
     assert run.run_scene(SCENE, fake) == 0
-    assert len(calls(fake)) == 7
+    assert len(calls(fake)) == len(NAMES)
     assert all(record["status"] == "skipped" for record in summary(fake)["steps"])
     assert "skip grd" in capsys.readouterr().out
     assert next((fake / "runs" / SCENE).glob("run.summary.json.prev.*")).read_bytes() == original
@@ -80,7 +81,7 @@ def test_force_preserves_downstream_files_directories_and_symlinks(fake):
     (directory / "chips" / "ship.txt").write_text("old chip")
     (directory / "app.png").symlink_to("missing.png")
     assert run.run_scene(SCENE, fake, force="detect") == 0
-    assert [call["step"] for call in calls(fake)][7:] == NAMES[2:]
+    assert [call["step"] for call in calls(fake)][len(NAMES):] == NAMES[2:]
     assert next(directory.glob("detect.summary.json.prev.*")).read_bytes() == old_summary
     assert next(directory.glob("detect.geojson.prev.*")).read_text() == "old detections"
     assert (next(directory.glob("chips.prev.*")) / "ship.txt").read_text() == "old chip"
@@ -349,8 +350,8 @@ def test_invalid_selection_flags(fake, arguments):
 def test_force_app_module_alias(fake):
     assert run.run_scene(SCENE, fake) == 0
     assert run.run_scene(SCENE, fake, force="app_data") == 0
-    assert [call["step"] for call in calls(fake)][7:] == ["app"]
-    assert [record["status"] for record in summary(fake)["steps"]] == ["skipped"] * 6 + ["ok"]
+    assert [call["step"] for call in calls(fake)][len(NAMES):] == ["app"]
+    assert [record["status"] for record in summary(fake)["steps"]] == ["skipped"] * (len(NAMES) - 1) + ["ok"]
 
 
 def test_force_grd_preserves_lock_left_by_killed_child(fake):
@@ -378,3 +379,116 @@ def test_method_default_comes_from_config(fake):
     path.write_text(yaml.safe_dump(config))
     assert run.run_scene(SCENE, fake, config_path=path) == 0
     assert all(call["args"] == ["--method", "configured-method"] for call in calls(fake))
+
+
+@pytest.mark.parametrize("now", ["2026-11-28T23:59:59Z", "2026-11-29T00:00:00Z"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_newest_window_not_open_exits_cleanly(selection, monkeypatch, capsys, now, dry_run):
+    data, catalogue, settings = selection
+    monkeypatch.setattr(run, "now_utc", lambda: run.scenes.utc(now))
+    requests = mock_catalogue(monkeypatch, catalogue)
+    arguments = ["--newest", "--since", "2026-11-29T00:00Z"]
+    assert run.main(arguments + (["--dry-run"] if dry_run else [])) == 0
+    assert "window not open yet" in capsys.readouterr().out
+    assert requests == []
+    assert not (data / "scenes.json").exists()
+    assert not (data / "runs").exists()
+    assert not (data / "calls.jsonl").exists()
+
+
+def test_watch_waits_for_future_window_then_runs_once(selection, monkeypatch, capsys):
+    data, catalogue, settings = selection
+    current = [run.scenes.utc("2026-11-28T23:50:00Z")]
+    monkeypatch.setattr(run, "now_utc", lambda: current[0])
+    sleeps, requests = [], []
+    def sleep(seconds):
+        sleeps.append(seconds)
+        # First wake equals since (still closed), second has the fixture scene.
+        current[0] = run.scenes.utc("2026-11-29T00:00:00Z" if len(sleeps) == 1
+                                   else "2026-11-29T07:00:00Z")
+    def collect(config, start, end, data, path, client=None):
+        assert start < end, "closed windows must not reach the catalogue"
+        requests.append((start, end))
+        return catalogue, {"requests": 1}
+    monkeypatch.setattr(run.time, "sleep", sleep)
+    monkeypatch.setattr(run.scenes, "collect", collect)
+    assert run.main(["--watch", "--since", "2026-11-29T00:00Z", "--every", "600"]) == 0
+    assert sleeps == [600, 600]
+    assert len(requests) == 1
+    assert [call["step"] for call in calls(data)] == NAMES
+    output = capsys.readouterr().out
+    assert output.count("window not open yet") == 2
+    assert "next check 2026-11-29T00:00:00Z" in output
+    assert "next check 2026-11-29T00:10:00Z" in output
+
+
+@pytest.mark.parametrize("force", ["alerts", "risk"])
+def test_force_preserves_alerts_directory_marker_and_downstream_app(fake, force):
+    assert run.run_scene(SCENE, fake) == 0
+    directory = fake / "runs" / SCENE
+    old_summary = (directory / "alerts.summary.json").read_bytes()
+    old_app = (directory / "app.summary.json").read_bytes()
+    drafts = directory / "alerts"
+    drafts.mkdir()
+    (drafts / "alerts.json").write_text("old drafts")
+    (drafts / "alerts.summary.json").write_bytes(old_summary)
+    assert run.run_scene(SCENE, fake, force=force) == 0
+    assert [call["step"] for call in calls(fake)][len(NAMES):] == NAMES[NAMES.index(force):]
+    assert next(directory.glob("alerts.summary.json.prev.*")).read_bytes() == old_summary
+    backup = next(directory.glob("alerts.prev.*"))
+    assert (backup / "alerts.json").read_text() == "old drafts"
+    assert (backup / "alerts.summary.json").read_bytes() == old_summary
+    assert next(directory.glob("app.summary.json.prev.*")).read_bytes() == old_app
+    assert not list(directory.glob("match.summary.json.prev.*"))
+
+
+def test_resume_alerts_from_root_summary(fake, capsys):
+    directory = fake / "runs" / SCENE
+    directory.mkdir(parents=True)
+    (directory / "alerts.summary.json").write_text(json.dumps({"product_name": SCENE}))
+    assert run.run_scene(SCENE, fake) == 0
+    assert [call["step"] for call in calls(fake)] == [name for name in NAMES if name != "alerts"]
+    assert summary(fake)["steps"][-2]["step"] == "alerts"
+    assert summary(fake)["steps"][-2]["status"] == "skipped"
+    assert "skip alerts" in capsys.readouterr().out
+
+
+def test_alerts_failure_stops_before_app(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "alerts")
+    assert run.run_scene(SCENE, fake) == 1
+    assert [call["step"] for call in calls(fake)] == NAMES[:-1]
+    result = summary(fake)
+    assert result["failed_step"] == "alerts"
+    assert result["steps"][-1]["error"] == "fixture step failed"
+    assert not (fake / "runs" / SCENE / "app.summary.json").exists()
+
+
+def test_alerts_requires_root_completion_marker(fake, monkeypatch):
+    fake_command = run.step_command
+    def command(step, *args):
+        if step.name == "alerts":
+            return [sys.executable, "-c", "pass"]
+        return fake_command(step, *args)
+    monkeypatch.setattr(run, "step_command", command)
+    assert run.run_scene(SCENE, fake) == 1
+    assert summary(fake)["failed_step"] == "alerts"
+    assert "alerts.summary.json" in summary(fake)["steps"][-1]["error"]
+    assert not (fake / "runs" / SCENE / "app.summary.json").exists()
+
+
+def test_alerts_min_level_from_run_config(tmp_path):
+    config = yaml.safe_load((run.ROOT / "config.yaml").read_text())
+    config["run"]["alerts_min_level"] = "HIGH"
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    alerts = run.Step("alerts", ("alerts",))
+    assert run.step_command(alerts, SCENE, path, "cfar")[-2:] == ["--min-level", "HIGH"]
+
+
+def test_invalid_alerts_min_level(tmp_path):
+    config = yaml.safe_load((run.ROOT / "config.yaml").read_text())
+    config["run"]["alerts_min_level"] = "URGENT"
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="run.alerts_min_level"):
+        run.load_settings(path)
