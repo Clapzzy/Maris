@@ -46,3 +46,7 @@ A1F4: 5 detections = the same 5 ships as CFAR/xView3, AIS 4/4. 0FF7: 4,340 detec
 ## A5000 validation after 004 recalibration (16:50)
 
 A1F4: hybrid r34 = 5, xView3 full ensemble = 5 (same ships). 0FF7 (recalibrated; VV now valid at the Danube mouth): CFAR 109; xView3 candidates 3,139 (was 53 on the old calibration); hybrid 1,503 = 75 CFAR confirmed + 1,428 xView3-only (add threshold 0.75). Suspect: 004 keeps *uncorrected* sigma0 (noise not removed) in the affected swath, raising the noise floor there; or the A5000 tile size (256 px) differs from local. Not checked against crops yet. Evidence: .hk/scratch/032-xview3-detector/evidence-dmicvw_7/.
+
+## Crop check of the 0FF7 hybrid (17:05, .hk/scratch/033/review-3/0FF7-hybrid-r34-a5000.png in the 033 worktree)
+
+"both": real ships (cross sidelobes), many at the Sulina anchorage. "CFAR-only" (removed by the hybrid): mostly real compact ships → hybrid removal is wrong. "hybrid-only" (xView3 additions): all 6 sampled are empty speckle, clustered → false alarms. Conclusion: after 004, CFAR (109) is the reliable detector on 0FF7; xView3 on the recalibrated raster (A5000 tiles 256 px) is not. CFAR stays default. Investigation: task 039.
