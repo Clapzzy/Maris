@@ -1,0 +1,63 @@
+{
+  "type": "FeatureCollection",
+  "numberMatched": 4,
+  "features": [
+    {
+      "type": "Feature",
+      "id": "platforms.fixture",
+      "properties": {
+        "name": "Fixture EMODnet",
+        "operator": "Fixture operator"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28,
+          43
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "platforms.outside",
+      "properties": {
+        "name": "Outside"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26,
+          43
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "platforms.mobile",
+      "properties": {
+        "name": "MODU FIXTURE"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29,
+          43
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "platforms.edge",
+      "properties": {
+        "name": "AOI boundary"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.4,
+          40.9
+        ]
+      }
+    }
+  ]
+}

@@ -120,15 +120,16 @@ def config():
     return context.load_config(context.ROOT / "config.yaml")
 
 
-def test_build_cli_placeholders_summary_and_map(tmp_path, config, monkeypatch):
+def test_build_cli_bundled_ignore_placeholders_summary_and_map(tmp_path, config, monkeypatch):
     from PIL import Image
 
     monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr(context, "urlopen", lambda *a, **kw: pytest.fail("offline build used network"))
     monkeypatch.setattr("sys.argv", ["context", "--build"])
     context.main()
     output = tmp_path / "context"
     summary = json.loads((output / "context.summary.json").read_text())
-    expected = {"cables": 1, "pipelines": 2, "eez": 6, "ports": 8, "zones": 0, "ignore": 1}
+    expected = {"cables": 1, "pipelines": 2, "eez": 6, "ports": 8, "zones": 0, "ignore": 23}
     assert {layer: item["feature_count"] for layer, item in summary["layers"].items()} == expected
     for layer, count in expected.items():
         data = json.loads((output / f"{layer}.geojson").read_text())
@@ -144,6 +145,14 @@ def test_build_cli_placeholders_summary_and_map(tmp_path, config, monkeypatch):
             assert summary["layers"][layer]["placeholder_count"] == 0
             assert summary["layers"][layer]["sources"] == ["eez.geojson"]
             assert summary["layers"][layer]["input_mode"] == "bundled"
+        elif layer == "ignore":
+            assert all(not f["properties"]["placeholder"] and f["properties"]["source_id"]
+                       and f["properties"]["fetched_at"] for f in data["features"])
+            assert summary["layers"][layer]["placeholder_count"] == 0
+            assert summary["layers"][layer]["input_mode"] == "bundled"
+            assert summary["layers"][layer]["counts_by_kind"] == {"platform": 23}
+            assert summary["layers"][layer]["missing_expected_names"] == [
+                "Galata", "Kavarna", "Lebada", "Midia"]
         else:
             assert all(f["properties"]["source"] == "placeholder" for f in data["features"])
             assert summary["layers"][layer]["placeholder_count"] == count
@@ -151,9 +160,12 @@ def test_build_cli_placeholders_summary_and_map(tmp_path, config, monkeypatch):
     ports = json.loads((output / "ports.geojson").read_text())["features"]
     assert {f["properties"]["name"] for f in ports} == {
         "Varna", "Burgas", "Constanta", "Istanbul", "Odesa", "Novorossiysk", "Batumi", "Poti"}
-    platform, = json.loads((output / "ignore.geojson").read_text())["features"]
-    assert platform["geometry"]["coordinates"] == [28.27, 43.18]
-    assert platform["properties"]["approximate"] is True
+    platforms = json.loads((output / "ignore.geojson").read_text())["features"]
+    platform, = [f for f in platforms if f["properties"]["source_id"] == "platforms.1"]
+    # Direct EMODnet GetFeature record BG01; deliberately retain its generic name.
+    assert platform["geometry"]["coordinates"] == [28.19325, 43.04461]
+    assert platform["properties"]["name"] == "GAS PLATFORM"
+    assert platform["properties"]["approximate"] is False
     assert summary["thresholds"] == {"bbox": [27.4, 40.9, 41.8, 46.7]}
     assert summary["context_type"] == "static"
     assert summary["runtime_seconds"] >= 0
@@ -269,6 +281,200 @@ def test_download_eez_one_request_cache_and_no_overwrite(tmp_path, eez_config, m
         context.download_eez(tmp_path, eez_config)
     assert path.read_text() == "curated researcher input"
     assert len(calls) == 1
+
+
+def ignore_fixture(config, emodnet=None, osm=None):
+    return context.prepare_ignore(
+        emodnet or (FIXTURES / "ignore-emodnet.geojson").read_bytes(),
+        osm or (FIXTURES / "ignore-osm.json").read_bytes(), config,
+        "2026-11-28T00:00:00+00:00", {"emodnet": "https://fixture/wfs", "osm": "https://fixture/overpass"})
+
+
+def test_refresh_ignore_cli_requests_cache_report_and_offline_rebuild(tmp_path, config, monkeypatch, capsys):
+    from io import BytesIO
+    from urllib.parse import parse_qs, urlsplit
+
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append((request, timeout))
+        filename = "ignore-emodnet.geojson" if request.data is None else "ignore-osm.json"
+        return BytesIO((FIXTURES / filename).read_bytes())
+
+    monkeypatch.setattr(context, "urlopen", fetch)
+    monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["context", "--refresh-ignore", "--build"])
+    context.main()
+    assert len(calls) == 2
+    wfs, overpass = [item[0] for item in calls]
+    params = parse_qs(urlsplit(wfs.full_url).query)
+    assert params["bbox"] == ["27.4,40.9,41.8,46.7,EPSG:4326"]
+    assert params["typeName"] == ["emodnet:platforms"]
+    assert params["maxFeatures"] == ["1000"]
+    query = parse_qs(overpass.data.decode())["data"][0]
+    assert "(40.9,27.4,46.7,41.8)" in query
+    assert 'nwr["seamark:type"~"^buoy_"]' in query
+    assert "out center tags" in query
+    assert all(timeout == 45 for _, timeout in calls)
+    caches = list((tmp_path / "raw" / "context" / "ignore").iterdir())
+    assert len(caches) == 1
+    assert (caches[0] / "osm.json").read_bytes() == (FIXTURES / "ignore-osm.json").read_bytes()
+    assert (caches[0] / "emodnet.json").read_bytes() == (FIXTURES / "ignore-emodnet.geojson").read_bytes()
+    staged = tmp_path / "context" / "incoming" / "ignore" / "sources.geojson"
+    assert staged.read_bytes() == (caches[0] / "prepared.geojson").read_bytes()
+    output = json.loads((tmp_path / "context" / "ignore.geojson").read_text())
+    assert len(output["features"]) == 7
+    summary = json.loads((tmp_path / "context" / "context.summary.json").read_text())["layers"]["ignore"]
+    assert summary["counts_by_kind"] == {"platform": 4, "buoy": 1, "lighthouse": 1, "light_vessel": 1}
+    assert summary["missing_expected_names"] == ["Galata", "Kavarna", "Lebada", "Midia"]
+    assert "Fixture platform" in capsys.readouterr().out
+    assert summary["input_mode"] == "incoming"
+    monkeypatch.setattr(context, "urlopen", lambda *a, **kw: pytest.fail("offline build used network"))
+    context.build(tmp_path, config)
+    assert json.loads((tmp_path / "context" / "ignore.geojson").read_text()) == output
+
+
+def test_refresh_ignore_failure_and_existing_input_are_preserved(tmp_path, config, monkeypatch):
+    from io import BytesIO
+
+    staged = tmp_path / "context" / "incoming" / "ignore" / "sources.geojson"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("curated data")
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request)
+        if request.data is not None:
+            return BytesIO(b'{"elements": [], "remark": "timeout"}')
+        return BytesIO((FIXTURES / "ignore-emodnet.geojson").read_bytes())
+
+    monkeypatch.setattr(context, "urlopen", fetch)
+    with pytest.raises(ValueError, match="incomplete Overpass"):
+        context.refresh_ignore(tmp_path, config)
+    assert len(calls) == 2  # no retries
+    assert staged.read_text() == "curated data"
+    monkeypatch.setattr(context, "urlopen", lambda request, timeout: BytesIO((FIXTURES / (
+        "ignore-emodnet.geojson" if request.data is None else "ignore-osm.json")).read_bytes()))
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        context.refresh_ignore(tmp_path, config)
+    assert staged.read_text() == "curated data"
+    assert len(list((tmp_path / "raw" / "context" / "ignore").iterdir())) == 2
+
+
+def test_ignore_offline_build_clips_multipoints_and_reports_names(tmp_path, config, monkeypatch):
+    incoming = tmp_path / "context" / "incoming" / "ignore"
+    incoming.mkdir(parents=True)
+    document = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {
+        "name": "Lebăda", "kind": "platform", "radius_m": 500}, "geometry": {
+        "type": "MultiPoint", "coordinates": [[28, 43], [26, 43]]}}]}
+    (incoming / "points.geojson").write_text(json.dumps(document))
+    monkeypatch.setattr(context, "urlopen", lambda *a, **kw: pytest.fail("offline build used network"))
+    summary = context.build(tmp_path, config)
+    assert summary["layers"]["ignore"]["missing_expected_names"] == ["Galata", "Kavarna", "Midia"]
+    output = json.loads((tmp_path / "context" / "ignore.geojson").read_text())
+    assert output["features"][0]["geometry"]["coordinates"] == [[28, 43]]
+
+
+def test_ignore_invalid_settings_and_byte_limit(config):
+    document = ignore_fixture(config)
+    config["context"]["ignore_max_bytes"] = 10
+    with pytest.raises(ValueError, match="byte limit"):
+        context.ignore_bytes(document, config)
+    config["context"]["ignore_radius_m"] = float("nan")
+    with pytest.raises(ValueError, match="ignore_radius_m"):
+        ignore_fixture(config)
+
+
+def test_ignore_fixture_mobile_units_are_excluded_across_sources(config):
+    document = ignore_fixture(config)
+    assert len(document["features"]) == 7
+    assert {(item["source"], item["source_id"]) for item in document["excluded_mobile"]} == {
+        ("EMODnet Human Activities", "platforms.mobile"),
+        ("OpenStreetMap", "node/13"), ("OpenStreetMap", "node/14"), ("OpenStreetMap", "node/15")}
+
+
+def test_bundled_ignore_real_schema_aoi_dedup_and_provenance(config):
+    from datetime import datetime
+    from itertools import combinations
+    from pyproj import Geod
+
+    path = context.ROOT / "data_sources" / "ignore.geojson"
+    document = json.loads(path.read_text())
+    assert path.stat().st_size < 1_000_000
+    assert datetime.fromisoformat(document["fetched_at"]).tzinfo is not None
+    features = context.load_layer(path, "ignore")
+    assert len(features) == 23
+    west, south, east, north = config["aoi"]["bbox"]
+    seen_sources = set()
+    for feature in features:
+        props = feature["properties"]
+        lon, lat = feature["geometry"]["coordinates"]
+        assert west <= lon <= east and south <= lat <= north
+        assert props["kind"] == "platform"
+        assert props["placeholder"] is False
+        assert props["source_id"] and props["name"]
+        assert "operator" in props and props["radius_m"] == 500
+        assert props["fetched_at"] == document["fetched_at"]
+        assert props["source_records"]
+        assert any(record["coordinates"] == [lon, lat]
+                   and record["source_id"] == props["source_id"] for record in props["source_records"])
+        for record in props["source_records"]:
+            seen_sources.add(record["source"])
+            assert record["licence"] in {"ODbL 1.0", "CC BY 4.0"}
+            assert record["attribution"] and record["source_url"].startswith("https://")
+    assert seen_sources == {"OpenStreetMap", "EMODnet Human Activities"}
+    geod = Geod(ellps="WGS84")
+    assert all(geod.inv(*a["geometry"]["coordinates"], *b["geometry"]["coordinates"])[2] > 200
+               for a, b in combinations(features, 2))
+
+
+def test_ignore_fixture_dedup_clip_schema_and_source_identity(config, tmp_path):
+    document = ignore_fixture(config)
+    features = document["features"]
+    assert len(features) == 7
+    assert {f["properties"]["name"] for f in features} == {
+        "Fixture platform", "Separate platform", "AOI boundary", "Way platform",
+        "Offshore light", "Light vessel", "Large buoy"}
+    platform, = [f for f in features if f["properties"]["name"] == "Fixture platform"]
+    # At 43 N, 0.001 degree longitude is about 82 m; 0.003 is about 245 m.
+    assert platform["geometry"]["coordinates"] == [28.001, 43]
+    assert platform["properties"]["operator"] == "Fixture operator"
+    assert platform["properties"]["aliases"] == ["Fixture EMODnet", "Fixture platform"]
+    assert {r["source_id"] for r in platform["properties"]["source_records"]} == {
+        "node/1", "platforms.fixture"}
+    assert document["dedup_m"] == 200
+    assert document["fetched_at"] == "2026-11-28T00:00:00+00:00"
+    path = tmp_path / "ignore.geojson"
+    path.write_text(json.dumps(document))
+    loaded = context.load_layer(path, "ignore")
+    for before, after in zip(features, loaded):
+        assert after["properties"] == dict(before["properties"], input_file="ignore.geojson")
+        assert after["properties"]["radius_m"] == 500
+        assert after["properties"]["placeholder"] is False
+    way, = [f for f in loaded if f["properties"]["name"] == "Way platform"]
+    assert way["properties"]["approximate"] is True
+    assert way["properties"]["position_method"] == "bbox_center"
+
+
+def test_ignore_dedup_threshold_is_configured(config):
+    config["context"]["ignore_dedup_m"] = 50
+    assert len(ignore_fixture(config)["features"]) == 8
+
+
+@pytest.mark.parametrize("change", ["truncated", "limit", "remark", "missing_position"])
+def test_ignore_rejects_incomplete_source(config, change):
+    emodnet = json.loads((FIXTURES / "ignore-emodnet.geojson").read_text())
+    osm = json.loads((FIXTURES / "ignore-osm.json").read_text())
+    if change == "truncated":
+        emodnet["numberMatched"] = 20
+    elif change == "limit":
+        config["context"]["ignore_max_features"] = 4
+    elif change == "remark":
+        osm["remark"] = "runtime error: Query timed out"
+    else:
+        del osm["elements"][0]["lon"]
+    with pytest.raises(ValueError):
+        ignore_fixture(config, json.dumps(emodnet), json.dumps(osm))
 
 
 def test_incomplete_or_oversized_eez_is_rejected(eez_config):

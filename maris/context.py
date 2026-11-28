@@ -10,12 +10,14 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import yaml
 
@@ -133,7 +135,8 @@ def normalise(feature, layer, filename):
                     result[key] = properties[key]
     elif layer in ("zones", "ignore"):
         kind = required(properties, "kind")
-        allowed = {"thin_ais", "war_affected"} if layer == "zones" else {"platform", "buoy", "wind"}
+        allowed = ({"thin_ais", "war_affected"} if layer == "zones" else
+                   {"platform", "buoy", "wind", "lighthouse", "light_vessel"})
         if kind not in allowed:
             raise ValueError(f"invalid {layer} kind {kind!r}")
         result["kind"] = kind
@@ -142,6 +145,15 @@ def normalise(feature, layer, filename):
             if not math.isfinite(radius) or radius <= 0:
                 raise ValueError("radius_m must be positive and finite")
             result["radius_m"] = radius
+            # Unlike the other input layers, ignore records retain upstream identity.
+            if not placeholder and properties.get("source_id"):
+                result["source"] = required(properties, "source")
+                result["source_id"] = required(properties, "source_id")
+            for key in ("operator", "source_url", "licence", "licence_url", "attribution",
+                        "fetched_at", "source_records", "aliases", "offshore_evidence",
+                        "size_m", "position_method", "source_tags"):
+                if key in properties:
+                    result[key] = properties[key]
     return {"type": "Feature", "geometry": shape, "properties": result}
 
 
@@ -402,6 +414,235 @@ def download_eez(data_root, config):
     return output
 
 
+def ignore_osm_kind(tags, settings):
+    """Only admit ordinary buoys with explicit horizontal size, and offshore lights."""
+    seamark = tags.get("seamark:type", "")
+    if tags.get("man_made") == "offshore_platform" or seamark == "platform":
+        return "platform"
+    if seamark == "light_vessel":
+        return "light_vessel"
+    if tags.get("man_made") == "lighthouse":
+        if tags.get("location") == "offshore" or tags.get("offshore") == "yes":
+            return "lighthouse"
+        return None
+    if seamark.startswith("buoy_"):
+        # Height is not evidence that a buoy is >10 m across. Reject ambiguous units.
+        sizes = []
+        for key in ("length", "width", "diameter", "seamark:buoy:length",
+                    "seamark:buoy:width", "seamark:buoy:diameter"):
+            match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:m)?\s*", str(tags.get(key, "")))
+            if match:
+                sizes.append(float(match[1]))
+        if sizes and max(sizes) > settings["ignore_min_buoy_size_m"]:
+            return "buoy"
+    return None
+
+
+def ignore_mobile(properties):
+    """Reject explicit mobile drilling-unit names, including the source's СПБУ prefix."""
+    names = " ".join(str(value) for key, value in properties.items()
+                     if "name" in key or key in {"category", "function"})
+    return bool(re.search(r"\bMODU\b|\bjack[- ]up\b|СПБУ", names, flags=re.IGNORECASE))
+
+
+def ignore_settings(config):
+    settings = config["context"]
+    for key in ("ignore_dedup_m", "ignore_radius_m", "ignore_min_buoy_size_m",
+                "ignore_max_features", "ignore_max_bytes", "ignore_timeout_seconds"):
+        if not math.isfinite(settings[key]) or settings[key] <= 0:
+            raise ValueError(f"context.{key} must be positive and finite")
+    for key in ("ignore_max_features", "ignore_max_bytes", "ignore_timeout_seconds"):
+        if type(settings[key]) is not int:
+            raise ValueError(f"context.{key} must be an integer")
+    return settings
+
+
+def ignore_requests(config):
+    """One bounded AOI request per source, with explicit WGS84 axis order."""
+    settings = ignore_settings(config)
+    west, south, east, north = config["aoi"]["bbox"]
+    emodnet_url = settings["ignore_wfs_url"] + "?" + urlencode({
+        "service": "WFS", "version": "1.0.0", "request": "GetFeature",
+        "typeName": settings["ignore_wfs_layer"], "outputFormat": "application/json",
+        "srsName": "EPSG:4326", "bbox": f"{west},{south},{east},{north},EPSG:4326",
+        "maxFeatures": settings["ignore_max_features"],
+    })
+    extent = f"({south},{west},{north},{east})"
+    selectors = ('[man_made=offshore_platform]', '["seamark:type"=platform]',
+                 '["seamark:type"=light_vessel]', '[man_made=lighthouse]',
+                 '["seamark:type"~"^buoy_"]')
+    query = (f'[out:json][timeout:{settings["ignore_timeout_seconds"]}];('
+             + "".join(f"nwr{selector}{extent};" for selector in selectors)
+             + ");out center tags;")
+    return {"emodnet": (emodnet_url, None),
+            "osm": (settings["ignore_overpass_url"], urlencode({"data": query}).encode())}
+
+
+def prepare_ignore(emodnet_raw, osm_raw, config, fetched_at, source_urls):
+    """Clip and merge source points; coordinates always come from one real record."""
+    from pyproj import Geod
+
+    settings = ignore_settings(config)
+    west, south, east, north = config["aoi"]["bbox"]
+    emodnet, osm = json.loads(emodnet_raw), json.loads(osm_raw)
+    if emodnet.get("type") != "FeatureCollection" or "elements" not in osm:
+        raise ValueError("expected EMODnet FeatureCollection and Overpass elements")
+    if osm.get("remark"):
+        raise ValueError(f"incomplete Overpass response: {osm['remark']}")
+    features = emodnet["features"]
+    if len(features) >= settings["ignore_max_features"] or any(
+            key in emodnet and int(emodnet[key]) != len(features)
+            for key in ("numberMatched", "totalFeatures", "numberReturned")):
+        raise ValueError("incomplete EMODnet installations response")
+    candidates, mobile_positions = [], []
+    excluded_mobile = []
+    geod = Geod(ellps="WGS84")
+
+    def add(coords, props):
+        lon, lat = position(coords)
+        if west <= lon <= east and south <= lat <= north:
+            candidates.append({"type": "Feature", "geometry": {
+                "type": "Point", "coordinates": [lon, lat]}, "properties": dict(
+                    props, radius_m=settings["ignore_radius_m"], fetched_at=fetched_at,
+                    placeholder=False, approximate=props["position_method"] == "bbox_center")})
+
+    for feature in features:
+        props = fields(feature["properties"])
+        geom = geometry(feature["geometry"])
+        if geom["type"] != "Point":
+            raise ValueError("EMODnet installation must be a Point")
+        source_id = str(feature.get("id") or required(props, "platformid"))
+        if ignore_mobile(props):
+            mobile_positions.append(geom["coordinates"])
+            excluded_mobile.append({"source": "EMODnet Human Activities", "source_id": source_id})
+            continue
+        add(geom["coordinates"], {
+            "name": props.get("name") or f"EMODnet {source_id}", "kind": "platform",
+            "operator": props.get("operator"), "source": "EMODnet Human Activities",
+            "source_id": source_id, "source_url": source_urls["emodnet"],
+            "licence": "CC BY 4.0", "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+            "position_method": "source_point", "source_tags": props,
+        })
+    for element in osm["elements"]:
+        tags = element.get("tags", {})
+        kind = ignore_osm_kind(tags, settings)
+        if kind is None:
+            continue
+        point = element if element["type"] == "node" else element.get("center", {})
+        if "lon" not in point or "lat" not in point:
+            raise ValueError("OSM structure is missing its point/center")
+        source_id = f"{element['type']}/{element['id']}"
+        coords = position([point["lon"], point["lat"]])
+        if kind == "platform" and (ignore_mobile(tags) or any(
+                geod.inv(*coords, *p)[2] <= settings["ignore_dedup_m"] for p in mobile_positions)):
+            excluded_mobile.append({"source": "OpenStreetMap", "source_id": source_id})
+            continue
+        add([point["lon"], point["lat"]], {
+            "name": tags.get("name") or tags.get("name:en") or f"OSM {source_id}",
+            "operator": tags.get("operator"), "kind": kind, "source": "OpenStreetMap",
+            "source_id": source_id, "source_url": source_urls["osm"],
+            "licence": "ODbL 1.0", "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point" if element["type"] == "node" else "bbox_center",
+            "source_tags": tags,
+        })
+    # Prefer real names over ID fallbacks, then OSM points; retain every source record.
+    candidates.sort(key=lambda f: (f["properties"]["name"].startswith(("OSM ", "EMODnet ")),
+                                   f["properties"]["source"] != "OpenStreetMap",
+                                   f["properties"]["position_method"] != "source_point",
+                                   f["properties"]["source_id"]))
+    groups = []
+    for feature in candidates:
+        coords = feature["geometry"]["coordinates"]
+        # Each member is within the threshold of the retained source coordinate.
+        target = next((group for group in groups if geod.inv(
+            *coords, *group[0]["geometry"]["coordinates"])[2] <= settings["ignore_dedup_m"]), None)
+        if target is None:
+            groups.append([feature])
+        else:
+            target.append(feature)
+    result = []
+    for group in groups:
+        feature = group[0]
+        records = [dict(item["properties"], coordinates=item["geometry"]["coordinates"])
+                   for item in group]
+        props = feature["properties"]
+        props["source_records"] = records
+        aliases = {item["name"] for item in records}
+        for item in records:
+            aliases.update(value for key, value in item["source_tags"].items()
+                           if value and (key in {"alt_name", "seamark:name"} or key.startswith("name:")))
+        props["aliases"] = sorted(aliases)
+        props["operator"] = next((item["operator"] for item in records if item["operator"]), None)
+        result.append(feature)
+    document = collection(sorted(result, key=lambda f: (f["properties"]["kind"],
+                                                       f["properties"]["name"])))
+    document.update(fetched_at=fetched_at, bbox=config["aoi"]["bbox"],
+                    dedup_m=settings["ignore_dedup_m"], licence="ODbL 1.0; EMODnet CC BY 4.0",
+                    source_urls=source_urls)
+    document["excluded_mobile"] = excluded_mobile
+    return document
+
+
+def ignore_bytes(document, config):
+    content = (json.dumps(document, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode()
+    if len(content) > config["context"]["ignore_max_bytes"]:
+        raise ValueError("ignore dataset exceeds configured byte limit")
+    return content
+
+
+def ignore_report(features, config):
+    def folded(value):
+        return "".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                       if not unicodedata.combining(c))
+
+    counts = {}
+    names = set()
+    for feature in features:
+        props = feature["properties"]
+        counts[props["kind"]] = counts.get(props["kind"], 0) + 1
+        names.add(props["name"])
+        names.update(props.get("aliases", []))
+    return {"counts_by_kind": dict(sorted(counts.items())), "names": sorted(names),
+            "missing_expected_names": [name for name in config["context"]["ignore_expected_names"]
+                                       if not any(folded(name) in folded(item) for item in names)]}
+
+
+def refresh_ignore(data_root, config):
+    """Fetch two fresh responses, archive each, then stage without replacing inputs."""
+    requests = ignore_requests(config)
+    cache_root = Path(data_root) / "raw" / "context" / "ignore"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    cache = Path(tempfile.mkdtemp(prefix="fetch-", dir=cache_root))
+    raw, urls, hashes = {}, {}, {}
+    for source, (url, body) in requests.items():
+        urls[source] = url
+        (cache / f"{source}.request.txt").write_text(
+            url + "\n" + (body.decode() if body else "") + "\n")
+        request = Request(url, data=body, headers={"User-Agent": "Maris/029-ignore-list"})
+        with urlopen(request, timeout=config["context"]["ignore_timeout_seconds"]) as response:
+            raw[source] = response.read()
+        (cache / f"{source}.json").write_bytes(raw[source])
+        hashes[source] = hashlib.sha256(raw[source]).hexdigest()
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    document = prepare_ignore(raw["emodnet"], raw["osm"], config, fetched_at, urls)
+    document["raw_sha256"] = hashes
+    document["overpass_query"] = requests["osm"][1].decode()
+    content = ignore_bytes(document, config)
+    (cache / "prepared.geojson").write_bytes(content)
+    output = Path(data_root) / "context" / "incoming" / "ignore" / "sources.geojson"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        if output.read_bytes() != content:
+            raise ValueError(f"refusing to overwrite {output}; fresh dataset cached at {cache}")
+    else:
+        with output.open("xb") as stream:
+            stream.write(content)
+    print(json.dumps(ignore_report(document["features"], config), ensure_ascii=False))
+    return output
+
+
 def draw_map(layers, config, path):
     # Keep the backend and its cache local; no display or tile service is needed.
     os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "maris-matplotlib"))
@@ -473,6 +714,18 @@ def build(data_root, config):
         if not files:
             files = [placeholders / f"{layer}.geojson"]
         features = [feature for path in files for feature in load_layer(path, layer)]
+        if layer == "ignore":
+            # A smaller configured AOI also applies to the offline bundled dataset.
+            west, south, east, north = config["aoi"]["bbox"]
+            clipped = []
+            for feature in features:
+                geom = feature["geometry"]
+                points = [geom["coordinates"]] if geom["type"] == "Point" else geom["coordinates"]
+                points = [p for p in points if west <= p[0] <= east and south <= p[1] <= north]
+                if points:
+                    clipped.append(dict(feature, geometry={"type": geom["type"], "coordinates":
+                                                           points[0] if geom["type"] == "Point" else points}))
+            features = clipped
         if mode == "placeholder" and features and not any(f["properties"]["placeholder"] for f in features):
             mode = "bundled"
         layers[layer] = features
@@ -485,6 +738,10 @@ def build(data_root, config):
             "placeholder_count": sum(f["properties"]["placeholder"] for f in features),
             "approximate_count": sum(f["properties"]["approximate"] for f in features),
         }
+        if layer == "ignore":
+            summaries[layer].update(ignore_report(features, config))
+            summaries[layer]["dedup_m"] = config["context"]["ignore_dedup_m"]
+            summaries[layer]["configured_radius_m"] = config["context"]["ignore_radius_m"]
     summary = {
         "context_type": "static",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -513,17 +770,24 @@ def main():
     parser.add_argument("--build", action="store_true", help="normalise all six layers and write the context map")
     parser.add_argument("--download-eez", action="store_true",
                         help="cache one AOI WFS response and stage EEZs in context/incoming/eez")
+    parser.add_argument("--refresh-ignore", action="store_true",
+                        help="fetch EMODnet and Overpass and stage context/incoming/ignore/sources.geojson")
     args = parser.parse_args()
-    if not (args.build or args.download_eez):
-        parser.error("choose --build or --download-eez")
+    if not (args.build or args.download_eez or args.refresh_ignore):
+        parser.error("choose --build, --download-eez or --refresh-ignore")
     data = data_root()
     try:
         config = load_config(args.config)
         if args.download_eez:
             print(download_eez(data, config))
+        if args.refresh_ignore:
+            print(refresh_ignore(data, config))
         if args.build:
             summary = build(data, config)
             print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))
+            if "ignore" in summary["layers"]:
+                print(json.dumps({key: summary["layers"]["ignore"][key] for key in
+                                  ("counts_by_kind", "names", "missing_expected_names")}, ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"context: {error}\n")
 

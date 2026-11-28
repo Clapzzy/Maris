@@ -1,0 +1,162 @@
+{
+  "elements": [
+    {
+      "type": "node",
+      "id": 1,
+      "lon": 28.001,
+      "lat": 43,
+      "tags": {
+        "name": "Fixture platform",
+        "man_made": "offshore_platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 2,
+      "lon": 28.004,
+      "lat": 43,
+      "tags": {
+        "name": "Separate platform",
+        "seamark:type": "platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 3,
+      "lon": 28,
+      "lat": 44,
+      "tags": {
+        "name": "Offshore light",
+        "man_made": "lighthouse",
+        "location": "offshore"
+      }
+    },
+    {
+      "type": "node",
+      "id": 4,
+      "lon": 28,
+      "lat": 44.1,
+      "tags": {
+        "name": "Coastal light",
+        "man_made": "lighthouse"
+      }
+    },
+    {
+      "type": "node",
+      "id": 5,
+      "lon": 28,
+      "lat": 44.2,
+      "tags": {
+        "name": "Ordinary buoy",
+        "seamark:type": "buoy_lateral"
+      }
+    },
+    {
+      "type": "node",
+      "id": 6,
+      "lon": 28,
+      "lat": 44.3,
+      "tags": {
+        "name": "10m buoy",
+        "seamark:type": "buoy_special_purpose",
+        "length": "10 m"
+      }
+    },
+    {
+      "type": "node",
+      "id": 7,
+      "lon": 28,
+      "lat": 44.4,
+      "tags": {
+        "name": "Large buoy",
+        "seamark:type": "buoy_special_purpose",
+        "diameter": "11 m"
+      }
+    },
+    {
+      "type": "node",
+      "id": 8,
+      "lon": 28,
+      "lat": 44.5,
+      "tags": {
+        "name": "Light vessel",
+        "seamark:type": "light_vessel"
+      }
+    },
+    {
+      "type": "node",
+      "id": 9,
+      "lon": 28,
+      "lat": 44.6,
+      "tags": {
+        "name": "Tall buoy",
+        "seamark:type": "buoy_special_purpose",
+        "height": "15"
+      }
+    },
+    {
+      "type": "node",
+      "id": 10,
+      "lon": 28,
+      "lat": 44.7,
+      "tags": {
+        "name": "Ambiguous units",
+        "seamark:type": "buoy_special_purpose",
+        "length": "20 ft"
+      }
+    },
+    {
+      "type": "way",
+      "id": 11,
+      "center": {
+        "lon": 29,
+        "lat": 44
+      },
+      "tags": {
+        "name": "Way platform",
+        "man_made": "offshore_platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 12,
+      "lon": 26,
+      "lat": 43,
+      "tags": {
+        "name": "Outside platform",
+        "man_made": "offshore_platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 13,
+      "lon": 30,
+      "lat": 44,
+      "tags": {
+        "name": "Mobile rig",
+        "name:en": "MODU Fixture",
+        "man_made": "offshore_platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 14,
+      "lon": 29.0001,
+      "lat": 43,
+      "tags": {
+        "name": "Unlabelled mobile duplicate",
+        "man_made": "offshore_platform"
+      }
+    },
+    {
+      "type": "node",
+      "id": 15,
+      "lon": 30.01,
+      "lat": 44,
+      "tags": {
+        "name": "Fixture jack-up",
+        "seamark:type": "platform"
+      }
+    }
+  ]
+}

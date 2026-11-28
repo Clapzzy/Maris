@@ -1,24 +1,1671 @@
 {
   "type": "FeatureCollection",
-  "source": "placeholder",
   "features": [
     {
       "type": "Feature",
       "geometry": {
         "type": "Point",
         "coordinates": [
-          28.27,
-          43.18
+          31.86353,
+          45.34492
         ]
       },
       "properties": {
-        "name": "Galata (approximate)",
-        "source": "placeholder",
-        "placeholder": true,
-        "approximate": true,
+        "name": "ARHANGELSKAYA-7",
         "kind": "platform",
-        "radius_m": 500
+        "operator": null,
+        "source": "EMODnet Human Activities",
+        "source_id": "platforms.1224",
+        "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+        "licence": "CC BY 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+        "position_method": "source_point",
+        "source_tags": {
+          "country": "Ukraine",
+          "platformid": "UA03",
+          "current_status": "Operational",
+          "name": "ARHANGELSKAYA-7",
+          "category": null,
+          "function": null,
+          "operator": null,
+          "location_blocks": null,
+          "primary_production": null,
+          "weight_sub": null,
+          "weight_top": null,
+          "production_start": null,
+          "valid_from": null,
+          "valid_to": null,
+          "water_depth": 0.0,
+          "coast_dist": 48563.304198,
+          "remarks": null
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "ARHANGELSKAYA-7",
+            "kind": "platform",
+            "operator": null,
+            "source": "EMODnet Human Activities",
+            "source_id": "platforms.1224",
+            "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+            "licence": "CC BY 4.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+            "position_method": "source_point",
+            "source_tags": {
+              "country": "Ukraine",
+              "platformid": "UA03",
+              "current_status": "Operational",
+              "name": "ARHANGELSKAYA-7",
+              "category": null,
+              "function": null,
+              "operator": null,
+              "location_blocks": null,
+              "primary_production": null,
+              "weight_sub": null,
+              "weight_top": null,
+              "production_start": null,
+              "valid_from": null,
+              "valid_to": null,
+              "water_depth": 0.0,
+              "coast_dist": 48563.304198,
+              "remarks": null
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.86353,
+              45.34492
+            ]
+          },
+          {
+            "name": "OSM node/11140366663",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/11140366663",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.86378,
+              45.34539
+            ]
+          }
+        ],
+        "aliases": [
+          "ARHANGELSKAYA-7",
+          "OSM node/11140366663"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.2007849,
+          41.0511972
+        ]
+      },
+      "properties": {
+        "name": "BOTAŞ Silivri Doğal Gaz Depolama Tesisi",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1296078075",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "man_made": "offshore_platform",
+          "name": "BOTAŞ Silivri Doğal Gaz Depolama Tesisi",
+          "substance": "natural_gas"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "BOTAŞ Silivri Doğal Gaz Depolama Tesisi",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1296078075",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform",
+              "name": "BOTAŞ Silivri Doğal Gaz Depolama Tesisi",
+              "substance": "natural_gas"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              28.2007849,
+              41.0511972
+            ]
+          },
+          {
+            "name": "OSM node/12009818660",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/12009818660",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              28.2007937,
+              41.0512082
+            ]
+          }
+        ],
+        "aliases": [
+          "BOTAŞ Silivri Doğal Gaz Depolama Tesisi",
+          "OSM node/12009818660"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.19325,
+          43.04461
+        ]
+      },
+      "properties": {
+        "name": "GAS PLATFORM",
+        "kind": "platform",
+        "operator": null,
+        "source": "EMODnet Human Activities",
+        "source_id": "platforms.1",
+        "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+        "licence": "CC BY 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+        "position_method": "source_point",
+        "source_tags": {
+          "country": "Bulgaria",
+          "platformid": "BG01",
+          "current_status": "Operational",
+          "name": "GAS PLATFORM",
+          "category": null,
+          "function": null,
+          "operator": null,
+          "location_blocks": null,
+          "primary_production": "Natural Gas",
+          "weight_sub": null,
+          "weight_top": null,
+          "production_start": null,
+          "valid_from": null,
+          "valid_to": null,
+          "water_depth": 0.0,
+          "coast_dist": 22812.95396,
+          "remarks": null
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "GAS PLATFORM",
+            "kind": "platform",
+            "operator": null,
+            "source": "EMODnet Human Activities",
+            "source_id": "platforms.1",
+            "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+            "licence": "CC BY 4.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+            "position_method": "source_point",
+            "source_tags": {
+              "country": "Bulgaria",
+              "platformid": "BG01",
+              "current_status": "Operational",
+              "name": "GAS PLATFORM",
+              "category": null,
+              "function": null,
+              "operator": null,
+              "location_blocks": null,
+              "primary_production": "Natural Gas",
+              "weight_sub": null,
+              "weight_top": null,
+              "production_start": null,
+              "valid_from": null,
+              "valid_to": null,
+              "water_depth": 0.0,
+              "coast_dist": 22812.95396,
+              "remarks": null
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              28.19325,
+              43.04461
+            ]
+          }
+        ],
+        "aliases": [
+          "GAS PLATFORM"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.90787,
+          45.71157
+        ]
+      },
+      "properties": {
+        "name": "GOLICYNO-5",
+        "kind": "platform",
+        "operator": null,
+        "source": "EMODnet Human Activities",
+        "source_id": "platforms.1226",
+        "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+        "licence": "CC BY 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+        "position_method": "source_point",
+        "source_tags": {
+          "country": "Ukraine",
+          "platformid": "UA01",
+          "current_status": "Operational",
+          "name": "GOLICYNO-5",
+          "category": null,
+          "function": null,
+          "operator": null,
+          "location_blocks": null,
+          "primary_production": null,
+          "weight_sub": null,
+          "weight_top": null,
+          "production_start": null,
+          "valid_from": null,
+          "valid_to": null,
+          "water_depth": 0.0,
+          "coast_dist": 51929.53455,
+          "remarks": null
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "GOLICYNO-5",
+            "kind": "platform",
+            "operator": null,
+            "source": "EMODnet Human Activities",
+            "source_id": "platforms.1226",
+            "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+            "licence": "CC BY 4.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+            "position_method": "source_point",
+            "source_tags": {
+              "country": "Ukraine",
+              "platformid": "UA01",
+              "current_status": "Operational",
+              "name": "GOLICYNO-5",
+              "category": null,
+              "function": null,
+              "operator": null,
+              "location_blocks": null,
+              "primary_production": null,
+              "weight_sub": null,
+              "weight_top": null,
+              "production_start": null,
+              "valid_from": null,
+              "valid_to": null,
+              "water_depth": 0.0,
+              "coast_dist": 51929.53455,
+              "remarks": null
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.90787,
+              45.71157
+            ]
+          }
+        ],
+        "aliases": [
+          "GOLICYNO-5"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.88417,
+          45.33661
+        ]
+      },
+      "properties": {
+        "name": "OSM node/11140370346",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "node/11140370346",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "source_point",
+        "source_tags": {
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "OSM node/11140370346",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/11140370346",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.88417,
+              45.33661
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM node/11140370346"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.71547,
+          45.25006
+        ]
+      },
+      "properties": {
+        "name": "OSM node/11140410094",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "node/11140410094",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "source_point",
+        "source_tags": {
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "OSM node/11140410094",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/11140410094",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.71547,
+              45.25006
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM node/11140410094"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.1850646,
+          41.0514721
+        ]
+      },
+      "properties": {
+        "name": "OSM node/12009818659",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "node/12009818659",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "source_point",
+        "source_tags": {
+          "seamark:type": "platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "OSM node/12009818659",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/12009818659",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              28.1850646,
+              41.0514721
+            ]
+          },
+          {
+            "name": "OSM way/1296078077",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1296078077",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              28.185065,
+              41.0514674
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM node/12009818659",
+          "OSM way/1296078077"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.1825,
+          41.0466667
+        ]
+      },
+      "properties": {
+        "name": "OSM node/8986790954",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "node/8986790954",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "source_point",
+        "source_tags": {
+          "seamark:platform:category": "oil",
+          "seamark:type": "platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "OSM node/8986790954",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/8986790954",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "seamark:platform:category": "oil",
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              28.1825,
+              41.0466667
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM node/8986790954"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          28.195,
+          41.0358333
+        ]
+      },
+      "properties": {
+        "name": "OSM node/8986791085",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "node/8986791085",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "source_point",
+        "source_tags": {
+          "seamark:platform:category": "oil",
+          "seamark:type": "platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "OSM node/8986791085",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "node/8986791085",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "source_point",
+            "source_tags": {
+              "seamark:platform:category": "oil",
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              28.195,
+              41.0358333
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM node/8986791085"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.3369147,
+          45.3430122
+        ]
+      },
+      "properties": {
+        "name": "OSM way/137090459",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/137090459",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "yes",
+          "disused": "yes",
+          "seamark:type": "platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/137090459",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/137090459",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "yes",
+              "disused": "yes",
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              37.3369147,
+              45.3430122
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/137090459"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.6721348,
+          45.2601488
+        ]
+      },
+      "properties": {
+        "name": "OSM way/1551973039",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1551973039",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "man_made": "offshore_platform",
+          "seamark:platform:category": "oil",
+          "seamark:type": "platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/1551973039",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1551973039",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform",
+              "seamark:platform:category": "oil",
+              "seamark:type": "platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              31.6721348,
+              45.2601488
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/1551973039"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.9599927,
+          46.5832366
+        ]
+      },
+      "properties": {
+        "name": "OSM way/1552001481",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1552001481",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "area": "yes",
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/1552001481",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1552001481",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "area": "yes",
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              30.9599927,
+              46.5832366
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/1552001481"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          34.9511185,
+          45.8374125
+        ]
+      },
+      "properties": {
+        "name": "OSM way/306226150",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/306226150",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/306226150",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/306226150",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              34.9511185,
+              45.8374125
+            ]
+          },
+          {
+            "name": "OSM way/306226152",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/306226152",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              34.9515693,
+              45.8374687
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/306226150",
+          "OSM way/306226152"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          34.9718594,
+          45.8428479
+        ]
+      },
+      "properties": {
+        "name": "OSM way/306226153",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/306226153",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/306226153",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/306226153",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              34.9718594,
+              45.8428479
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/306226153"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          34.9454316,
+          45.8327932
+        ]
+      },
+      "properties": {
+        "name": "OSM way/306226159",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/306226159",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "man_made": "offshore_platform"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "OSM way/306226159",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/306226159",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "man_made": "offshore_platform"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              34.9454316,
+              45.8327932
+            ]
+          }
+        ],
+        "aliases": [
+          "OSM way/306226159"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.3593937,
+          44.5999597
+        ]
+      },
+      "properties": {
+        "name": "PFSS-8",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1071846201",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PFSS-8",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PFSS-8",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1071846201",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PFSS-8",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.3593937,
+              44.5999597
+            ]
+          }
+        ],
+        "aliases": [
+          "PFSS-8"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.6453638,
+          44.4810688
+        ]
+      },
+      "properties": {
+        "name": "PFSS-U Fixed satelite platform",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1071846628",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PFSS-U Fixed satelite platform",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PFSS-U Fixed satelite platform",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1071846628",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PFSS-U Fixed satelite platform",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.6453638,
+              44.4810688
+            ]
+          }
+        ],
+        "aliases": [
+          "PFSS-U Fixed satelite platform"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.5486522,
+          44.5272347
+        ]
+      },
+      "properties": {
+        "name": "PGSU 3",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/354237846",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PGSU 3",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PGSU 3",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/354237846",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PGSU 3",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.5486522,
+              44.5272347
+            ]
+          }
+        ],
+        "aliases": [
+          "PGSU 3"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.4681199,
+          44.5323973
+        ]
+      },
+      "properties": {
+        "name": "PGSU 6",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/354237576",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PGSU 6",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PGSU 6",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/354237576",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PGSU 6",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.4681199,
+              44.5323973
+            ]
+          }
+        ],
+        "aliases": [
+          "PGSU 6"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.4467805,
+          44.546008
+        ]
+      },
+      "properties": {
+        "name": "PGSU 7",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/354237769",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PGSU 7",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PGSU 7",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/354237769",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PGSU 7",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.4467805,
+              44.546008
+            ]
+          }
+        ],
+        "aliases": [
+          "PGSU 7"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          29.5470786,
+          44.5339887
+        ]
+      },
+      "properties": {
+        "name": "PGSU-4",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/985361806",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "building": "rig",
+          "man_made": "offshore_platform",
+          "name": "PGSU-4",
+          "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "PGSU-4",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/985361806",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "building": "rig",
+              "man_made": "offshore_platform",
+              "name": "PGSU-4",
+              "source": "http://acropo.gov.ro/web/wp-content/uploads/2020/12/Rap-EUOAG-2020.pdf"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              29.5470786,
+              44.5339887
+            ]
+          }
+        ],
+        "aliases": [
+          "PGSU-4"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.67364,
+          45.25835
+        ]
+      },
+      "properties": {
+        "name": "SHTORMOVAYA-17",
+        "kind": "platform",
+        "operator": null,
+        "source": "EMODnet Human Activities",
+        "source_id": "platforms.1225",
+        "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+        "licence": "CC BY 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+        "position_method": "source_point",
+        "source_tags": {
+          "country": "Ukraine",
+          "platformid": "UA02",
+          "current_status": "Operational",
+          "name": "SHTORMOVAYA-17",
+          "category": null,
+          "function": null,
+          "operator": null,
+          "location_blocks": null,
+          "primary_production": null,
+          "weight_sub": null,
+          "weight_top": null,
+          "production_start": null,
+          "valid_from": null,
+          "valid_to": null,
+          "water_depth": 0.0,
+          "coast_dist": 64895.287222,
+          "remarks": null
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": false,
+        "source_records": [
+          {
+            "name": "SHTORMOVAYA-17",
+            "kind": "platform",
+            "operator": null,
+            "source": "EMODnet Human Activities",
+            "source_id": "platforms.1225",
+            "source_url": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+            "licence": "CC BY 4.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "EMODnet Human Activities; data originator Cogea Srl",
+            "position_method": "source_point",
+            "source_tags": {
+              "country": "Ukraine",
+              "platformid": "UA02",
+              "current_status": "Operational",
+              "name": "SHTORMOVAYA-17",
+              "category": null,
+              "function": null,
+              "operator": null,
+              "location_blocks": null,
+              "primary_production": null,
+              "weight_sub": null,
+              "weight_top": null,
+              "production_start": null,
+              "valid_from": null,
+              "valid_to": null,
+              "water_depth": 0.0,
+              "coast_dist": 64895.287222,
+              "remarks": null
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": false,
+            "coordinates": [
+              31.67364,
+              45.25835
+            ]
+          }
+        ],
+        "aliases": [
+          "SHTORMOVAYA-17"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          31.8377287,
+          46.3732307
+        ]
+      },
+      "properties": {
+        "name": "Док",
+        "operator": null,
+        "kind": "platform",
+        "source": "OpenStreetMap",
+        "source_id": "way/1551988586",
+        "source_url": "https://overpass-api.de/api/interpreter",
+        "licence": "ODbL 1.0",
+        "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors",
+        "position_method": "bbox_center",
+        "source_tags": {
+          "area": "yes",
+          "man_made": "offshore_platform",
+          "name": "Док"
+        },
+        "radius_m": 500,
+        "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+        "placeholder": false,
+        "approximate": true,
+        "source_records": [
+          {
+            "name": "Док",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1551988586",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "area": "yes",
+              "man_made": "offshore_platform",
+              "name": "Док"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              31.8377287,
+              46.3732307
+            ]
+          },
+          {
+            "name": "Док",
+            "operator": null,
+            "kind": "platform",
+            "source": "OpenStreetMap",
+            "source_id": "way/1551988587",
+            "source_url": "https://overpass-api.de/api/interpreter",
+            "licence": "ODbL 1.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+            "attribution": "© OpenStreetMap contributors",
+            "position_method": "bbox_center",
+            "source_tags": {
+              "area": "yes",
+              "man_made": "offshore_platform",
+              "name": "Док"
+            },
+            "radius_m": 500,
+            "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+            "placeholder": false,
+            "approximate": true,
+            "coordinates": [
+              31.8379454,
+              46.3730411
+            ]
+          }
+        ],
+        "aliases": [
+          "Док"
+        ]
       }
     }
-  ]
+  ],
+  "fetched_at": "2026-11-28T09:38:15.856943+00:00",
+  "bbox": [
+    27.4,
+    40.9,
+    41.8,
+    46.7
+  ],
+  "dedup_m": 200,
+  "licence": "ODbL 1.0; EMODnet CC BY 4.0",
+  "source_urls": {
+    "emodnet": "https://ows.emodnet-humanactivities.eu/wfs?service=WFS&version=1.0.0&request=GetFeature&typeName=emodnet%3Aplatforms&outputFormat=application%2Fjson&srsName=EPSG%3A4326&bbox=27.4%2C40.9%2C41.8%2C46.7%2CEPSG%3A4326&maxFeatures=1000",
+    "osm": "https://overpass-api.de/api/interpreter"
+  },
+  "excluded_mobile": [
+    {
+      "source": "EMODnet Human Activities",
+      "source_id": "platforms.1217"
+    },
+    {
+      "source": "EMODnet Human Activities",
+      "source_id": "platforms.1218"
+    },
+    {
+      "source": "EMODnet Human Activities",
+      "source_id": "platforms.1216"
+    },
+    {
+      "source": "OpenStreetMap",
+      "source_id": "node/7973413824"
+    },
+    {
+      "source": "OpenStreetMap",
+      "source_id": "node/7973413825"
+    },
+    {
+      "source": "OpenStreetMap",
+      "source_id": "way/1560095948"
+    },
+    {
+      "source": "OpenStreetMap",
+      "source_id": "way/1560096204"
+    }
+  ],
+  "raw_sha256": {
+    "emodnet": "64436dbe891ff9f4d3e24d1c79dfe1d5e7ea01f668b208a79fae7a5fe899a35c",
+    "osm": "068fe490ed176d21968bee0d8627eb18f1b18771ab52936e718d8d997c4f3a5e"
+  },
+  "overpass_query": "data=%5Bout%3Ajson%5D%5Btimeout%3A45%5D%3B%28nwr%5Bman_made%3Doffshore_platform%5D%2840.9%2C27.4%2C46.7%2C41.8%29%3Bnwr%5B%22seamark%3Atype%22%3Dplatform%5D%2840.9%2C27.4%2C46.7%2C41.8%29%3Bnwr%5B%22seamark%3Atype%22%3Dlight_vessel%5D%2840.9%2C27.4%2C46.7%2C41.8%29%3Bnwr%5Bman_made%3Dlighthouse%5D%2840.9%2C27.4%2C46.7%2C41.8%29%3Bnwr%5B%22seamark%3Atype%22~%22%5Ebuoy_%22%5D%2840.9%2C27.4%2C46.7%2C41.8%29%3B%29%3Bout+center+tags%3B"
 }
