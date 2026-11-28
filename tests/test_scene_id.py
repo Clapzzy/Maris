@@ -350,6 +350,7 @@ def test_grd_merge_keeps_noise_calibration_and_canonical_tags(tmp_path, output_s
         image.write(np.full((height, width), 10, dtype="uint16"), 1)
     fixtures = FIXTURES.parent / "grd"
     settings = grd.load_settings(grd.ROOT / "config.yaml")
+    settings["noise_max_nesz_db"] = 20  # Hand-arithmetic A≈2 fixture, as in test_grd.py.
     scene = {"product_name": PRODUCT + ".SAFE", "start_time": RECIPE["annotation_time"]}
     calibrated = tmp_path / "calibrated.tif"
     grd.calibrate_measurement(measurement, grd.Calibration(fixtures / "calibration.xml"),

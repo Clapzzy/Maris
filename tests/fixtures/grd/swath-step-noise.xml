@@ -1,0 +1,12 @@
+<noise>
+  <adsHeader><polarisation>VV</polarisation></adsHeader>
+  <noiseRangeVectorList count="2">
+    <noiseRangeVector><line>0</line><pixel count="6">0 8 11 18 21 29</pixel><noiseRangeLut count="6">100 108 1000000 1000000 200 200</noiseRangeLut></noiseRangeVector>
+    <noiseRangeVector><line>3</line><pixel count="6">0 8 11 18 21 29</pixel><noiseRangeLut count="6">103 111 1000000 1000000 200 200</noiseRangeLut></noiseRangeVector>
+  </noiseRangeVectorList>
+  <noiseAzimuthVectorList count="3">
+    <noiseAzimuthVector><swath>IW1</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>3</lastAzimuthLine><firstRangeSample>0</firstRangeSample><lastRangeSample>9</lastRangeSample><line count="2">0 3</line><noiseAzimuthLut count="2">1 2</noiseAzimuthLut></noiseAzimuthVector>
+    <noiseAzimuthVector><swath>IW2</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>3</lastAzimuthLine><firstRangeSample>10</firstRangeSample><lastRangeSample>19</lastRangeSample><line count="1">0</line><noiseAzimuthLut count="1">1</noiseAzimuthLut></noiseAzimuthVector>
+    <noiseAzimuthVector><swath>IW3</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>3</lastAzimuthLine><firstRangeSample>20</firstRangeSample><lastRangeSample>29</lastRangeSample><line count="1">0</line><noiseAzimuthLut count="1">1</noiseAzimuthLut></noiseAzimuthVector>
+  </noiseAzimuthVectorList>
+</noise>

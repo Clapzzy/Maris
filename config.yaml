@@ -276,6 +276,9 @@ match:
     not_observable: '#808080'
 
 grd:
+  # Guard contaminated annotations; 2 dB margin above ESA's -22 dB IW requirement.
+  # A rejected swath retains DN²/A² and is explicitly marked as uncorrected.
+  noise_max_nesz_db: -20
   resolution_m: 10
   block_size: 512
   gdal_cache_mb: 128

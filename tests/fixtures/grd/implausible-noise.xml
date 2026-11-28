@@ -1,0 +1,8 @@
+<noise><adsHeader><polarisation>VV</polarisation><startTime>2026-11-20T03:47:29.259437</startTime></adsHeader>
+<noiseRangeVectorList count="2"><noiseRangeVector><line>0</line><pixel count="6">0 99 100 199 200 299</pixel><noiseRangeLut count="6">1000 1000 100000 100000 1000000 1000000</noiseRangeLut></noiseRangeVector>
+<noiseRangeVector><line>199</line><pixel count="6">0 99 100 199 200 299</pixel><noiseRangeLut count="6">1000 1000 100000 100000 1000000 1000000</noiseRangeLut></noiseRangeVector>
+</noiseRangeVectorList>
+<noiseAzimuthVectorList count="3"><noiseAzimuthVector><swath>IW1</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>199</lastAzimuthLine><firstRangeSample>0</firstRangeSample><lastRangeSample>99</lastRangeSample><line count="1">0</line><noiseAzimuthLut count="1">1</noiseAzimuthLut></noiseAzimuthVector>
+<noiseAzimuthVector><swath>IW2</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>199</lastAzimuthLine><firstRangeSample>100</firstRangeSample><lastRangeSample>199</lastRangeSample><line count="1">0</line><noiseAzimuthLut count="1">1</noiseAzimuthLut></noiseAzimuthVector>
+<noiseAzimuthVector><swath>IW3</swath><firstAzimuthLine>0</firstAzimuthLine><lastAzimuthLine>199</lastAzimuthLine><firstRangeSample>200</firstRangeSample><lastRangeSample>299</lastRangeSample><line count="1">0</line><noiseAzimuthLut count="1">1</noiseAzimuthLut></noiseAzimuthVector>
+</noiseAzimuthVectorList></noise>

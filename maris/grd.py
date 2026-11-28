@@ -28,6 +28,7 @@ from maris.scene_id import canonical, data_root, run_dir as scene_run_dir
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "https://eodata.dataspace.copernicus.eu"
 BUCKET = "eodata"
+NONPOSITIVE_REASON = "NaN: DN^2 <= annotated noise power"
 PRODUCT = re.compile(r"S1[ABCD]_IW_GRDH_1SDV_\d{8}T\d{6}_\d{8}T\d{6}_\d{6}_[0-9A-F]{6}_[0-9A-F]{4}\.SAFE")
 
 
@@ -168,7 +169,7 @@ class Calibration:
                 p[0] > 0 or p[-1] < width - 1 for p in self.pixels):
             raise ValueError("calibration LUT does not cover the measurement")
 
-    def interpolate(self, rows, columns):
+    def interpolate(self, rows, columns, *, pixel_bounds=None):
         rows, columns = np.asarray(rows), np.asarray(columns)
         if (rows.min() < self.lines[0] or rows.max() > self.lines[-1]
                 or any(columns.min() < p[0] or columns.max() > p[-1] for p in self.pixels)):
@@ -178,10 +179,27 @@ class Calibration:
         result = np.empty((len(rows), len(columns)), dtype=np.float64)
         for index in np.unique(low):
             selected = low == index
-            top = np.interp(columns, self.pixels[index], self.values[index])
-            bottom = np.interp(columns, self.pixels[index + 1], self.values[index + 1])
+            top = self._range_interpolate(index, columns, pixel_bounds)
+            bottom = self._range_interpolate(index + 1, columns, pixel_bounds)
             fraction = (rows[selected] - self.lines[index]) / (self.lines[index + 1] - self.lines[index])
             result[selected] = top + fraction[:, None] * (bottom - top)
+        return result
+
+
+    def _range_interpolate(self, index, columns, bounds):
+        pixels, values = self.pixels[index], self.values[index]
+        if bounds is None:
+            return np.interp(columns, pixels, values)
+        selected = (pixels >= bounds[0]) & (pixels <= bounds[1])
+        pixels, values = pixels[selected], values[selected]
+        if len(pixels) < 2:
+            raise ValueError("noise range vector needs two samples within each swath")
+        result = np.interp(columns, pixels, values)
+        # ESA MPC-0392 §6.3.2.2: extrapolate from this swath only at joins.
+        for left, right, outside in ((0, 1, columns < pixels[0]),
+                                     (-2, -1, columns > pixels[-1])):
+            slope = (values[right] - values[left]) / (pixels[right] - pixels[left])
+            result[outside] = values[left] + (columns[outside] - pixels[left]) * slope
         return result
 
 
@@ -198,6 +216,7 @@ class Noise(Calibration):
         super().__init__(path, vector_list="noiseRangeVectorList" if modern else "noiseVectorList",
                          value_tag="noiseRangeLut" if modern else "noiseLut", allow_zero=True)
         self.azimuth = []
+        self.swaths = []
         vectors = root.find("noiseAzimuthVectorList")
         if vectors is not None:
             if int(vectors.get("count", -1)) != len(vectors):
@@ -222,24 +241,57 @@ class Noise(Calibration):
                 if len(lines) != len(values) or np.any(np.diff(lines) <= 0):
                     raise ValueError("noise azimuth lines must increase and match LUT length")
                 self.azimuth.append((bounds, lines, values))
+                self.swaths.append(vector.findtext("swath", "unknown"))
+
+    def assess(self, calibration, max_nesz_db):
+        """Check each noise region on the union of sparse LUT/azimuth knots.
+
+        The limit is a plausibility guard, not a replacement noise estimate.
+        ESA MPC-0392 §6.6 documents inflated annotations after RFI contamination.
+        """
+        regions = self.azimuth or [(
+            [int(self.lines[0]), int(self.lines[-1]),
+             int(max(p[0] for p in self.pixels)), int(min(p[-1] for p in self.pixels))],
+            self.lines, np.ones(len(self.lines)))]
+        self.assessment = []
+        for index, (bounds, lines, _) in enumerate(regions):
+            r0, r1, c0, c1 = bounds
+            rows = np.unique(np.r_[self.lines, calibration.lines, lines, r0, r1])
+            columns = np.unique(np.r_[*self.pixels, *calibration.pixels, c0, c1])
+            rows = rows[(rows >= r0) & (rows <= r1)]
+            columns = columns[(columns >= c0) & (columns <= c1)]
+            nesz = self.interpolate(rows, columns) / calibration.interpolate(rows, columns) ** 2
+            maximum = float(nesz.max())
+            maximum_db = float(10 * np.log10(maximum)) if maximum > 0 else None
+            skip = maximum_db is not None and maximum_db > max_nesz_db
+            self.assessment.append({
+                "swath": self.swaths[index] if self.azimuth else "legacy range-only",
+                "bounds": bounds, "max_noise_sigma0_db": maximum_db,
+                "status": "skipped" if skip else "applied",
+                "reason": "annotated noise exceeds configured NESZ plausibility limit; retained DN^2/A^2"
+                          if skip else None,
+            })
+        return self.assessment
 
     def interpolate(self, rows, columns):
-        result = super().interpolate(rows, columns)
         if not self.azimuth:
-            return result
+            return super().interpolate(rows, columns)
         rows, columns = np.asarray(rows), np.asarray(columns)
-        factors = np.full(result.shape, np.nan)
+        result = np.full((len(rows), len(columns)), np.nan)
         for (r0, r1, c0, c1), lines, values in self.azimuth:
             rr = (rows >= r0) & (rows <= r1)
             cc = (columns >= c0) & (columns <= c1)
+            if not rr.any() or not cc.any():
+                continue
             selected = np.ix_(rr, cc)
-            if np.isfinite(factors[selected]).any():
+            if np.isfinite(result[selected]).any():
                 raise ValueError("noise azimuth vectors overlap")
+            ranges = super().interpolate(rows[rr], columns[cc], pixel_bounds=(c0, c1))
             # Endpoint extension also supports single-sample azimuth vectors.
-            factors[selected] = np.interp(rows[rr], lines, values)[:, None]
-        if not np.isfinite(factors).all():
+            result[selected] = ranges * np.interp(rows[rr], lines, values)[:, None]
+        if not np.isfinite(result).all():
             raise ValueError("noise azimuth vectors do not cover the measurement block")
-        return result * factors
+        return result
 
 
 def components(files):
@@ -269,9 +321,10 @@ def components(files):
     return result
 
 
-def calibrate_measurement(measurement, lut, output, settings, scene, noise=None):
+def calibrate_measurement(measurement, lut, output, settings, scene, noise=None, quality_counts=None):
     """Write bounded blocks; return actual zero-based [row start, row stop) ranges."""
     processed_rows = []
+    counts = {"source_nodata_pixels": 0, "nonpositive_noise_residual_pixels": 0}
     block_size = settings["block_size"]
     with rasterio.open(measurement) as source:
         gcps, crs = source.gcps
@@ -282,6 +335,11 @@ def calibrate_measurement(measurement, lut, output, settings, scene, noise=None)
         lut.validate_extent(source.height, source.width)
         if noise is not None:
             noise.validate_extent(source.height, source.width)
+        assessment = noise.assess(lut, settings["noise_max_nesz_db"]) if noise is not None else []
+        noise_status = "applied" if noise is not None else "not applied"
+        skipped = [region for region in assessment if region["status"] == "skipped"]
+        if skipped:
+            noise_status = "partial" if len(skipped) < len(assessment) else "not applied"
         profile = dict(driver="GTiff", width=source.width, height=source.height, count=1,
                        dtype="float32", nodata=float("nan"), gcps=gcps, crs=crs,
                        tiled=True, blockxsize=block_size, blockysize=block_size,
@@ -290,7 +348,9 @@ def calibrate_measurement(measurement, lut, output, settings, scene, noise=None)
             destination.update_tags(product_name=canonical(scene["product_name"]),
                                     scene_id=canonical(scene["product_name"]), acquisition_time=scene["start_time"],
                                     units="linear sigma0", polarisation=lut.polarisation,
-                                    thermal_noise_removal="applied" if noise is not None else "not applied")
+                                    thermal_noise_removal=noise_status,
+                                    noise_assessment=json.dumps(assessment, allow_nan=False),
+                                    nonpositive_noise_residual=NONPOSITIVE_REASON)
             for row in range(0, source.height, block_size):
                 for column in range(0, source.width, block_size):
                     height = min(block_size, source.height - row)
@@ -298,22 +358,40 @@ def calibrate_measurement(measurement, lut, output, settings, scene, noise=None)
                     window = Window(column, row, width, height)
                     dn = source.read(1, window=window, masked=True)
                     a = lut.interpolate(np.arange(row, row + height), np.arange(column, column + width))
+                    invalid = np.ma.getmaskarray(dn) | (dn.data == 0)
+                    counts["source_nodata_pixels"] += int(invalid.sum())
                     power = np.square(dn.data.astype(np.float64))
                     if noise is not None:
-                        power -= noise.interpolate(np.arange(row, row + height), np.arange(column, column + width))
-                        np.maximum(power, 0, out=power)
+                        rows, columns = np.arange(row, row + height), np.arange(column, column + width)
+                        noise_power = noise.interpolate(rows, columns)
+                        for region in skipped:
+                            r0, r1, c0, c1 = region["bounds"]
+                            noise_power[np.ix_((rows >= r0) & (rows <= r1),
+                                               (columns >= c0) & (columns <= c1))] = 0
+                        power -= noise_power
+                        nonpositive = (power <= 0) & ~invalid
+                        counts["nonpositive_noise_residual_pixels"] += int(nonpositive.sum())
+                        power[nonpositive] = np.nan
                     sigma0 = power / np.square(a)
-                    sigma0[np.ma.getmaskarray(dn) | (dn.data == 0)] = np.nan
+                    sigma0[invalid] = np.nan
                     destination.write(sigma0.astype(np.float32), 1, window=window)
                     processed_rows.append([row, row + height])
+            destination.update_tags(**counts)
+    if quality_counts is not None:
+        quality_counts.update(counts)
     return processed_rows
 
 
 def warp_measurements(calibrated, output, settings, scene):
     """GDAL streams disk-backed bands; neither source nor output is loaded whole."""
+    band_tags = {}
+    for polarisation, path in calibrated.items():
+        with rasterio.open(path) as band:
+            band_tags[polarisation] = band.tags()
+    statuses = {tags["thermal_noise_removal"] for tags in band_tags.values()}
+    noise_removal = statuses.pop() if len(statuses) == 1 else "partial"
     with rasterio.open(calibrated["VV"]) as source:
         gcps, crs = source.gcps
-        noise_removal = source.tags()["thermal_noise_removal"]
         latitude = (min(g.y for g in gcps) + max(g.y for g in gcps)) / 2
         degrees_y = settings["resolution_m"] / 111320.0
         degrees_x = degrees_y / np.cos(np.deg2rad(latitude))
@@ -327,12 +405,17 @@ def warp_measurements(calibrated, output, settings, scene):
                        BIGTIFF="IF_SAFER") as destination:
         destination.update_tags(product_name=canonical(scene["product_name"]),
                                 scene_id=canonical(scene["product_name"]), acquisition_time=scene["start_time"],
-                                units="linear sigma0", calibration="max(DN^2 - noise, 0) / interpolated_sigmaNought^2"
-                                if noise_removal == "applied" else "DN^2 / interpolated_sigmaNought^2",
+                                units="linear sigma0",
+                                calibration="(DN^2 - accepted_noise) / interpolated_sigmaNought^2; "
+                                            "DN^2/A^2 where correction skipped; nonpositive residual is NaN",
                                 georeferencing="measurement GCP thin plate spline; no terrain correction",
-                                thermal_noise_removal=noise_removal)
+                                thermal_noise_removal=noise_removal,
+                                nonpositive_noise_residual=NONPOSITIVE_REASON)
         for index, polarisation in enumerate(("VV", "VH"), 1):
             destination.set_band_description(index, polarisation)
+            destination.update_tags(index, **{key: band_tags[polarisation][key] for key in (
+                "thermal_noise_removal", "noise_assessment", "source_nodata_pixels",
+                "nonpositive_noise_residual", "nonpositive_noise_residual_pixels")})
             with rasterio.open(calibrated[polarisation]) as source:
                 gcps, crs = source.gcps
                 reproject(source=rasterio.band(source, 1), destination=rasterio.band(destination, index),
@@ -352,7 +435,7 @@ def load_settings(path):
         raise ValueError("grd.block_size must be a multiple of 16 for tiled TIFFs")
     if type(settings["retry_attempts"]) is not int or settings["retry_attempts"] < 0:
         raise ValueError("grd.retry_attempts must be a nonnegative integer")
-    for key in ("resolution_m", "quicklook_vmin_db", "quicklook_vmax_db"):
+    for key in ("resolution_m", "quicklook_vmin_db", "quicklook_vmax_db", "noise_max_nesz_db"):
         if not np.isfinite(settings[key]):
             raise ValueError(f"grd.{key} must be finite")
     if settings["resolution_m"] <= 0 or settings["quicklook_vmin_db"] >= settings["quicklook_vmax_db"]:
@@ -372,6 +455,8 @@ def quicklook(raster, output, settings, scene):
         values = source.read(out_shape=(2, height, width), resampling=Resampling.nearest)
         bounds = source.bounds
         noise_removal = source.tags()["thermal_noise_removal"]
+        assessments = {pol: json.loads(source.tags(index).get("noise_assessment", "[]"))
+                       for index, pol in enumerate(("VV", "VH"), 1)}
     fig, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
     try:
         for axis, polarisation, band in zip(axes, ("VV", "VH"), values):
@@ -382,7 +467,9 @@ def quicklook(raster, output, settings, scene):
             artist = axis.imshow(db, extent=(bounds.left, bounds.right, bounds.bottom, bounds.top),
                                  vmin=settings["quicklook_vmin_db"], vmax=settings["quicklook_vmax_db"],
                                  cmap="gray", origin="upper")
-            axis.set_title(polarisation)
+            skipped = sorted({region["swath"] for region in assessments[polarisation]
+                              if region["status"] == "skipped"})
+            axis.set_title(polarisation + (" (noise skipped: " + ", ".join(skipped) + ")" if skipped else ""))
             axis.set_xlabel("Longitude")
             axis.set_ylabel("Latitude")
             fig.colorbar(artist, ax=axis, label="sigma0 (dB; display only)")
@@ -434,15 +521,21 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
             stage = Path(stage_name)
             calibrated = {}
             block_rows = {}
+            calibration_quality = {}
+            noise_assessment = {}
             for polarisation in ("VV", "VH"):
                 measurement, lut, _, noise = bands[polarisation]
                 target = Path(calibrated_name) / f"{polarisation}.tif"
+                calibration_quality[polarisation] = {}
                 block_rows[polarisation] = calibrate_measurement(
-                    measurement, lut, target, settings, scene, noise=noise)
+                    measurement, lut, target, settings, scene, noise=noise,
+                    quality_counts=calibration_quality[polarisation])
+                noise_assessment[polarisation] = noise.assessment
                 calibrated[polarisation] = target
             warp_measurements(calibrated, stage / "sigma0.tif", settings, scene)
             samples = quicklook(stage / "sigma0.tif", stage / "grd.png", settings, scene)
             with rasterio.open(stage / "sigma0.tif") as output:
+                noise_removal = output.tags()["thermal_noise_removal"]
                 grid = {"crs": str(output.crs), "bounds": list(output.bounds),
                         "width": output.width, "height": output.height,
                         "resolution_degrees": list(output.res), "nodata": "NaN"}
@@ -459,12 +552,18 @@ def run(scene_name, catalogue, data_dir, workdir, config_path, delete_raw=False,
                 "output_size_bytes": (stage / "sigma0.tif").stat().st_size,
                 "outputs": list(names), "counts": {"measurements": 2, "bands": 2, "components": len(files)},
                 "bands": ["VV", "VH"], "units": "linear sigma0", "grid": grid,
-                "calibration": "max(DN^2 - noise, 0) / A^2; A bilinearly interpolated from sigmaNought LUT",
+                "calibration": "(DN^2 - accepted_noise) / A^2; DN^2/A^2 where correction skipped; "
+                               "A bilinearly interpolated from sigmaNought LUT",
+                "nonpositive_noise_residual": NONPOSITIVE_REASON,
+                "calibration_quality": calibration_quality,
                 "georeferencing": "measurement TIFF GCPs, thin plate spline; no terrain correction",
                 "block_row_ranges": block_rows,
                 "block_row_ranges_convention": "zero-based [start, stop), one entry per written block in row-major order",
-                "thermal_noise_removal": "applied",
-                "noise_method": "range LUT times per-swath azimuth LUT (one when absent), before calibration",
+                "thermal_noise_removal": noise_removal,
+                "noise_assessment": noise_assessment,
+                "noise_assessment_method": "maximum noise/A^2 sampled at union of range, calibration and azimuth LUT knots per inclusive region",
+                "noise_method": "range LUT times per-swath azimuth LUT (one when absent), before calibration; "
+                                "skip regions exceeding configured noise_max_nesz_db and retain DN^2/A^2",
                 "settings": settings,
                 "quicklook_valid_samples": samples, "delete_raw_requested": delete_raw,
                 "peak_memory_mib": round(peak_mib, 3),

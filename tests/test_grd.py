@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 import pytest
 import numpy as np
@@ -99,6 +100,7 @@ def test_incomplete_download_does_not_publish(tmp_path):
 def settings():
     values = yaml.safe_load((grd.ROOT / "config.yaml").read_text())["grd"]
     values["block_size"] = 64  # Multiple windows along both dimensions of the tiny fixture.
+    values["noise_max_nesz_db"] = 20  # Arithmetic fixture A≈2 is deliberately outside physical NESZ units.
     return values
 
 
@@ -185,8 +187,12 @@ def fixture_product(tmp_path):
         objects[f"annotation/{stem}.xml"] = (
             '<product><adsHeader><polarisation>' + polarisation + '</polarisation>'
             '<startTime>2026-11-20T03:47:29.259437</startTime></adsHeader></product>').encode()
-        objects[f"annotation/calibration/calibration-{stem}.xml"] = (
-            (FIXTURES / "calibration.xml").read_text().replace("VV", polarisation).encode())
+        # The offline CLI needs physically plausible noise/A². Hand-value tests
+        # above continue using the original A; scaling here does not change noise/DN².
+        calibration = ET.fromstring((FIXTURES / "calibration.xml").read_text().replace("VV", polarisation))
+        for node in calibration.findall(".//sigmaNought"):
+            node.text = " ".join(str(float(value) * 1000) for value in node.text.split())
+        objects[f"annotation/calibration/calibration-{stem}.xml"] = ET.tostring(calibration)
 
         objects[f"annotation/calibration/noise-{stem}.xml"] = (
             (FIXTURES / "noise.xml").read_text().replace("VV", polarisation).encode())
@@ -339,7 +345,7 @@ def test_noise_range_times_azimuth_and_power_subtraction(tmp_path, settings):
         assert values[0, 0] == pytest.approx(24)  # (100-4)/4
         assert values[50, 75] == pytest.approx(8.4375)  # (144-9)/16
         assert values[150, 225] == pytest.approx(541/64)  # (576-35)/64
-        assert values[0, 1] == 0  # Negative corrected power is clipped, not nodata.
+        assert np.isnan(values[0, 1])  # Below-noise measurements carry a reason, never silent zero.
         assert np.isnan(values[199, 299])
         assert dst.tags()["thermal_noise_removal"] == "applied"
 
@@ -390,7 +396,7 @@ def test_recorded_cdse_noise_fields():
 
 
 @pytest.mark.parametrize("block_size", [32, 64, 128])
-def test_vv_column_continuity_and_exact_block_coverage(tmp_path, settings, block_size):
+def test_vv_column_continuity_and_exact_block_coverage(tmp_path, settings, block_size, monkeypatch):
     settings["block_size"] = block_size
     measurement, output = tmp_path / "dn.tiff", tmp_path / "sigma.tif"
     make_measurement(measurement)
@@ -398,14 +404,35 @@ def test_vv_column_continuity_and_exact_block_coverage(tmp_path, settings, block
     noise = grd.Noise(FIXTURES / "noise.xml")
     visits = np.zeros((200, 300), dtype=int)
     ranges = []
-    interpolate = lut.interpolate
+    open_raster = rasterio.open
 
-    def traced(rows, columns):
-        visits[np.ix_(rows, columns)] += 1
-        ranges.append([int(rows[0]), int(rows[-1]) + 1])
-        return interpolate(rows, columns)
+    class TracedWriter:
+        def __init__(self, writer):
+            self.writer = writer
 
-    lut.interpolate = traced
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.writer.__exit__(*args)
+
+        def __getattr__(self, name):
+            return getattr(self.writer, name)
+
+        def write(self, values, band, *, window):
+            self.writer.write(values, band, window=window)
+            row, column = int(window.row_off), int(window.col_off)
+            stop = row + int(window.height)
+            visits[row:stop, column:column + int(window.width)] += 1
+            ranges.append([row, stop])
+
+    def traced_open(path, *args, **kwargs):
+        dataset = open_raster(path, *args, **kwargs)
+        return TracedWriter(dataset) if Path(path) == output and args == ("w",) else dataset
+
+    # Count writes, not LUT probes: the plausibility check also interpolates
+    # sparse annotation knots before any image blocks are processed.
+    monkeypatch.setattr(grd.rasterio, "open", traced_open)
     processed = grd.calibrate_measurement(measurement, lut, output, settings, SCENE, noise=noise)
     assert processed == ranges  # One half-open row range per written 2-D block.
     assert np.all(visits == 1)  # Including partial last blocks in both dimensions.
@@ -434,3 +461,124 @@ def test_summary_reports_actual_block_row_ranges(tmp_path):
     assert summary["block_row_ranges_convention"] == "zero-based [start, stop), one entry per written block in row-major order"
     path = tmp_path / "data" / "runs" / SCENE["product_name"] / "grd.summary.json"
     assert json.loads(path.read_text())["block_row_ranges"] == summary["block_row_ranges"]
+
+
+def test_nonpositive_noise_residual_is_nan_with_reason_and_counts(tmp_path, settings):
+    measurement, output = tmp_path / "dn.tiff", tmp_path / "sigma.tif"
+    make_measurement(measurement)
+    with rasterio.open(measurement, "r+") as dst:
+        # Noise at (0,0)=4: 2²-4=0. At (0,1), 1²-4.02<0.
+        dst.write(np.array([[2, 1]], dtype="uint16"), 1,
+                  window=rasterio.windows.Window(0, 0, 2, 1))
+    quality = {}
+    grd.calibrate_measurement(measurement, grd.Calibration(FIXTURES / "calibration.xml"),
+                              output, settings, SCENE, noise=grd.Noise(FIXTURES / "noise.xml"),
+                              quality_counts=quality)
+    with rasterio.open(output) as dst:
+        values = dst.read(1)
+        assert np.isnan(values[0, :2]).all()
+        assert np.isnan(values[199, 299])  # Source nodata is counted separately.
+        assert np.count_nonzero(values == 0) == 0
+        assert values[50, 75] == pytest.approx(8.4375)
+        assert dst.tags()["nonpositive_noise_residual"] == "NaN: DN^2 <= annotated noise power"
+        assert int(dst.tags()["nonpositive_noise_residual_pixels"]) == 2
+    assert quality == {"source_nodata_pixels": 1, "nonpositive_noise_residual_pixels": 2}
+
+
+def test_nonpositive_policy_survives_warp_and_summary(tmp_path):
+    client, catalogue = fixture_product(tmp_path)
+    summary = grd.run(SCENE["product_name"], catalogue, tmp_path / "data", tmp_path / "raw",
+                      grd.ROOT / "config.yaml", client=client)
+    assert summary["nonpositive_noise_residual"] == "NaN: DN^2 <= annotated noise power"
+    assert summary["calibration_quality"] == {
+        pol: {"source_nodata_pixels": 1, "nonpositive_noise_residual_pixels": 0}
+        for pol in ("VV", "VH")}
+    path = tmp_path / "data/runs" / SCENE["product_name"] / "sigma0.tif"
+    with rasterio.open(path) as dst:
+        assert dst.tags()["nonpositive_noise_residual"] == summary["nonpositive_noise_residual"]
+        assert "max(" not in dst.tags()["calibration"]
+
+
+def test_noise_range_interpolation_isolated_at_swath_joins():
+    noise = grd.Noise(FIXTURES / "swath-step-noise.xml")
+    # IW1 R=100+c+r, Z=1+r/3; IW2 R=1e6; IW3 R=200.
+    # Join values use only their own swath's samples, extrapolated one pixel.
+    expected = np.array([[100, 109, 1e6, 1e6, 200, 200],
+                         [206, 224, 1e6, 1e6, 200, 200]])
+    assert noise.interpolate([0, 3], [0, 9, 10, 19, 20, 29]) == pytest.approx(expected)
+    # An independent block restricted to one side must give the same values.
+    assert noise.interpolate([3], [9])[0, 0] == pytest.approx(224)
+    assert noise.interpolate([0], [20])[0, 0] == pytest.approx(200)
+
+
+def implausible_noise_product(tmp_path):
+    client, catalogue = fixture_product(tmp_path)
+    for pol in ("VV", "VH"):
+        stem = f"s1c-iw-grd-{pol.lower()}-fixture"
+        measurement = tmp_path / f"{stem}.tiff"
+        with rasterio.open(measurement, "r+") as dst:
+            dn = np.full((200, 300), 100, dtype="uint16")
+            dn[0, 1] = 1  # Valid measurement below the accepted IW1 noise.
+            dn[-1, -1] = 0  # Source nodata.
+            dst.write(dn, 1)
+        client.objects[f"measurement/{stem}.tiff"] = measurement.read_bytes()
+        # A=1000 => A²=1e6. Independent values: accepted noise 1000/1e6=-30dB;
+        # anomalous IW2/IW3 noise = -10/0dB. Raw sigma0=100²/1e6=0.01.
+        calibration = (FIXTURES / "calibration.xml").read_text().replace("VV", pol)
+        root = ET.fromstring(calibration)
+        for node in root.findall(".//sigmaNought"):
+            node.text = "1000 1000 1000"
+        client.objects[f"annotation/calibration/calibration-{stem}.xml"] = ET.tostring(root)
+        noise = (FIXTURES / "implausible-noise.xml").read_text().replace("VV", pol)
+        if pol == "VH":
+            noise = noise.replace("1000000", "1000").replace("100000", "1000")
+        client.objects[f"annotation/calibration/noise-{stem}.xml"] = noise.encode()
+    return client, catalogue
+
+
+def test_implausible_noise_retains_signal_and_reports_per_polarisation(tmp_path):
+    client, catalogue = implausible_noise_product(tmp_path)
+    summary = grd.run(SCENE["product_name"], catalogue, tmp_path / "data", tmp_path / "raw",
+                      grd.ROOT / "config.yaml", client=client)
+    assert summary["thermal_noise_removal"] == "partial"
+    vv, vh = summary["noise_assessment"]["VV"], summary["noise_assessment"]["VH"]
+    assert [x["swath"] for x in vv] == ["IW1", "IW2", "IW3"]
+    assert [x["status"] for x in vv] == ["applied", "skipped", "skipped"]
+    assert [x["max_noise_sigma0_db"] for x in vv] == pytest.approx([-30, -10, 0])
+    assert [x["status"] for x in vh] == ["applied"] * 3
+    assert vv[1]["bounds"] == [0, 199, 100, 199]
+    assert vv[1]["reason"] == "annotated noise exceeds configured NESZ plausibility limit; retained DN^2/A^2"
+    assert summary["settings"]["noise_max_nesz_db"] == -20
+    for pol in ("VV", "VH"):
+        assert summary["calibration_quality"][pol] == {
+            "source_nodata_pixels": 1, "nonpositive_noise_residual_pixels": 1}
+    path = tmp_path / "data/runs" / SCENE["product_name"] / "sigma0.tif"
+    with rasterio.open(path) as dst:
+        assert dst.tags()["thermal_noise_removal"] == "partial"
+        assert dst.tags(1)["thermal_noise_removal"] == "partial"
+        assert dst.tags(2)["thermal_noise_removal"] == "applied"
+        assert json.loads(dst.tags(1)["noise_assessment"]) == vv
+        assert np.count_nonzero(dst.read() == 0) == 0
+    # Test measurement-space values independently of warp resampling.
+    files = {k: tmp_path / "raw" / (SCENE["product_name"] + ".SAFE") / k for k in client.objects
+             if not k.startswith("preview/")}
+    measurement, lut, _, noise = grd.components(files)["VV"]
+    output = tmp_path / "unwarped.tif"
+    grd.calibrate_measurement(measurement, lut, output,
+                              grd.load_settings(grd.ROOT / "config.yaml"), SCENE, noise=noise)
+    with rasterio.open(output) as dst:
+        values = dst.read(1)
+        assert values[50, 50] == pytest.approx(0.009)
+        assert values[50, 150] == pytest.approx(0.01)
+        assert values[50, 250] == pytest.approx(0.01)
+        assert np.isnan(values[0, 1])
+        assert np.isnan(values[-1, -1])
+
+
+def test_noise_limit_must_be_finite(tmp_path):
+    config = yaml.safe_load((grd.ROOT / "config.yaml").read_text())
+    config["grd"]["noise_max_nesz_db"] = float("inf")
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="noise_max_nesz_db"):
+        grd.load_settings(path)

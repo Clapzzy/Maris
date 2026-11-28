@@ -25,7 +25,7 @@ noise.xml is synthetic DN power noise: R(r,c)=4+r/100+c/50, multiplied
 by Z(r)=1+r/100 for columns 0..149 and Z(r)=2+r/100 for columns 150..299.
 At (50,75), noise=6*1.5=9 and sigma0=(144-9)/16=8.4375.
 At (150,225), noise=10*3.5=35 and sigma0=(576-35)/64=8.453125.
-Negative corrected DN power becomes zero; input DN=0 remains NaN.
+Nonpositive corrected DN power becomes NaN with a reason and separate count; input DN=0 remains source nodata.
 Legacy range-only noiseVectorList/noiseLut is tested with the same R and Z=1.
 
 cdse-noise-excerpt.xml preserves the header and exact first three samples from
@@ -35,3 +35,23 @@ Counts and the azimuth vector's last row/column are shortened to the excerpt.
 Original metadata cached under MARIS_DATA/raw/grd/fixture-source/<product>/.
 The fix session made one product listing and six XML GETs (6,310,310 bytes)
 at https://eodata.dataspace.copernicus.eu; no measurement TIFF GETs.
+
+
+swath-step-noise.xml is a 4 × 30 synthetic annotation with three swaths.
+IW1 has R=100+column+row and Z=1+row/3; IW2 has R=1,000,000, Z=1;
+IW3 has R=200, Z=1. Sparse samples stop short of the internal joins, so
+column 9 at row 3 must be (100+9+3)*2=224, column 10 is 1,000,000,
+and column 20 is 200. ESA MPC-0392 §6.3.2.2 restricts range interpolation
+to each swath and extrapolates to its edges; adjacent swaths must not bleed.
+
+
+implausible-noise.xml uses A=1000 and DN=100 in the test (sigma0=0.01).
+Three swaths annotate power 1000, 100000 and 1000000: -30, -10 and 0 dB
+noise/A². The -20 dB guard accepts only IW1; its corrected sigma0 is 0.009,
+while IW2/IW3 retain 0.01 with an explicit skipped-correction reason. The VH
+variant uses 1000 everywhere and must remain fully corrected independently.
+An IW1 DN=1 pixel becomes NaN with a below-noise reason; DN=0 is source nodata.
+The original hand-arithmetic tests explicitly set a 20 dB plausibility limit,
+since A≈2 is intentionally unphysical. Offline CLI fixtures scale their A by
+1000, preserving the same DN/noise subtraction while putting noise/A² below
+the physical guard. These are synthetic values, not pitch accuracy metrics.
