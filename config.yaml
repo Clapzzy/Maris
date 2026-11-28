@@ -35,6 +35,9 @@ detect:
   min_background_pixels: 32
   min_blob_pixels: 3
   min_peak_contrast_db: 12 # Blob peak / local VV ring mean; reject weak speckle clusters.
+  merge_distance_m: 150    # Merge centres within max(this distance, factor * larger length).
+  merge_length_factor: 0.75
+  merge_blob_dilation_m: 75 # Dilate each footprint by this radius; merge if they touch.
   pixel_size_m: 10         # Nominal native sampling; no geographic-degree conversion.
   chip_size_px: 64
   quicklook_max_px: 1000

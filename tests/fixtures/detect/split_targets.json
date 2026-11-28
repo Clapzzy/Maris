@@ -1,0 +1,11 @@
+{
+  "shape": [128, 192],
+  "background_power": 1,
+  "settings": {"merge_distance_m": 150, "merge_length_factor": 0.75, "merge_blob_dilation_m": 75},
+  "segments": [[32, 29, 32, 31, 100], [32, 41, 32, 43, 200], [32, 53, 32, 55, 150], [96, 150, 96, 152, 100]],
+  "peaks": [[32, 42, 1000]],
+  "expected": [
+    {"pixel_row": 32, "pixel_col": 42, "pixel_count": 9, "length_m": 270},
+    {"pixel_row": 96, "pixel_col": 151, "pixel_count": 3, "length_m": 30}
+  ]
+}

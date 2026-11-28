@@ -9,6 +9,8 @@ from rasterio.windows import Window
 from scipy import ndimage
 from scipy.special import gammainccinv
 from shapely.geometry import shape
+from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 
 def box_sum(values, radius):
@@ -65,8 +67,66 @@ def threshold_pixels(power, valid, settings):
     return bright, mean
 
 
+def merge_candidates(items, settings):
+    """Cluster accepted blobs using original centres/lengths, then measure unions.
+
+    Distances use nominal pixel sampling. Dilation is Euclidean on the actual
+    footprints, including concavities; it does not inflate the reported length.
+    Links are transitive and fixed before merging, independent of tile order.
+    Only accepted blob geometries are retained, never a scene-sized label grid.
+    """
+    if not items:
+        return []
+    scale = settings["pixel_size_m"]
+    distance = settings.get("merge_distance_m", 0) / scale
+    factor = settings.get("merge_length_factor", 0)
+    dilation = settings.get("merge_blob_dilation_m", 0) / scale
+    radius = max(distance, factor * max(v["length_px"] for v in items), 2*dilation)
+    tree = STRtree([v["_geometry"].envelope for v in items])
+    parents = list(range(len(items)))
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    for i, first in enumerate(items):
+        bounds = first["_geometry"].envelope.buffer(radius).envelope
+        for j in tree.query(bounds):
+            j = int(j)
+            if j <= i:
+                continue
+            second = items[j]
+            separation = np.hypot(first["pixel_row"] - second["pixel_row"],
+                                  first["pixel_col"] - second["pixel_col"])
+            limit = max(distance, factor * max(first["length_px"], second["length_px"]))
+            if (separation <= limit or
+                    first["_geometry"].distance(second["_geometry"]) <= 2*dilation):
+                parents[root(j)] = root(i)
+    groups = {}
+    for i, item in enumerate(items):
+        groups.setdefault(root(i), []).append(item)
+    result = []
+    for group in groups.values():
+        item = dict(group[0])
+        if len(group) > 1:
+            # Highest VV power wins; equal powers use the first row/column.
+            peak = max(v["_brightest"] for v in group)
+            geometry = unary_union([v["_geometry"] for v in group])
+            corners = np.asarray(geometry.convex_hull.minimum_rotated_rectangle.exterior.coords)
+            length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
+            item.update(pixel_row=-peak[1], pixel_col=-peak[2],
+                        pixel_count=sum(v["pixel_count"] for v in group),
+                        length_px=length, length_m=length*scale,
+                        confidence=max(v["confidence"] for v in group))
+        del item["_geometry"], item["_brightest"]
+        result.append(item)
+    return sorted(result, key=lambda v: (v["pixel_row"], v["pixel_col"]))
+
+
 def candidates(power, sea, settings):
-    """Return centroids, lengths and peak signal/background ratios for sea blobs.
+    """Return positions, union lengths and peak contrast for clustered sea blobs.
 
     Length is the longest side of the minimum rotated rectangle around the
     pixel footprints (including their extent), rather than centre-to-centre
@@ -93,19 +153,23 @@ def candidates(power, sea, settings):
             continue
         corners = np.asarray(polygon.convex_hull.minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
-        result.append(dict(pixel_row=float(polygon.centroid.y - .5),
+        peak_row, peak_col = np.unravel_index(np.argmax(np.where(local, power[region], -np.inf)), local.shape)
+        result.append(dict(_geometry=polygon,
+                           _brightest=(float(power[top+peak_row, left+peak_col]),
+                                       -float(top+peak_row), -float(left+peak_col)),
+                           pixel_row=float(polygon.centroid.y - .5),
                            pixel_col=float(polygon.centroid.x - .5), pixel_count=pixels,
                            length_px=length, length_m=length * settings["pixel_size_m"],
                            confidence=confidence))
-    return sorted(result, key=lambda item: (item["pixel_row"], item["pixel_col"]))
+    return merge_candidates(result, settings)
 
 
 def tiled_candidates(power, mask, settings):
     """Read bounded halo windows; merge 8-connected blobs on the live frontier.
 
-    Only tile arrays and components touching unprocessed pixels stay in memory.
-    A component stores additive area/centroid sums, peak SNR and its convex hull:
-    these suffice for exactly the same measurements as the whole-blob polygon.
+    Tile arrays are bounded; active components and accepted blob footprints
+    survive for connectivity and spatial merging. A component stores area,
+    centroid sums, peak SNR, brightest pixel and its actual footprint.
     Small fragments must survive until their entire component is complete.
     """
     size, halo = settings["tile_size_px"], settings["background_radius_px"]
@@ -120,9 +184,10 @@ def tiled_candidates(power, mask, settings):
         confidence = float(10 * np.log10(item["peak"]))
         if confidence < settings["min_peak_contrast_db"]:
             return
-        corners = np.asarray(item["hull"].minimum_rotated_rectangle.exterior.coords)
+        corners = np.asarray(item["geometry"].convex_hull.minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
-        result.append(dict(pixel_row=item["row_sum"] / item["count"] - .5,
+        result.append(dict(_geometry=item["geometry"], _brightest=item["brightest"],
+                           pixel_row=item["row_sum"] / item["count"] - .5,
                            pixel_col=item["col_sum"] / item["count"] - .5,
                            pixel_count=item["count"], length_px=length,
                            length_m=length * settings["pixel_size_m"],
@@ -155,9 +220,14 @@ def tiled_candidates(power, mask, settings):
                 next_id += 1
                 ids[label] = next_id
                 area = round(polygon.area)
+                bx0, by0, bx1, by1 = map(int, polygon.bounds)
+                region = np.s_[by0-y:by1-y, bx0-x:bx1-x]
+                values = np.where(labels[region] == label, vv[core][region], -np.inf)
+                py, px = np.unravel_index(np.argmax(values), values.shape)
                 components[next_id] = dict(count=area, row_sum=polygon.centroid.y * area,
-                    col_sum=polygon.centroid.x * area, hull=polygon.convex_hull,
-                    peak=float(peaks[label-1]))
+                    col_sum=polygon.centroid.x * area, geometry=polygon,
+                    peak=float(peaks[label-1]),
+                    brightest=(float(values[py, px]), -float(by0+py), -float(bx0+px)))
 
             parents = {}
 
@@ -178,7 +248,8 @@ def tiled_candidates(power, mask, settings):
                 for key in ("count", "row_sum", "col_sum"):
                     first[key] += second[key]
                 first["peak"] = max(first["peak"], second["peak"])
-                first["hull"] = first["hull"].union(second["hull"]).convex_hull
+                first["brightest"] = max(first["brightest"], second["brightest"])
+                first["geometry"] = first["geometry"].union(second["geometry"])
                 parents[b] = a
 
             # Boundary loops only; ring filtering and labelling operate on arrays.
@@ -208,4 +279,4 @@ def tiled_candidates(power, mask, settings):
             for ident in list(components):
                 if ident not in active:
                     finish(components.pop(ident))
-    return sorted(result, key=lambda item: (item["pixel_row"], item["pixel_col"])), counts
+    return merge_candidates(result, settings), counts

@@ -36,3 +36,21 @@ Quicklook expectations are also hand calculations: two-by-two linear averages
 of .005/.015 and .05/.15 are .01 and .1, hence -20/-10 dB. On [-30,0] dB
 these map to grayscale 85/170. A black prepared RGB must not black out the
 VV dB quicklook. Chips retain their existing native prepared RGB contract.
+
+
+split_targets.json is hand-specified: three 3-pixel responses at column centres
+30,42,54 have 120 m adjacent separation at 10 m sampling and form a transitive
+group. The unique power-1000 peak at (32,42) is its position. Columns 29..55
+span 27 pixel footprints, giving 270 m union length. The distant response
+at (96,151) stays independent. Tests run this across 16/32/64 px tile seams.
+
+merge_rules.json isolates centre distance, pixel sampling, the larger original
+blob length, configurable dilation and inclusive boundaries. For the 60 px
+blob, 0.75*600 = 450 m exceeds the 415 m centre separation; factor 0.5 does
+not. Two footprints with 150 m edge separation touch after 75 m dilation each.
+The north A1F4 pair uses independently read footprint bounds from a native
+100x100 window (global origin col=25200,row=19630). Its centre separation is
+about 202 m, but the rectangular bounds are less than 150 m apart, so the
+expected one-ship grouping comes from the supplied inspection, not detector
+output. The separate concavity test prevents convex hulls from filling empty
+space and creating false dilation links. No real radar pixels are committed.

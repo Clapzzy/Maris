@@ -2,7 +2,7 @@
 
 **Title.** CFAR ship detector with length estimate and quicklook
 **Size.** S
-**Status.** merged 92174785
+**Status.** merged d36fa5b6
 **Area.** maris/detect.py, maris/cfar.py, config.yaml (detect keys), tests/test_detect.py, tests/fixtures/detect/
 **Secrets.** none
 
@@ -19,13 +19,21 @@ The detector the demo is built on (decision D1): classic CFAR, no training, expl
 
 ## Approach
 
-1. Replace Gaussian mean+k*std with a moment-fitted Gamma intensity tail at configurable PFA; keep bounded halo reads and 10 m guard/ring geometry. Add hand-derived exponential/two-look tail tests and seeded clutter regressions; run `make check`.
-2. Add configurable blob peak-contrast rejection, retain minimum cluster area, and inspect bounded real-scene VV/VH samples to select settings that preserve known contacts. Regress weak clusters, strong ships and tile seams; run `make check`.
-3. Render a bounded linear-power-to-dB quicklook with visible dynamic range and red detections; regress against black prep RGB. Validate the Burgas Bay scene in an isolated output root if short enough, otherwise leave the exact command-center job; record before/after counts and limits; run `make check`.
+1. Add a hand-specified split-target fixture; regress whole-array and tiled clustering, transitive groups, peak position and union length. Implement centre-distance/length and dilated-blob merging; run `make check`.
+2. Regress configuration validation and published CLI count/chips/positions/summary for split ships. Expose merge distance, length factor and dilation in detect config and describe output rules; run `make check`.
+3. Regress the observed eight-response geometry on a bounded real-data-derived test case with independent grouping expectations. Verify isolated real-scene outputs give five ships and preserve all four eligible AIS contacts; run `make check` and record receipts.
 
-No review/inspect files exist; the supplied 28 Nov 11:35 inspection is the finding of record. Existing real-scene outputs must remain intact.
+The newest finding is the user's 11:50 split-response instruction, supplemented by the re-inspection in `006-cfar.inspect.md`. Earlier speckle, quicklook and memory fixes remain covered. Preserve all existing real outputs; use a new isolated root for validation. Long full-scene processing belongs to command center; bounded scene windows can validate the changed clustering here.
 
 ## Receipts
+
+- Split fix increment 3: the actual before-fix module returns two responses for the A1F4 north-pair reconstruction instead of the required one ship. Added independent metre/sampling, inclusive distance/dilation, length-factor, permutation and concavity regressions. Final `make check` exit 0: **901 passed in 54.57 s**. Log: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-increment3.check.log`. `git diff --check` exit 0.
+- Bounded native-scene validation: the 770×540 crop reproduces all eight original component centroids/counts/lengths before merging, then the real detector CLI writes **5 points / 5 chips** in **0.329 s**, process peak **244.152 MiB**. Quicklook visually checked. **4/4 AIS within configured pipeline gate 2,000 m; 3/4 within historical YOLO comparison gate 150 m**. Nearest distances are 115.946, 187.875, 73.344, 147.735 m; IDs and source filenames are in `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-window-comparison.json`. Initial `validate_split_window.py` exit 1 honestly records the failed 150 m preservation assertion; `report_split_window.py` exit 0 records both gates without changing either config. This is a crop verification, not a full-scene rerun or held-out recall estimate.
+- Command-center launcher fixture exit 0: four hand-planted responses produce two ships; rerun refuses the existing isolated directory. No full-scene job started.
+
+- Split fix increment 2: config regression first failed (negative merge distance accepted), and publication regression first failed (4 instead of 2). After config/summary integration, `make check` exit 0: **892 passed in 56.67 s**. Log: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-increment2.check.log`.
+
+- Split fix increment 1: new split-target fixture first failed (4 candidates instead of 2); whole-array and 16/32/64 px tiled paths now pass. `make check` exit 0: **884 passed in 45.74 s**. Log: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-increment1.check.log`.
 
 - 28 Nov quality fix increment 3: black-prep quicklook regression first failed at median=0; corrected dB preview and hand-calculated averaging tests pass. Final `make check` exit 0: **718 passed in 36.01 s**; full log `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/quality-increment3.check.log`. The actual before-fix CFAR module also fails the new alternating 2/6 intensity regression (two blobs instead of one), while the corrected whole-array and tiled paths pass. Isolated real-scene CLI exit 0: **144 → 8**, **4/4 eligible AIS preserved**, **0/8 pure-speckle chips** by complete visual inspection, 156.467 s runtime and 322.129 MiB peak RSS. Comparison script exit 0. Final `git diff --check` exit 0; all fixtures total 98,013 bytes. No remaining supplied blocker/major findings.
 
@@ -44,6 +52,15 @@ No review/inspect files exist; the supplied 28 Nov 11:35 inspection is the findi
 - Final `git diff --check` exit 0. Only upstream rasterio/affine/NumPy deprecation warnings remain. No dependencies added, network calls, real-data runs, jobs, commits or pushes. Fixtures remain well below 1 MB; containers are generated only in pytest temporary directories.
 
 ## Deviations
+
+### 28 Nov 11:50 split-response finding and latest inspection
+
+- **Fixed — split-response duplicates.** Cluster accepted blobs transitively when original centres are within `max(merge_distance_m, merge_length_factor × larger original length_m)` or when actual footprints dilated by `merge_blob_dilation_m` touch. Defaults are 150 m, 0.75, 75 m per footprint. Distances use the detector's nominal 10 m sampling. An envelope spatial index limits pair checks; raster reads remain windowed. Real north-pair centres are ~202 m apart (the supplied approximate coordinate differs), but actual edges are ~139 m apart, so dilation merges them. The other two supplied pairs merge by centre distance. Eight responses become five.
+- **Fixed — merged measurements and outputs.** Merged position is the brightest linear-VV pixel, with deterministic ties by row/column; length uses the minimum rotated rectangle of the union of original footprints, excluding dilation. Confidence remains the maximum original peak/ring-mean SNR; pixel counts sum the original blobs. Single-blob centroids remain unchanged. All points, chips, histogram and quicklook use the merged set. Tests isolate the original seam-connectivity contract by explicitly disabling post-clustering in that fixture; its original expected values are unchanged.
+- **Not fixed at the 150 m comparison gate — four-AIS preservation.** All four ships retain distinct detections and are within the unchanged pipeline match gate of 2,000 m, but the required brightest-pixel position is 187.875 m from MMSI 630001052. Thus the old 150 m YOLO comparison reports 3/4. Keeping 4/4 at 150 m would require changing the requested position rule or comparison semantics. Neither was changed; see Questions. Do not present the result as 4/4 at 150 m.
+- **Fixed previously / still covered — speckle, black quicklook and memory findings.** Threshold/ring/contrast logic is unchanged; original eight components are reproduced in the bounded real crop before merging. Existing quicklook, window/cache and memory-probe regressions remain green.
+- **Not fixed here — false spoofing / unobservable port AIS.** Latest inspection explicitly assigns this to fix 008; match/risk changes are outside this task. Small-ship recall beyond the four AIS contacts remains unverified because no independent team labels were supplied.
+- **Preserved / deferred — full-scene publication.** New artifacts are explicitly isolated under `/home/jorobg/Coding/Maris/data/cfar-split-006-20261128-window/runs/<scene>/`; the inputs are cropped VRT views with source/crop tags. Full-scene replay is left as a tested command-center job under Next. Existing main and earlier quality artifacts are untouched. Only allowed detector/config/test files and this task changed; scratch scripts are in the assigned scratch area. No dependencies, network, commits, pushes, servers or jobs.
 
 ### 28 Nov 11:35 inspection findings
 
@@ -65,27 +82,30 @@ No review/inspect files exist; the supplied 28 Nov 11:35 inspection is the findi
 
 ## Questions
 
-None.
+- Which gate defines “4/4 AIS ships kept”: the pipeline's configured 2,000 m, or the historical YOLO comparison's 150 m? **Recommended:** retain the requested brightest-pixel position and use the unchanged pipeline gate for pipeline retention; explicitly report 3/4 at 150 m. If 150 m is mandatory, clarify whether extent-aware comparison is allowed; do not silently move the point or loosen that threshold. Evidence: `split-window-comparison.json`, MMSI 630001052 at 187.875 m.
 
 ## Next
 
-After the third green quality increment, stop. Command center reviews the isolated corrected artifacts and then publishes/recomputes downstream outputs through its normal workflow; the original scene still has its original 144-detection match/risk artifacts and must not be mixed with the corrected eight-candidate set.
+Stop after the third green increment. Command center reviews the AIS gate question and isolated cropped artifacts before publication. Main-scene outputs have eight candidates, and all downstream products must be recomputed together when the corrected full-scene set is adopted.
 
-Exact next command from this worktree:
+Exact next command:
 
 ```bash
 scripts/hk spawn review 006-cfar
 ```
 
-Inspection inputs:
-- Corrected quicklook: `/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/detect.png`.
-- All eight chips: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/after-all-chips.png`.
-- Counts / AIS / separate-label receipt: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/quality-comparison.json`.
+Review inputs:
+- Cropped five-ship quicklook and chips: `/home/jorobg/Coding/Maris/data/cfar-split-006-20261128-window/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/`.
+- Reproducible distance/count receipt: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-window-comparison.json`.
 
-Exact read-only comparison command (already run, exit 0):
+Read-only receipt command (already run, exit 0):
 
 ```bash
-env PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/evaluate_quality.py
+env PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/report_split_window.py
 ```
 
-The real detection CLI was run successfully with `MARIS_DATA=/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128`, `--scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --method cfar --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml`. Reruns correctly refuse those existing outputs; preserve them for review. Full-Black-Sea or long production work remains a command-center job, not a session action.
+Exact full-scene replay command for command center, **not run in this session**; launcher is fixture-tested and refuses an existing output directory:
+
+```bash
+scripts/hk job start cfar-a1f4-split --mem 3G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/run_split_scene.py --source-root /home/jorobg/Coding/Maris/data --output-root /home/jorobg/Coding/Maris/data/cfar-split-006-20261128-full --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml
+```

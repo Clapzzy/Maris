@@ -54,6 +54,10 @@ def load_config(path=ROOT / "config.yaml"):
         raise ValueError("detect.pfa must be between zero and one")
     if settings["min_looks"] > settings["max_looks"]:
         raise ValueError("detect.min_looks must not exceed max_looks")
+    for key in ("merge_distance_m", "merge_length_factor", "merge_blob_dilation_m"):
+        if (type(settings[key]) not in (int, float) or not math.isfinite(settings[key])
+                or settings[key] < 0):
+            raise ValueError(f"invalid detect.{key}")
     contrast = settings["min_peak_contrast_db"]
     if type(contrast) not in (int, float) or not math.isfinite(contrast) or contrast < 0:
         raise ValueError("invalid detect.min_peak_contrast_db")
@@ -196,11 +200,12 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                 background_rule="valid positive finite sea samples in square ring; clipped at image edges",
                 threshold_rule="VV > Gamma survival quantile at pfa; shape=clipped(mean^2/variance), scale=mean/shape",
                 pfa_interpretation="per-pixel plug-in Gamma model; fitted moments and spatial correlation can change empirical false-alarm probability",
-                connectivity=8, position_rule="pixel-footprint centroid; row/col index centres start at zero",
-                cluster_rule="8-connected Gamma exceedances; minimum blob pixels and minimum peak contrast in dB, applied after tile merging",
-                length_rule="longest side of minimum rotated pixel-footprint rectangle * nominal pixel_size_m",
+                connectivity=8, position_rule="single blob: pixel-footprint centroid; merged blobs: brightest VV pixel (ties: first row/column); row/col index centres start at zero",
+                cluster_rule="8-connected Gamma exceedances; minimum blob pixels and minimum peak contrast in dB after tile merging; transitive clustering of accepted blobs",
+                merge_rule="original blob centres within max(merge_distance_m, merge_length_factor * larger length_m) OR actual footprints dilated by merge_blob_dilation_m touch; distances use nominal pixel_size_m",
+                length_rule="longest side of minimum rotated rectangle of the union of original pixel footprints * nominal pixel_size_m; dilation excluded",
                 confidence_rule="peak 10*log10(VV / local ring mean) over blob, in dB",
-                chip_rule="native RGB; nearest centroid pixel at size//2; zero-pad outside image",
+                chip_rule="native RGB; nearest detection-position pixel at size//2; zero-pad outside image",
                 quicklook_rule="bounded area-average of linear VV, then dB grayscale in quicklook_db_range; invalid black; red circles",
                 memory_mode="halo windows; live boundary components; bounded GDAL cache",
                 tile_halo_px=settings["background_radius_px"],

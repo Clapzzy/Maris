@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"name": "centre-inclusive", "bounds": [[10,20,13,21],[25,20,28,21]], "distance_m": 150, "factor": 0, "dilation_m": 0, "pixel_size_m": 10, "count": 1},
+    {"name": "centre-outside", "bounds": [[10,20,13,21],[26,20,29,21]], "distance_m": 150, "factor": 0, "dilation_m": 0, "pixel_size_m": 10, "count": 2},
+    {"name": "sampling-conversion", "bounds": [[10,20,13,21],[25,20,28,21]], "distance_m": 150, "factor": 0, "dilation_m": 0, "pixel_size_m": 20, "count": 2},
+    {"name": "larger-length", "bounds": [[10,20,70,21],[80,20,83,21]], "distance_m": 150, "factor": 0.75, "dilation_m": 0, "pixel_size_m": 10, "count": 1},
+    {"name": "length-factor-configurable", "bounds": [[10,20,70,21],[80,20,83,21]], "distance_m": 150, "factor": 0.5, "dilation_m": 0, "pixel_size_m": 10, "count": 2},
+    {"name": "dilation-inclusive", "bounds": [[10,20,13,21],[28,20,31,21]], "distance_m": 0, "factor": 0, "dilation_m": 75, "pixel_size_m": 10, "count": 1},
+    {"name": "dilation-outside", "bounds": [[10,20,13,21],[29,20,32,21]], "distance_m": 0, "factor": 0, "dilation_m": 75, "pixel_size_m": 10, "count": 2},
+    {"name": "a1f4-north-pair", "bounds": [[48,38,52,45],[40,58,44,62]], "distance_m": 150, "factor": 0.75, "dilation_m": 75, "pixel_size_m": 10, "count": 1}
+  ]
+}

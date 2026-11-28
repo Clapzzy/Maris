@@ -355,7 +355,9 @@ def test_tiled_blobs_merge_across_edges_corners_and_many_tiles(config, tile_size
     sea[80:, 100:] = 0
     power[90, 2:6] = [np.nan, np.inf, 0, -1]
     settings = dict(config["detect"], tile_size_px=tile_size, guard_radius_px=2,
-                    background_radius_px=6)
+                    background_radius_px=6, merge_distance_m=0,
+                    merge_length_factor=0, merge_blob_dilation_m=0)
+    # This fixture isolates 8-connectivity; close independent blobs must stay separate.
     expected = cfar.candidates(power, sea, settings)
     assert [v["pixel_count"] for v in expected] == fixture["expected_counts"]
     np.testing.assert_allclose([[v["pixel_row"], v["pixel_col"]] for v in expected],
@@ -603,3 +605,116 @@ def test_gamma_pfa_rejects_blob_that_passed_five_sigma(config, tiled):
         result = cfar.candidates(power, sea, settings)
     assert len(result) == 1
     assert (result[0]["pixel_row"], result[0]["pixel_col"]) == (72, 72)
+
+
+@pytest.mark.parametrize("tile_size", [None, 16, 32, 64])
+def test_split_target_clusters_use_brightest_peak_and_union_extent(config, tile_size):
+    fixture = json.loads((FIXTURES / "split_targets.json").read_text())
+    power = np.full(fixture["shape"], fixture["background_power"], dtype="float64")
+    for y0, x0, y1, x1, value in fixture["segments"]:
+        power[y0:y1+1, x0:x1+1] = value
+    for row, col, value in fixture["peaks"]:
+        power[row, col] = value
+    sea = np.ones_like(power, dtype=bool)
+    settings = dict(config["detect"], **fixture["settings"])
+    if tile_size is None:
+        result = cfar.candidates(power, sea, settings)
+    else:
+        settings["tile_size_px"] = tile_size
+        result, _ = cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)
+    # Three separated 3-pixel responses: centres 120 m apart form one
+    # transitive group. Extent is columns 29..55 inclusive = 27 px = 270 m.
+    assert len(result) == 2
+    for actual, expected in zip(result, fixture["expected"]):
+        for key, value in expected.items():
+            assert actual[key] == pytest.approx(value)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("merge_distance_m", -1), ("merge_distance_m", float("nan")),
+    ("merge_distance_m", True), ("merge_length_factor", -0.75),
+    ("merge_length_factor", float("inf")), ("merge_blob_dilation_m", -1),
+    ("merge_blob_dilation_m", "75")])
+def test_merge_config_rejects_invalid_values(tmp_path, config, field, value):
+    config["detect"][field] = value
+    path = tmp_path / "bad-merge.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match=field):
+        detect.load_config(path)
+
+
+def test_cli_publishes_merged_count_position_chips_and_rules(scene_files):
+    import rasterio
+    from PIL import Image
+    data, run, config_path, scene, _ = scene_files
+    fixture = json.loads((FIXTURES / "split_targets.json").read_text())
+    power = np.ones((192, 192), dtype="float32")
+    for y0, x0, y1, x1, value in fixture["segments"]:
+        power[y0:y1+1, x0:x1+1] = value
+    for row, col, value in fixture["peaks"]:
+        power[row, col] = value
+    with rasterio.open(run / "sigma0.tif", "r+") as target:
+        target.write(np.stack([power, power / 10]))
+    summary = detect.detect(scene["scene_id"], data, config_path)
+    assert summary["count"] == 2
+    assert summary["thresholds"]["merge_distance_m"] == 150
+    assert summary["thresholds"]["merge_length_factor"] == 0.75
+    assert summary["thresholds"]["merge_blob_dilation_m"] == 75
+    assert "brightest VV" in summary["position_rule"]
+    assert "transitive" in summary["cluster_rule"]
+    assert "union" in summary["length_rule"]
+    assert "nominal" in summary["merge_rule"]
+    assert summary["length_histogram"]["counts"] == [0, 1, 0, 0, 1, 0]
+    features = json.loads((run / "detect.geojson").read_text())["features"]
+    assert len(features) == len(list((run / "chips").glob("*.png"))) == 2
+    for feature, expected in zip(features, fixture["expected"]):
+        for key, value in expected.items():
+            assert feature["properties"][key] == pytest.approx(value)
+        lon = scene["west"] + (expected["pixel_col"]+.5)*scene["pixel_degrees"]
+        lat = scene["north"] - (expected["pixel_row"]+.5)*scene["pixel_degrees"]
+        assert feature["geometry"]["coordinates"] == pytest.approx([lon, lat])
+        with Image.open(run / feature["properties"]["chip_path"]) as chip:
+            assert float(chip.info["pixel_row"]) == expected["pixel_row"]
+            assert float(chip.info["pixel_col"]) == expected["pixel_col"]
+
+
+@pytest.mark.parametrize("case", json.loads((FIXTURES / "merge_rules.json").read_text())["cases"],
+                         ids=lambda case: case["name"])
+def test_merge_rules_independent_hand_geometry(config, case):
+    from shapely.geometry import box
+    items = []
+    for index, bounds in enumerate(case["bounds"]):
+        polygon = box(*bounds)
+        length = max(bounds[2]-bounds[0], bounds[3]-bounds[1])
+        items.append(dict(pixel_row=polygon.centroid.y-.5, pixel_col=polygon.centroid.x-.5,
+                          pixel_count=round(polygon.area), length_px=length,
+                          length_m=length*case["pixel_size_m"], confidence=20+index,
+                          _geometry=polygon,
+                          _brightest=(100+index, -float(bounds[1]), -float(bounds[0]))))
+    settings = dict(config["detect"], merge_distance_m=case["distance_m"],
+                    merge_length_factor=case["factor"], merge_blob_dilation_m=case["dilation_m"],
+                    pixel_size_m=case["pixel_size_m"])
+    result = cfar.merge_candidates(items, settings)
+    assert len(result) == case["count"]
+    assert cfar.merge_candidates(list(reversed(items)), settings) == result
+    if case["count"] == 1:
+        assert result[0]["pixel_row"] == case["bounds"][1][1]
+        assert result[0]["pixel_col"] == case["bounds"][1][0]
+        assert result[0]["confidence"] == 21
+        assert result[0]["pixel_count"] == sum(v["pixel_count"] for v in items)
+
+
+def test_dilation_uses_true_footprint_not_convex_hull(config):
+    from shapely.geometry import box
+    # A U-shaped ship surrounds a distant response in its empty interior.
+    # Its convex hull would fill that interior and spuriously merge it.
+    footprint = box(0, 0, 1, 40).union(box(0, 39, 40, 40)).union(box(39, 0, 40, 40))
+    separate = box(19, 19, 22, 20)
+    items = []
+    for polygon in (footprint, separate):
+        items.append(dict(pixel_row=polygon.centroid.y-.5, pixel_col=polygon.centroid.x-.5,
+                          pixel_count=round(polygon.area), length_px=40, length_m=400,
+                          confidence=20, _geometry=polygon, _brightest=(100, -39., -1.)))
+    settings = dict(config["detect"], merge_distance_m=0, merge_length_factor=0,
+                    merge_blob_dilation_m=75)
+    assert len(cfar.merge_candidates(items, settings)) == 2
