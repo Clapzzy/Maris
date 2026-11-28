@@ -101,8 +101,146 @@ def build_map(view):
     return chart
 
 
-def main():
+def build_demo_map(view, step):
+    """Local Leaflet assets and only the evidence introduced at this step."""
+    west, south, east, north = view["settings"]["aoi"]["bbox"]
+    bounds = [[south, west], [north, east]]
+    if step["key"] != "scene" and view["overlay"]:
+        bounds = view["overlay"]["bounds"]
+    chart = folium.Map(location=[(south + north) / 2, (west + east) / 2],
+                       tiles=None, crs="EPSG4326")
+    chart.default_js, chart.default_css = view["assets"]["js"], view["assets"]["css"]
+    chart.fit_bounds(bounds)
+    if view["land"]:
+        folium.GeoJson(view["land"]["collection"], name="Cached land",
+                       style_function=lambda _: {"color": "#a6aca3", "weight": 1,
+                                                 "fillColor": "#d9dfd4", "fillOpacity": 1}).add_to(chart)
+    folium.Marker([(south + north) / 2, (west + east) / 2],
+                  icon=folium.DivIcon(html='<span style="white-space:nowrap;color:#386078">Black Sea</span>')).add_to(chart)
+    if view["footprint"] and step["key"] == "scene":
+        footprint = view["footprint"]
+        folium.GeoJson(footprint["geometry"], name=footprint["label"],
+                       style_function=lambda _: {"color": "#167d9a", "weight": 3, "fillOpacity": 0.12},
+                       tooltip=escape(f"{footprint['label']} · {footprint['source']}")).add_to(chart)
+    if step["radar"] and view["overlay"]:
+        folium.raster_layers.ImageOverlay(image=image_uri(view["overlay"]["image"]),
+                                         bounds=view["overlay"]["bounds"], name="Radar quicklook",
+                                         opacity=0.8).add_to(chart)
+    if step["infrastructure"]:
+        for name, color in (("cables", "#167d9a"), ("pipelines", "#855925")):
+            collection = view["context"][name]
+            if collection["features"]:
+                folium.GeoJson(collection, name=name.title(),
+                               style_function=lambda feature, color=color: {
+                                   "color": color, "weight": 3, "fillOpacity": 0,
+                                   "dashArray": "6 5" if feature["properties"].get("placeholder") else None},
+                               tooltip=folium.GeoJsonTooltip(fields=["display_name"], labels=False)).add_to(chart)
+    for feature in step["ships"]["features"]:
+        if not feature.get("geometry") or feature["geometry"]["type"] != "Point":
+            continue
+        props = feature.get("properties") or {}
+        lon, lat = feature["geometry"]["coordinates"][:2]
+        category = props.get("category", "vessel candidate")
+        color = (app_data.ship_color(props, True) if step["key"] == "risk" else
+                 view["settings"]["match"]["colours"].get(category, "#e7b340") if step["key"] == "ais" else "#e7b340")
+        tooltip = f"{category} · {step['ship_source']}"
+        folium.CircleMarker([lat, lon], radius=7, color=color, fill=True, fill_opacity=0.9,
+                            tooltip=escape(tooltip)).add_to(chart)
+    if step["show_ais"]:
+        for row in view["ais"]:
+            label = "Matched AIS" if row["matched"] else "Unmatched AIS" if row["matched"] is False else "Matching unavailable"
+            folium.CircleMarker([row["lat"], row["lon"]], radius=5, color="#325cbd",
+                                fill=row["matched"] is not False, fill_opacity=0.6,
+                                tooltip=f"{label} · ais_at_scene.parquet").add_to(chart)
+    return chart
+
+
+def set_demo_step(index):
+    st.session_state.demo_step = index
+
+
+def demo_main(options):
+    st.title("Maris · From radar to review")
+    root = os.environ.get("MARIS_DATA")
+    if not root:
+        st.info("Set MARIS_DATA to the prepared shared data directory.")
+        return
+    try:
+        choices = [item["scene_id"] for item in app_data.discover_scenes(root)]
+        if not choices:
+            st.info("No cached scene runs available.")
+            return
+        if options.scene and options.scene not in choices:
+            st.error("Requested scene has no cached run. Prepare it before the pitch.")
+            return
+        scene = st.selectbox("Scene", choices, index=choices.index(options.scene) if options.scene else 0)
+        view = app_data.load_demo_view(root, scene)
+    except (OSError, ValueError, KeyError) as error:
+        st.error(f"Cannot read cached demo: {error}")
+        return
+    if st.session_state.get("demo_scene") != scene:
+        st.session_state.demo_scene = scene
+        st.session_state.demo_step = 0
+    index = st.session_state.demo_step
+    step = view["steps"][index]
+    st.subheader(f"{index + 1} / {len(view['steps'])} · {step['title']}")
+    st.caption(step["caption"])
+    if view["metadata_source"]:
+        st.markdown(f'<span title="{escape(view["metadata_source"])}">{escape(view["scene_label"])}</span>', unsafe_allow_html=True)
+    else:
+        st.info("Scene time and source summary unavailable.")
+    columns = st.columns(len(step["metrics"])) if step["metrics"] else []
+    for column, metric in zip(columns, step["metrics"]):
+        column.metric(metric["label"], metric["value"], help=metric["source"])
+    if step["key"] != "scene" and not step["metrics"]:
+        st.info("Summary counts unavailable for this step.")
+    if not step["available"]:
+        st.warning("Cached evidence unavailable for this step; prepare the complete run before the pitch.")
+    for warning in view["warnings"]:
+        st.warning(warning)
+    if step["radar"] and view["overlay"] is None:
+        st.info("Radar quicklook unavailable; run the preparation command before the pitch.")
+    if step["key"] == "ais":
+        st.caption("Radar categories use the matching colours; blue circles show received AIS, hollow when unmatched.")
+        if not view["ais"]:
+            st.info("No cached AIS positions available.")
+    if step["infrastructure"]:
+        st.caption("Ships: green low · amber medium · red high · grey unscored. Routes labelled placeholder are illustrative.")
+        for name in ("cables", "pipelines"):
+            if not view["context"][name]["features"]:
+                st.info(f"No cached {name} features.")
+            elif any(f["properties"].get("placeholder") for f in view["context"][name]["features"]):
+                st.warning(f"{name.title()}: placeholder routes.")
+    if step["key"] == "alert":
+        alert = step["alert"]
+        if alert:
+            st.markdown("**Top risk candidate · reasons fallback**" if alert["fallback"] else "**Top drafted review alert**")
+            text = alert["text"]
+            if isinstance(text, list):
+                text = "; ".join(map(str, text))
+            st.markdown(f'<div title="{escape(alert["text_source"])}" style="white-space:pre-wrap">{escape(str(text))}</div>', unsafe_allow_html=True)
+            if alert["chip"]:
+                st.markdown(f'<img alt="Radar chip" title="{escape(alert["chip_source"])}" style="width:256px;image-rendering:pixelated" src="{image_uri(alert["chip"])}">', unsafe_allow_html=True)
+            else:
+                st.info("Radar chip unavailable in the cached alert.")
+            st.caption(f"Evidence: {alert['source']} · Candidate for human review.")
+    else:
+        st_folium(build_demo_map(view, step), key=f"demo-{scene}-{step['key']}", height=480,
+                  use_container_width=True, returned_objects=[])
+        st.caption(view["land"]["attribution"] if view["land"] else "Plain offline map · cached land basemap unavailable.")
+        if step["key"] == "scene" and view["footprint"]:
+            st.caption(f"{view['footprint']['label']} · {view['footprint']['source']}")
+    back, next_button = st.columns(2)
+    back.button("Back", disabled=index == 0, on_click=set_demo_step, args=(index - 1,))
+    next_button.button("Next", disabled=index == len(view["steps"]) - 1, on_click=set_demo_step, args=(index + 1,))
+
+
+def main(argv=None):
     st.set_page_config(page_title="Maris · Black Sea replay", layout="wide")
+    options = app_data.demo_options(argv)
+    if options.demo:
+        demo_main(options)
+        return
     st.title("Maris · Black Sea replay")
     st.caption("Cached satellite and AIS observations · green low / amber medium / red high / grey unscored")
     root = os.environ.get("MARIS_DATA")

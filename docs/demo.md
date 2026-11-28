@@ -1,0 +1,94 @@
+# Offline pitch demo
+
+Run these commands from the demo laptop's checkout. Choose the approved golden
+scene at rehearsal; the application does not hard-code one. Set `SCENE_ID` to its
+full official Sentinel-1 product name (without `.SAFE`).
+
+```bash
+cd /home/jorobg/Coding/Maris-wt/028-demo-mode
+source /home/jorobg/Coding/Maris/.venv/bin/activate
+export MARIS_DATA=/home/jorobg/Coding/Maris/data
+```
+
+List the available cached products if needed:
+
+```bash
+python -c 'import os; from maris.app_data import discover_scenes; print("\n".join(s["scene_id"] for s in discover_scenes(os.environ["MARIS_DATA"])))'
+```
+
+After exporting the selected `SCENE_ID`, prepare and launch:
+
+```bash
+python -m maris.app_data --prepare --scene "${SCENE_ID:?Set SCENE_ID to the approved cached product name}"
+streamlit run app.py -- --demo --scene "$SCENE_ID"
+```
+
+Open the local Streamlit address shown in the terminal. Omitting `--scene` keeps
+the existing scene picker and prefers runs with risk results. Without `--demo`,
+the original replay is available:
+
+```bash
+streamlit run app.py
+```
+
+Preparation reads only local files. It downsamples `prep.tif` into `app.png` and
+`app.summary.json`, and converts cached `context/land.gpkg`, when present, into
+`demo-land.geojson` and `demo.summary.json` under `runs/$SCENE_ID/`. Land is clipped
+to the configured AOI and simplified only for display, with attribution retained
+from `context/landmask.summary.json`. Existing valid caches are reused; conflicting
+or stale caches are refused. Ask the command center to refresh derived caches if
+their inputs changed. Preparation never replaces detections or changes labels.
+
+Keep the chosen run, `scenes.json`, `context/`, `config.yaml`, `.streamlit/`, and
+the installed Python environment on the laptop. The complete chain uses
+`detect.geojson`, `detect.summary.json`, `match.geojson`, `match.summary.json`,
+`ais_at_scene.parquet`, `risk.geojson`, `risk.summary.json`, and
+`alerts/{alerts.json,alerts.summary.json,alert_1.md,chip_1.png}`, plus any ship chips
+referenced by the risk file. The alert record's `chip` field controls the image;
+other cached chip names also work. A missing/empty draft collection falls back to
+the highest-points risk ship, breaking ties by nearest infrastructure distance.
+The fallback shows that ship's reasons and chip, explicitly labelled as a
+fallback. Missing files or summaries stay visibly unavailable.
+Preserve file modification times when copying the prepared data (for example,
+with `cp -a`), because the caches check source file size and modification time.
+
+The scene step uses the full footprint from `scenes.json`, or the catalogue
+footprint saved in `ais_lookup.summary.json`. An explicit AIS bbox or cached
+radar rectangle is labelled as analysis area/coverage instead of a full scene
+footprint. Rehearse with the full footprint available.
+
+No map tiles, CDN scripts, external fonts or remote chip images are requested by
+the demo. Leaflet and its images come from the installed wheel; cached land
+provides the basemap. Without prepared land the map stays plain and says so.
+The repository's `.streamlit/config.toml` disables usage telemetry. Start from
+the checkout so Streamlit reads that configuration. Disconnect the laptop's
+network and rehearse all five stages before the pitch.
+
+Counts are read from stage summaries, never recounted from map features. Hover
+over a metric's help icon for its summary filename; hover over the scene label
+for its metadata summary. Map tooltips name the layer/evidence file. Alert text
+and chip also expose their cached file on hover. Illustrative infrastructure
+remains labelled **placeholder**. Edit the five judge-facing sentences under
+`demo.captions` in `config.yaml`; `demo.land_simplify_degrees` controls only the
+prepared land display.
+
+## Three-minute click script
+
+The scene picker plus four **Next** clicks gives five stages. **Back** revisits a
+stage; changing scene returns to the beginning. No typing is needed after launch.
+
+| Time | Stage and action | Spoken cue |
+| --- | --- | --- |
+| 0:00–0:25 | Scene: point to the footprint and acquisition label. | “An analyst starts with a dated Copernicus radar pass over the Black Sea, through cloud and darkness.” |
+| 0:25–1:00 | Next: radar and all cached detections. Hover the detection count's help icon. | “These are vessel candidates from the radar image; this summary records the count and keeps its source visible.” |
+| 1:00–1:40 | Next: AIS comparison. Point to matched and dark categories and hollow AIS circles. | “We compare radar with received AIS at acquisition time. A dark candidate has no matching broadcast in this comparison; it needs checking.” |
+| 1:40–2:20 | Next: cables/pipelines and risk colours. Call out any placeholder label. | “Proximity and the recorded risk rules put likely infrastructure concerns first. Illustrative routes are labelled; the analyst can see the limits of the evidence.” |
+| 2:20–3:00 | Next: top draft, chip and reasons (or explicitly named fallback). | “This is a candidate for human review. The analyst receives the radar evidence and reasons, then checks patrol or VTS observations before deciding what to do.” |
+
+Headless verification runs the entire guided sequence with socket connections,
+DNS, raster reads and preparation functions blocked, checks embedded asset URLs,
+and verifies that the cached run stays unchanged:
+
+```bash
+make check
+```

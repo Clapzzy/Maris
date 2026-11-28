@@ -17,6 +17,19 @@ ROOT = Path(__file__).resolve().parents[1]
 STEPS = ("preprocess", "detect", "ais_lookup", "match", "risk", "alerts")
 SHIP_FILES = ("risk.geojson", "match.geojson", "detect.geojson")
 COLORS = {"low": "green", "medium": "orange", "high": "red"}
+DEMO_STEPS = (("scene", "The radar scene"), ("detections", "Radar detections"),
+              ("ais", "Compare with AIS"), ("risk", "Infrastructure and risk"),
+              ("alert", "Draft for review"))
+
+
+def demo_options(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Cached Maris replay")
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--scene")
+    options, _ = parser.parse_known_args(argv)
+    return options
 
 
 def read_json(path):
@@ -297,10 +310,84 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = data_root()
     try:
-        summary = prepare_overlay(root, args.scene, load_settings(args.config))
+        settings = load_settings(args.config)
+        summary = dict(prepare_overlay(root, args.scene, settings),
+                       basemap=prepare_demo_basemap(root, args.scene, settings))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"app preparation: {error}\n")
     print(json.dumps(summary))
+
+
+def basemap_signature(data_dir, settings):
+    source = Path(data_dir) / "context/land.gpkg"
+    info = source.stat()
+    return {"source_size": info.st_size, "source_mtime_ns": info.st_mtime_ns,
+            "bbox": settings["aoi"]["bbox"],
+            "land_simplify_degrees": settings["demo"]["land_simplify_degrees"]}
+
+
+def load_demo_basemap(data_dir, scene, settings):
+    run = run_path(data_dir, scene)
+    manifest = safe_asset(run, "demo.summary.json")
+    if not manifest:
+        return None
+    document = read_json(manifest)
+    check_provenance(document, scene, manifest)
+    if document["signature"] != basemap_signature(data_dir, settings):
+        raise ValueError("Demo basemap cache is stale; prepare a fresh run before the pitch")
+    path = safe_asset(run, document["image_layer"])
+    if not path:
+        raise ValueError("Demo basemap layer is missing")
+    return {"collection": load_collection(path, scene), "attribution": document["attribution"]}
+
+
+def prepare_demo_basemap(data_dir, scene, settings):
+    """Bounded local land conversion, exclusively in the preparation CLI."""
+    import tempfile
+    import time
+
+    from shapely.geometry import mapping
+    from maris.landmask import read_land
+
+    run = run_path(data_dir, scene)
+    manifest = run / "demo.summary.json"
+    if manifest.is_file():
+        load_demo_basemap(data_dir, scene, settings)
+        return read_json(manifest)
+    if (run / "demo-land.geojson").exists():
+        raise FileExistsError("refusing to overwrite demo-land.geojson")
+    source = Path(data_dir) / "context/land.gpkg"
+    if not source.is_file():
+        return None
+    tolerance = settings["demo"]["land_simplify_degrees"]
+    if type(tolerance) not in (int, float) or not 0 <= tolerance < 1:
+        raise ValueError("demo.land_simplify_degrees must be between zero and one")
+    started = time.perf_counter()
+    signature = basemap_signature(data_dir, settings)
+    polygons = read_land(source, settings["aoi"]["bbox"])
+    features = [{"type": "Feature", "properties": {},
+                 "geometry": mapping(polygon.simplify(tolerance, preserve_topology=True))}
+                for polygon in polygons]
+    provenance = Path(data_dir) / "context/landmask.summary.json"
+    land_summary = read_json(provenance) if provenance.is_file() else {}
+    metadata = {"scene_id": scene, "acquisition_time": scene_time(scene).isoformat()}
+    collection = dict(metadata, type="FeatureCollection", features=features)
+    summary = dict(metadata, step="demo", image_layer="demo-land.geojson", signature=signature,
+                   attribution=land_summary.get("attribution", "Cached land polygons"),
+                   count=len(features), input_files=[str(source)],
+                   thresholds={"land_simplify_degrees": tolerance},
+                   runtime_seconds=round(time.perf_counter() - started, 4))
+    with tempfile.TemporaryDirectory(prefix=".demo-", dir=run) as temporary:
+        stage = Path(temporary)
+        (stage / "demo-land.geojson").write_text(json.dumps(collection) + "\n")
+        (stage / "demo.summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        os.link(stage / "demo-land.geojson", run / "demo-land.geojson")
+        try:
+            os.link(stage / "demo.summary.json", manifest)
+        except OSError:
+            (run / "demo-land.geojson").unlink()
+            raise
+    return summary
 
 
 def load_map_assets():
@@ -328,9 +415,9 @@ def _map_assets_cached():
             "css": [("leaflet", uri(css.encode(), "text/css"))]}
 
 
-def load_view(data_dir, scene):
+def load_view(data_dir, scene, settings=None, *, include_details=True):
     """All scene files needed by the thin UI, with optional layers diagnosed."""
-    settings = load_settings()
+    settings = settings or load_settings()
     loaded = load_scene(data_dir, scene, settings)
     loaded["settings"] = settings
     loaded["context"] = load_context(data_dir, settings)
@@ -345,9 +432,145 @@ def load_view(data_dir, scene):
         except (OSError, ValueError, KeyError) as error:
             loaded["warnings"].append(f"{key}: {error}")
             loaded[key] = None if key == "overlay" else []
-    loaded["details"] = {ship_id(feature): ship_details(data_dir, scene, feature)
-                         for feature in loaded["ships"]["features"]}
+    loaded["details"] = ({ship_id(feature): ship_details(data_dir, scene, feature)
+                          for feature in loaded["ships"]["features"]} if include_details else {})
     return loaded
+
+
+def demo_metrics(summary, source, key):
+    """Display recorded counts only, never infer a count from a plotted layer."""
+    counts = summary_counts(summary) if key == "categories" else summary.get(key, {})
+    if not isinstance(counts, dict):
+        counts = {"Radar detections": counts} if key == "count" and counts is not None else {}
+    return [{"label": str(label).replace("_", " "), "value": value, "source": source}
+            for label, value in counts.items()
+            if type(value) in (int, float)]
+
+
+def demo_footprint(data_dir, scene, view):
+    """Prefer the catalogue footprint; never call a processing bbox a scene footprint."""
+    catalogue = Path(data_dir) / "scenes.json"
+    if catalogue.is_file():
+        records = read_json(catalogue)
+        if isinstance(records, dict):
+            records = records.get("scenes", [])
+        records = [record for record in records
+                   if record.get("product_name", record.get("scene_id")) == scene]
+        if len(records) > 1:
+            raise ValueError("duplicate scene records in scenes.json")
+        if records and records[0].get("footprint"):
+            return {"geometry": records[0]["footprint"], "label": "Scene footprint",
+                    "source": "scenes.json"}
+    summary = view["summaries"].get("ais_lookup", {})
+    if summary.get("footprint"):
+        label = "Scene footprint" if summary.get("scene_source") == "catalogue" else "AIS analysis area"
+        return {"geometry": summary["footprint"], "label": label,
+                "source": "ais_lookup.summary.json"}
+    if view["overlay"]:
+        (south, west), (north, east) = view["overlay"]["bounds"]
+        return {"geometry": {"type": "Polygon", "coordinates": [
+            [[west, south], [east, south], [east, north], [west, north], [west, south]]]},
+            "label": "Cached radar coverage (scene footprint unavailable)", "source": "app.summary.json"}
+    return None
+
+
+def demo_alert(data_dir, scene):
+    """Use the first ranked draft, or the highest-scored cached risk ship."""
+    run = run_path(data_dir, scene)
+    path = safe_asset(run, "alerts/alerts.json")
+    if path:
+        document = read_json(path)
+        if isinstance(document, dict):
+            check_provenance(document, scene, path)
+        records = document if isinstance(document, list) else document.get("alerts", [])
+        for record in records:
+            check_provenance(record, scene, path)
+        if records:
+            record = records[0]
+            ident = str(record.get("id", record.get("ship_id", record.get("detection_id", "Candidate"))))
+            chip_name = record.get("chip")
+            chip = None
+            if chip_name:
+                chip = safe_asset(run, chip_name) or safe_asset(run, f"alerts/{chip_name}")
+            draft = safe_asset(run, "alerts/alert_1.md")
+            return {"id": ident, "fallback": False, "source": "alerts/alerts.json",
+                    "text": draft.read_text() if draft else record.get("text", record.get("draft", record.get("reasons", "Draft text unavailable"))),
+                    "text_source": "alerts/alert_1.md" if draft else "alerts/alerts.json",
+                    "chip": chip.read_bytes() if chip else None,
+                    "chip_source": str(chip.relative_to(run)) if chip else None}
+    path = safe_asset(run, "risk.geojson")
+    features = load_collection(path, scene)["features"] if path else []
+    if not features:
+        return None
+
+    def ranking(feature):
+        props = feature.get("properties") or {}
+        distance = props.get("nearest_infrastructure_distance_m")
+        return (-float(props.get("points", 0)), float(distance) if distance is not None else float("inf"), ship_id(feature))
+
+    feature = min(features, key=ranking)
+    detail = ship_details(data_dir, scene, feature)
+    return {"id": detail["id"], "fallback": True, "source": "risk.geojson",
+            "text": detail["reasons"], "text_source": "risk.geojson", "chip": detail["chip"],
+            "chip_source": "risk.geojson · chip_path" if detail["chip"] else None}
+
+
+def load_demo_view(data_dir, scene, settings=None):
+    """Read a complete five-step story; rendering never prepares or fetches anything."""
+    view = load_view(data_dir, scene, settings, include_details=False)
+    captions = view["settings"].get("demo", {}).get("captions", {})
+    if any(not isinstance(captions.get(key), str) or not captions[key].strip() for key, _ in DEMO_STEPS):
+        raise ValueError("demo.captions must contain a sentence for each demo step")
+    run = run_path(data_dir, scene)
+    summaries = view["summaries"]
+    alerts_summary = safe_asset(run, "alerts/alerts.summary.json")
+    if alerts_summary:
+        summaries["alerts"] = read_json(alerts_summary)
+        check_provenance(summaries["alerts"], scene, alerts_summary)
+    empty = {"type": "FeatureCollection", "features": []}
+    collections = {name: load_collection(run / f"{name}.geojson", scene)
+                   if (run / f"{name}.geojson").is_file() else empty
+                   for name in ("detect", "match", "risk")}
+    try:
+        view["ais"] = load_ais(data_dir, scene, collections["match"], (run / "match.geojson").is_file())
+    except (OSError, ValueError, KeyError) as error:
+        view["warnings"].append(f"ais: {error}")
+        view["ais"] = []
+    view["footprint"] = demo_footprint(data_dir, scene, view)
+    try:
+        view["land"] = load_demo_basemap(data_dir, scene, view["settings"])
+    except (OSError, ValueError, KeyError) as error:
+        view["warnings"].append(f"basemap: {error}")
+        view["land"] = None
+    metadata_source = next((f"{name}.summary.json" for name in
+                            ("fetch", "grd", "preprocess", "detect", "match", "risk", "app")
+                            if summaries.get(name, {}).get("scene_id", summaries.get(name, {}).get("product_name")) == scene), None)
+    local = scene_time(scene).astimezone(ZoneInfo(view["timezone"]))
+    platform = "Sentinel-1" + scene[2]
+    view["scene_label"] = f"{platform}, {local.strftime('%d %b %H:%M')} Sofia, Copernicus" if view["timezone"] == "Europe/Sofia" else f"{platform}, {view['local']}, Copernicus"
+    view["metadata_source"] = metadata_source
+    alert = demo_alert(data_dir, scene)
+    metrics = {
+        "scene": [],
+        "detections": demo_metrics(summaries.get("detect", {}), "detect.summary.json", "count"),
+        "ais": demo_metrics(summaries.get("match", {}), "match.summary.json", "categories"),
+        "risk": demo_metrics(summaries.get("risk", {}), "risk.summary.json", "counts_by_level"),
+        "alert": demo_metrics(summaries.get("alerts", {}), "alerts/alerts.summary.json", "counts_by_level"),
+    }
+    stages = {"scene": empty, "detections": collections["detect"],
+              "ais": collections["match"], "risk": collections["risk"], "alert": empty}
+    view["steps"] = [{"key": key, "title": title, "caption": captions[key],
+                      "ships": stages[key], "metrics": metrics[key],
+                      "ship_source": {"detections": "detect.geojson", "ais": "match.geojson", "risk": "risk.geojson"}.get(key),
+                      "radar": key in {"detections", "ais", "risk"},
+                      "show_ais": key == "ais", "infrastructure": key == "risk",
+                      "alert": alert if key == "alert" else None}
+                     for key, title in DEMO_STEPS]
+    # Missing files remain visible as missing evidence; never substitute later stages.
+    for step in view["steps"]:
+        step["available"] = ((run / step["ship_source"]).is_file() if step["ship_source"]
+                             else bool(view["footprint"]) if step["key"] == "scene" else alert is not None)
+    return view
 
 
 if __name__ == "__main__":

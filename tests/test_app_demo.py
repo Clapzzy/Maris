@@ -1,0 +1,316 @@
+"""Tiny cached runs; expected summary counts intentionally exceed map features."""
+
+import json
+from pathlib import Path
+import re
+
+import pytest
+
+from maris import app_data as data
+from test_app_data import FIXTURE, SCENE, make_radar, write_json
+
+DEMO = json.loads((Path(__file__).parent / "fixtures/app/demo.json").read_text())
+
+
+@pytest.fixture
+def demo_run(tmp_path):
+    from PIL import Image
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    folder = tmp_path / "runs" / SCENE
+    for name in ("detect", "match", "risk"):
+        features = json.loads(json.dumps(FIXTURE["ships"]))
+        if name == "risk":
+            for feature, props in zip(features, DEMO["risk_properties"]):
+                feature["properties"].update(props)
+            features.reverse()  # Ranking must use points, then distance, not file order.
+        write_json(folder / f"{name}.geojson", {
+            "type": "FeatureCollection", "scene_id": SCENE, "features": features})
+        write_json(folder / f"{name}.summary.json", dict(DEMO[f"{name}_summary"], scene_id=SCENE))
+    write_json(tmp_path / "scenes.json", [{"product_name": SCENE, "footprint": DEMO["footprint"]}])
+    write_json(folder / "alerts/alerts.json", DEMO["alerts"])
+    write_json(folder / "alerts/alerts.summary.json", dict(DEMO["alerts_summary"], scene_id=SCENE))
+    (folder / "alerts/alert_1.md").write_text(DEMO["draft"])
+    (folder / "chips").mkdir()
+    Image.new("RGB", (2, 2), "red").save(folder / "chips/ship-000001.png")
+    Image.new("RGB", (2, 2), "blue").save(folder / "alerts/chip_1.png")
+    pq.write_table(pa.Table.from_pylist(FIXTURE["ais"]), folder / "ais_at_scene.parquet")
+    make_radar(folder)
+    data.prepare_overlay(tmp_path, SCENE)
+    return tmp_path, folder
+
+
+def test_five_cached_steps_and_summary_sources(demo_run):
+    root, _ = demo_run
+    view = data.load_demo_view(root, SCENE)
+    scene, detections, ais, risk, alert = view["steps"]
+    assert [step["key"] for step in view["steps"]] == ["scene", "detections", "ais", "risk", "alert"]
+    assert all(step["available"] for step in view["steps"])
+    assert view["scene_label"] == "Sentinel-1A, 27 Nov 14:00 Sofia, Copernicus"
+    assert view["metadata_source"] == "detect.summary.json"
+    assert view["footprint"] == {"geometry": DEMO["footprint"], "label": "Scene footprint", "source": "scenes.json"}
+    assert scene["ships"]["features"] == []
+    assert detections["ship_source"] == "detect.geojson" and detections["radar"]
+    assert detections["metrics"] == [{"label": "Radar detections", "value": 31, "source": "detect.summary.json"}]
+    assert ais["show_ais"] and ais["ship_source"] == "match.geojson"
+    assert ais["metrics"] == [{"label": "matched", "value": 9, "source": "match.summary.json"},
+                               {"label": "dark", "value": 7, "source": "match.summary.json"}]
+    assert risk["infrastructure"] and risk["ship_source"] == "risk.geojson"
+    assert [metric["value"] for metric in risk["metrics"]] == [4, 8, 2]
+    assert alert["alert"]["id"] == "ship-000002"
+    assert alert["alert"]["text"] == DEMO["draft"]
+    assert alert["alert"]["chip"].startswith(b"\x89PNG")
+    assert not alert["alert"]["fallback"]
+    assert {metric["source"] for metric in alert["metrics"]} == {"alerts/alerts.summary.json"}
+
+
+def test_captions_are_editable_and_missing_evidence_is_honest(demo_run):
+    root, folder = demo_run
+    settings = data.load_settings()
+    settings["demo"]["captions"] = {key: f"Judge sentence for {key}." for key, _ in data.DEMO_STEPS}
+    view = data.load_demo_view(root, SCENE, settings)
+    assert [step["caption"] for step in view["steps"]] == list(settings["demo"]["captions"].values())
+    (folder / "detect.summary.json").unlink()
+    (folder / "detect.geojson").unlink()
+    step = data.load_demo_view(root, SCENE)["steps"][1]
+    assert step["metrics"] == [] and step["ships"]["features"] == [] and not step["available"]
+    del settings["demo"]["captions"]["risk"]
+    with pytest.raises(ValueError, match="demo.captions"):
+        data.load_demo_view(root, SCENE, settings)
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_missing_or_empty_alerts_fall_back_to_top_risk_reasons(demo_run, empty):
+    root, folder = demo_run
+    if empty:
+        write_json(folder / "alerts/alerts.json", [])
+    else:
+        (folder / "alerts/alerts.json").unlink()
+    alert = data.load_demo_view(root, SCENE)["steps"][4]["alert"]
+    assert alert["fallback"] and alert["id"] == "ship-000001"
+    assert alert["source"] == "risk.geojson"
+    assert alert["text"] == FIXTURE["ships"][0]["properties"]["reasons"]
+    assert alert["chip"] == (folder / "chips/ship-000001.png").read_bytes()
+    (folder / "risk.geojson").unlink()
+    step = data.load_demo_view(root, SCENE)["steps"][4]
+    assert step["alert"] is None and not step["available"]
+
+
+def test_processing_coverage_is_not_mislabelled_as_scene_footprint(demo_run):
+    root, folder = demo_run
+    (root / "scenes.json").unlink()
+    assert "Cached radar coverage" in data.load_demo_view(root, SCENE)["footprint"]["label"]
+    write_json(folder / "ais_lookup.summary.json", {"scene_id": SCENE, "scene_source": "explicit_bbox",
+                                                  "footprint": DEMO["footprint"]})
+    assert data.load_demo_view(root, SCENE)["footprint"]["label"] == "AIS analysis area"
+    write_json(folder / "ais_lookup.summary.json", {"scene_id": SCENE, "scene_source": "catalogue",
+                                                  "footprint": DEMO["footprint"]})
+    assert data.load_demo_view(root, SCENE)["footprint"]["label"] == "Scene footprint"
+
+
+def test_alert_provenance_and_local_chip_paths(demo_run):
+    root, folder = demo_run
+    write_json(folder / "alerts/alerts.json", [dict(DEMO["alerts"][0], scene_id=FIXTURE["fallback_scene"])])
+    with pytest.raises(ValueError, match="provenance"):
+        data.load_demo_view(root, SCENE)
+    write_json(folder / "alerts/alerts.json", [dict(DEMO["alerts"][0], chip="../../outside.png")])
+    (root / "outside.png").write_bytes(b"not a chip")
+    assert data.load_demo_view(root, SCENE)["steps"][4]["alert"]["chip"] is None
+    write_json(folder / "alerts/alerts.summary.json", {"scene_id": FIXTURE["fallback_scene"]})
+    with pytest.raises(ValueError, match="provenance"):
+        data.load_demo_view(root, SCENE)
+
+
+def test_demo_map_layers_colours_and_offline_assets(demo_run):
+    import app
+    import folium
+
+    root, _ = demo_run
+    view = data.load_demo_view(root, SCENE)
+    charts = [app.build_demo_map(view, step) for step in view["steps"][:4]]
+    for chart in charts:
+        assert all(url.startswith("data:") for _, url in chart.default_js + chart.default_css)
+        assert not any(isinstance(child, folium.TileLayer) for child in chart._children.values())
+        chart.get_root().render()
+    assert any(isinstance(child, folium.GeoJson) for child in charts[0]._children.values())
+    assert not any(isinstance(child, folium.CircleMarker) for child in charts[0]._children.values())
+    assert any(isinstance(child, folium.raster_layers.ImageOverlay) for child in charts[1]._children.values())
+    markers = lambda chart: [child for child in chart._children.values() if isinstance(child, folium.CircleMarker)]
+    assert len(markers(charts[1])) == 3
+    ais_markers = markers(charts[2])
+    assert len(ais_markers) == 5 and ais_markers[-1].options["fill"] is False
+    assert [marker.options["color"] for marker in ais_markers[:3]] == ["#d62728", "#2ca02c", "#17becf"]
+    assert {marker.options["color"] for marker in markers(charts[3])} == {"red", "orange", "green"}
+    assert "[placeholder]" in charts[3].get_root().render()
+
+
+def test_guided_headless_next_back_and_summary_hovers(demo_run, monkeypatch):
+    import sys
+    from streamlit.testing.v1 import AppTest
+
+    root, _ = demo_run
+    monkeypatch.setenv("MARIS_DATA", str(root))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", SCENE])
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    assert not app.exception and not app.error
+    assert app.selectbox[0].value == SCENE
+    assert app.subheader[0].value == "1 / 5 · The radar scene"
+    assert app.button[0].disabled and not app.button[1].disabled
+    assert any('title="detect.summary.json"' in element.value for element in app.markdown)
+    for index, title in enumerate(["Radar detections", "Compare with AIS", "Infrastructure and risk", "Draft for review"], 1):
+        app.button[1].click().run(timeout=20)
+        assert not app.exception and not app.error
+        assert app.subheader[0].value == f"{index + 1} / 5 · {title}"
+        assert app.caption[0].value == data.load_settings()["demo"]["captions"][data.DEMO_STEPS[index][0]]
+        sources = {"detect.summary.json", "match.summary.json", "risk.summary.json", "alerts/alerts.summary.json"}
+        assert all(metric.proto.help in sources for metric in app.metric)
+        if index == 1:
+            assert app.metric[0].value == "31"
+        if index == 2:
+            assert [(metric.label, metric.value) for metric in app.metric] == [("matched", "9"), ("dark", "7")]
+    assert app.button[1].disabled and not app.button[0].disabled
+    assert any(DEMO["draft"] in element.value for element in app.markdown)
+    assert any('title="alerts/chip_1.png"' in element.value for element in app.markdown)
+    app.button[0].click().run(timeout=20)
+    assert app.subheader[0].value == "4 / 5 · Infrastructure and risk"
+
+
+def test_demo_scene_flag_selection_and_scene_change_reset(demo_run, monkeypatch):
+    import sys
+    from streamlit.testing.v1 import AppTest
+
+    root, _ = demo_run
+    fallback = FIXTURE["fallback_scene"]
+    write_json(root / "runs" / fallback / "detect.geojson", {"type": "FeatureCollection", "features": []})
+    monkeypatch.setenv("MARIS_DATA", str(root))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", fallback])
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    assert not app.exception and not app.error
+    assert app.selectbox[0].value == fallback
+    app.button[1].click().run(timeout=20)
+    assert app.subheader[0].value.startswith("2 / 5")
+    app.selectbox[0].select(SCENE).run(timeout=20)
+    assert app.subheader[0].value.startswith("1 / 5")
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", "absent"])
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    assert not app.exception
+    assert "Requested scene has no cached run" in app.error[0].value
+
+
+def test_scene_option_does_not_change_normal_replay():
+    assert not data.demo_options(["--scene", SCENE]).demo
+    assert data.demo_options(["--demo"]).scene is None
+
+
+def make_land(root):
+    import numpy as np
+    import pyogrio.raw
+    from shapely.geometry import shape
+
+    (root / "context").mkdir(exist_ok=True)
+    polygon = shape(DEMO["land"])
+    pyogrio.raw.write(str(root / "context/land.gpkg"), np.array([polygon.wkb], dtype=object),
+                      [], [], driver="GPKG", layer="land", geometry_type="Polygon", crs="EPSG:4326")
+    write_json(root / "context/landmask.summary.json", {"attribution": "Fixture land"})
+
+
+def test_prepare_cli_basemap_cache_and_no_overwrite(demo_run, monkeypatch, capsys):
+    root, folder = demo_run
+    make_land(root)
+    monkeypatch.setenv("MARIS_DATA", str(root))
+    data.main(["--prepare", "--scene", SCENE])
+    summary = json.loads(capsys.readouterr().out)["basemap"]
+    assert summary["count"] == 1
+    assert summary["scene_id"] == SCENE
+    assert summary["input_files"] == [str(root / "context/land.gpkg")]
+    assert summary["thresholds"] == {"land_simplify_degrees": 0.002}
+    land = data.load_demo_view(root, SCENE)["land"]
+    assert land["attribution"] == "Fixture land"
+    # Expected polygon is the hand-drawn fixture rectangle, allowing ring rotation.
+    from shapely.geometry import shape
+    assert shape(land["collection"]["features"][0]["geometry"]).equals(shape(DEMO["land"]))
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir() if p.is_file()}
+    data.main(["--prepare", "--scene", SCENE])
+    assert json.loads(capsys.readouterr().out)["basemap"] == summary
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir() if p.is_file()} == before
+    (root / "context/land.gpkg").touch()
+    with pytest.raises(ValueError, match="stale"):
+        data.prepare_demo_basemap(root, SCENE, data.load_settings())
+    assert any("stale" in warning for warning in data.load_demo_view(root, SCENE)["warnings"])
+    (folder / "demo.summary.json").unlink()
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        data.prepare_demo_basemap(root, SCENE, data.load_settings())
+
+
+def test_entire_headless_demo_offline_read_only_and_no_remote_assets(demo_run, monkeypatch):
+    import base64
+    from html.parser import HTMLParser
+    import socket
+    import sys
+    import app as ui
+    import pyogrio.raw
+    import rasterio
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    from maris import landmask
+
+    root, _ = demo_run
+    make_land(root)
+    data.prepare_demo_basemap(root, SCENE, data.load_settings())
+    monkeypatch.setenv("MARIS_DATA", str(root))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo", "--scene", SCENE])
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Demo must use local precomputed files only")
+
+    for target, name in ((socket, "create_connection"), (socket, "getaddrinfo"),
+                         (socket.socket, "connect"), (socket.socket, "connect_ex"),
+                         (rasterio, "open"), (pyogrio.raw, "read"), (landmask, "read_land"),
+                         (data, "prepare_overlay"), (data, "prepare_demo_basemap")):
+        monkeypatch.setattr(target, name, forbidden)
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert st.get_option("browser.gatherUsageStats") is False
+
+    class ActiveAssets(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag in {"script", "img", "iframe", "link"}:
+                for attribute in ("src", "href"):
+                    if attribute in attributes:
+                        assert attributes[attribute].startswith("data:"), (tag, attributes[attribute])
+
+    parser = ActiveAssets()
+    view = data.load_demo_view(root, SCENE)
+    for step in view["steps"][:4]:
+        chart = ui.build_demo_map(view, step)
+        parser.feed(chart.get_root().render())
+    for _, uri in view["assets"]["css"]:
+        css = base64.b64decode(uri.split(",", 1)[1]).decode()
+        assert "@import" not in css
+        assert not re.search(r"url\(\s*[\"']?(?:https?:)?//", css)
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    for index in range(5):
+        assert not app.exception and not app.error
+        assert app.subheader[0].value.startswith(f"{index + 1} / 5")
+        for element in app.markdown:
+            parser.feed(element.value)
+        if index < 4:
+            app.button[1].click().run(timeout=20)
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_alert_text_cannot_load_external_images(demo_run, monkeypatch):
+    import sys
+    from streamlit.testing.v1 import AppTest
+
+    root, folder = demo_run
+    (folder / "alerts/alert_1.md").write_text('<img src="https://example.invalid/tracker.png">')
+    monkeypatch.setenv("MARIS_DATA", str(root))
+    monkeypatch.setattr(sys, "argv", ["app.py", "--demo"])
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    for _ in range(4):
+        app.button[1].click().run(timeout=20)
+    assert not app.exception and not app.error
+    assert any("&lt;img" in element.value for element in app.markdown)
+    assert not any('<img src="https:' in element.value for element in app.markdown)

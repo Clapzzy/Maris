@@ -1,0 +1,16 @@
+{
+  "footprint": {"type": "Polygon", "coordinates": [[[28, 43], [29, 43], [29, 44], [28, 44], [28, 43]]]},
+  "land": {"type": "Polygon", "coordinates": [[[27.5, 43], [28, 43], [28, 44], [27.5, 44], [27.5, 43]]]},
+  "detect_summary": {"count": 31},
+  "match_summary": {"counts": {"matched": 9, "dark": 7}},
+  "risk_summary": {"counts_by_level": {"high": 4, "medium": 8, "low": 2}},
+  "alerts_summary": {"counts_by_level": {"high": 4, "medium": 8}},
+  "risk_properties": [
+    {"points": 6, "nearest_infrastructure_distance_m": 1400},
+    {"points": 0, "nearest_infrastructure_distance_m": 100},
+    {"points": 6, "nearest_infrastructure_distance_m": 2000}
+  ],
+  "alerts": [{"id": "ship-000002", "level": "high", "points": 8,
+    "reasons": "Candidate for review: cached reasons.", "chip": "chip_1.png"}],
+  "draft": "Candidate for review: compare this radar return with patrol observations."
+}

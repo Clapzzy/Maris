@@ -119,6 +119,15 @@ scenes:
   ais_padding_minutes: 30
   display_timezone: Europe/Sofia
 
+demo:
+  land_simplify_degrees: 0.002  # Display only; never used by detection or risk.
+  captions:
+    scene: "A Copernicus radar pass gives the analyst a dated view of the Black Sea, even through cloud and darkness."
+    detections: "Each marked radar return is a vessel candidate that can be checked against the original image."
+    ais: "Comparing radar with received AIS separates matched vessels from candidates with no matching broadcast."
+    risk: "Proximity to cables and pipelines helps the analyst decide which vessel needs attention first."
+    alert: "The evidence becomes a draft for human review, with the radar chip and reasons kept alongside it."
+
 ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000
