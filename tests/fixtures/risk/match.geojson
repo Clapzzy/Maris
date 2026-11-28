@@ -24,7 +24,8 @@
         "nearest_ais_distance_m": 18616.679078255795,
         "category": "dark",
         "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
-        "acquisition_time": "2026-11-27T12:00:00+00:00"
+        "acquisition_time": "2026-11-27T12:00:00+00:00",
+        "ais_coverage_reports": 20
       }
     },
     {

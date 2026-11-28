@@ -205,12 +205,14 @@ shiptype:
 risk:
   points:
     dark: 3
+    no_ais_coverage: 0
     zone_dark: 1
     suspected_spoofing: 3
     infrastructure_near: 3
     infrastructure_outer: 1
     slow_near_cable: 2
     ais_gap: 2
+    loiter_near_infrastructure: 2
     offshore_neighbour: 2
     long_ship: 1
   thresholds:
@@ -283,6 +285,7 @@ demo:
     high: '#a34d2c'
     matched: '#302d28'
     dark: '#a34d2c'
+    no_ais_coverage: '#827c72'
     suspected_spoofing: '#a34d2c'
     unmatched_radar: '#827c72'
     ais_only: '#a8a196'
@@ -331,6 +334,8 @@ labelkit:
   overview_factors: [2, 4, 8, 16]
 
 match:
+  min_coverage_reports: 20
+  coverage_radius_m: 20000
   max_distance_m: 2000
   port_radius_m: 1000
   small_length_m: 25
@@ -343,6 +348,7 @@ match:
   colours:
     matched: '#2ca02c'
     dark: '#d62728'
+    no_ais_coverage: '#808080'
     ais_only_small: '#17becf'
     suspected_spoofing: '#9467bd'
     ais_only: '#ff7f0e'
@@ -433,3 +439,12 @@ classify:
   source_url: https://opensar.sjtu.edu.cn/openSAR/OpenSARShip_1.zip
   source_bytes: 915975292
   download_timeout_seconds: 120
+
+# Local received AIS only; a missing interval is not proof of deliberate silence.
+aisgaps:
+  min_gap_hours: 2
+  offshore_distance_m: 5000
+  min_loiter_hours: 2
+  loiter_speed_knots: 2
+  loiter_distance_m: 10000
+  max_loiter_report_gap_minutes: 30

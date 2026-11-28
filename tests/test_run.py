@@ -14,7 +14,7 @@ from maris import run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "run"
 SCENE = "S1D_IW_GRDH_1SDV_20261129T041200_20261129T041225_005626_00ACA7_0FF7"
-NAMES = ["grd", "preprocess", "detect", "ais_lookup", "match", "risk", "alerts", "app"]
+NAMES = ["grd", "preprocess", "detect", "ais_lookup", "match", "aisgaps", "risk", "alerts", "app"]
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_commands():
     commands = [run.step_command(step, SCENE, Path("config.yaml"), "other") for step in run.STEPS]
     assert [command[2] for command in commands] == [
         "maris.grd", "maris.preprocess", "maris.detect", "maris.ais_lookup",
-        "maris.match", "maris.risk", "maris.alerts", "maris.app_data"]
+        "maris.match", "maris.aisgaps", "maris.risk", "maris.alerts", "maris.app_data"]
     assert commands[0][-1] == "--delete-raw"
     assert commands[2][-2:] == ["--method", "other"]
     assert commands[-2][-2:] == ["--min-level", "MEDIUM"]
@@ -492,3 +492,28 @@ def test_invalid_alerts_min_level(tmp_path):
     path.write_text(yaml.safe_dump(config))
     with pytest.raises(ValueError, match="run.alerts_min_level"):
         run.load_settings(path)
+
+
+def test_aisgaps_precedes_risk_is_resumable_and_force_preserves_history(fake, monkeypatch):
+    assert NAMES.index("aisgaps") + 1 == NAMES.index("risk")
+    assert run.run_scene(SCENE, fake) == 0
+    directory = fake / "runs" / SCENE
+    previous = (directory / "aisgaps.summary.json").read_bytes()
+    (directory / "aisgaps.geojson").write_text("old scene-bounded history")
+    assert run.run_scene(SCENE, fake) == 0
+    assert all(record["status"] == "skipped" for record in summary(fake)["steps"])
+    assert run.run_scene(SCENE, fake, force="aisgaps") == 0
+    assert [call["step"] for call in calls(fake)][len(NAMES):] == NAMES[NAMES.index("aisgaps"):]
+    assert next(directory.glob("aisgaps.summary.json.prev.*")).read_bytes() == previous
+    assert next(directory.glob("aisgaps.geojson.prev.*")).read_text() == "old scene-bounded history"
+    assert not list(directory.glob("match.summary.json.prev.*"))
+    monkeypatch.setenv("FAKE_FAIL", "aisgaps")
+    assert run.run_scene(SCENE, fake, force="aisgaps") == 1
+    assert summary(fake)["failed_step"] == "aisgaps"
+    assert summary(fake)["steps"][-1]["step"] == "aisgaps"
+
+
+def test_counts_expose_unverified_reception_category():
+    assert run.key_counts(run.Step("match", ()), {"counts_by_category": {
+        "matched": 4, "dark": 0, "no_ais_coverage": 101}}) == {
+        "matched": 4, "dark": 0, "no_ais_coverage": 101}

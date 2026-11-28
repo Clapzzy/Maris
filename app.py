@@ -42,7 +42,7 @@ def detail_html(detail):
     reasons = app_data.display_measurements(detail["reasons"])
     if isinstance(reasons, list):
         reasons = "; ".join(map(str, reasons))
-    html = (f"<b>{text(detail['id'])}</b><br>Category: {text(detail['category'])}"
+    html = (f"<b>{text(detail['id'])}</b><br>Category: {text('Unverified (no AIS coverage)' if detail['category'] == 'no_ais_coverage' else detail['category'])}"
             f"<br>MMSI: {text(detail['mmsi'])}<br>Length: {text(length)}"
             f"<p>{text(reasons)}</p>")
     html += (f'<img alt="Radar chip" width="160" src="{image_uri(detail["chip"])}">'
@@ -144,7 +144,8 @@ def build_demo_map(view, step):
         category = props.get("category", "vessel candidate")
         color = (palette.get(str(props.get("level", "")).lower(), palette["muted"]) if step["key"] == "risk" else
                  palette.get(category, palette["ink"]) if step["key"] == "ais" else palette["ink"])
-        tooltip = f"{category} · {step['ship_source']}"
+        label = "Unverified (no AIS coverage)" if category == "no_ais_coverage" else category
+        tooltip = f"{label} · {step['ship_source']}"
         folium.CircleMarker([lat, lon], radius=7, color=color, fill=True, fill_opacity=0.9,
                             tooltip=escape(tooltip)).add_to(chart)
     if step["show_ais"]:
@@ -311,7 +312,7 @@ def main(argv=None):
     if counts:
         columns = st.columns(len(counts))
         for column, (category, count) in zip(columns, counts.items()):
-            column.metric(category.replace("_", " "), count)
+            column.metric("Unverified (no AIS coverage)" if category == "no_ais_coverage" else category.replace("_", " "), count)
         st.caption("Category counts: match.summary.json")
     else:
         st.info("Category counts unavailable: no category counts in match.summary.json.")

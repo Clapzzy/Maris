@@ -51,7 +51,11 @@ def upstream_match(name, radar_length=None):
     inputs = json.loads((FIXTURE / "upstream_match.json").read_text())[name]
     if radar_length is not None:
         inputs["radar"][0]["properties"]["length_m"] = radar_length
-    features = match_features(settings=load_settings(), **inputs)
+    # These risk fixtures explicitly model received AIS near the radar.
+    reception = [dict(mmsi=1, lon=f["geometry"]["coordinates"][0],
+                      lat=f["geometry"]["coordinates"][1])
+                 for f in inputs["radar"] for _ in range(20)]
+    features = match_features(settings=load_settings(), coverage_reports=reception, **inputs)
     for feature in features:
         feature["properties"].update(scene_id=SCENE, acquisition_time=ACQUISITION.isoformat())
     return features
@@ -392,7 +396,7 @@ def test_cli_outputs_cached_evidence_and_preserves_inputs(scene_files):
     assert summary["context"]["pipelines"]["approximate_count"] == 1
     assert summary["context"]["zones"]["placeholder_count"] == 1
     assert summary["evidence"] == {"offshore_available": True, "gap_files": 1,
-        "gap_events": 2, "gap_events_without_mmsi": 1, "ships_without_ais_speed": 1}
+        "gap_events": 2, "loiter_events": 0, "gap_events_without_mmsi": 1, "ships_without_ais_speed": 1}
     assert set(summary["input_files"]) == {str(path) for path in before if path != config_path}
     assert summary["output_files"] == list(risk.OUTPUTS)
     original = json.loads((FIXTURE / "match.geojson").read_text())
@@ -608,4 +612,50 @@ def test_cli_rejects_non_product_scene(scene_files, monkeypatch, capsys):
         risk.main(["--scene", "../../example"])
     assert error.value.code == 1
     assert "official Sentinel-1 product" in capsys.readouterr().err
+    assert_no_outputs(run)
+
+
+def test_ownlog_export_is_discovered_and_loiter_is_not_an_ais_gap(scene_files):
+    data, run, config_path = scene_files
+    directory = data / "gfw"
+    directory.mkdir()
+    event = gap(start="2026-11-27T08:00:00Z", end="2026-11-27T10:00:00Z",
+                kind="loiter", source="own AIS log", infrastructure_kind="pipeline", loiter_hours=2)
+    (directory / "gaps_ownlog.geojson").write_text(json.dumps(
+        dict(type="FeatureCollection", features=[event, event])))
+    summary = risk.risk(SCENE, data, config_path)
+    output = json.loads((run / "risk.geojson").read_text())
+    props = output["features"][1]["properties"]
+    assert props["points"] == 6  # Spoof 3 + length 1 + historical loiter once 2.
+    assert "loiter_near_infrastructure" in [t["rule"] for t in props["risk_terms"]]
+    assert "ais_gap" not in [t["rule"] for t in props["risk_terms"]]
+    assert summary["evidence"]["gap_events"] == 0
+    assert summary["evidence"]["loiter_events"] == 2
+
+
+def test_scene_history_overrides_full_log_export_for_replay(scene_files):
+    data, run, config_path = scene_files
+    directory = data / "gfw"
+    directory.mkdir()
+    event = gap(start="2026-11-27T08:00:00Z", end="2026-11-27T10:00:00Z",
+                kind="gap", source="own AIS log", gap_hours=2)
+    (directory / "gaps_ownlog.geojson").write_text(json.dumps(
+        dict(type="FeatureCollection", features=[event])))
+    metadata = risk.scene_metadata(SCENE)
+    (run / "aisgaps.geojson").write_text(json.dumps(dict(type="FeatureCollection", **metadata,
+        until=metadata["acquisition_time"], features=[])))
+    summary = risk.risk(SCENE, data, config_path)
+    output = json.loads((run / "risk.geojson").read_text())
+    assert output["features"][1]["properties"]["points"] == 4
+    assert summary["evidence"]["gap_events"] == 0
+    assert str(run / "aisgaps.geojson") in summary["input_files"]
+
+
+def test_scene_history_rejects_future_cutoff_before_publishing(scene_files):
+    data, run, config_path = scene_files
+    metadata = risk.scene_metadata(SCENE)
+    (run / "aisgaps.geojson").write_text(json.dumps(dict(type="FeatureCollection", **metadata,
+        until="2026-11-27T12:00:01+00:00", features=[])))
+    with pytest.raises(ValueError, match="after scene acquisition"):
+        risk.risk(SCENE, data, config_path)
     assert_no_outputs(run)

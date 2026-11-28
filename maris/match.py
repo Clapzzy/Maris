@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import time
@@ -27,7 +29,8 @@ from maris.scene_id import data_root
 ROOT = Path(__file__).resolve().parents[1]
 EARTH_RADIUS_M = 6371008.8  # Mean Earth radius; spherical great-circle distances.
 CATEGORIES = ("matched", "dark", "ais_only_small", "suspected_spoofing",
-              "ais_only", "ignored", "port", "unmatched_radar", "not_observable")
+              "ais_only", "ignored", "port", "unmatched_radar", "not_observable",
+              "no_ais_coverage")
 OUTPUTS = ("match.geojson", "match.png", "match.summary.json")
 
 
@@ -36,10 +39,12 @@ def load_settings(path=ROOT / "config.yaml"):
         settings = yaml.safe_load(source)["match"]
     for key in ("max_distance_m", "port_radius_m", "small_length_m", "spoof_min_length_m",
                 "spoof_radius_m", "quicklook_width_inches", "quicklook_height_inches",
-                "quicklook_dpi", "marker_size"):
+                "quicklook_dpi", "marker_size", "coverage_radius_m"):
         value = settings[key]
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"invalid match.{key}")
+    if type(settings["min_coverage_reports"]) is not int or settings["min_coverage_reports"] < 0:
+        raise ValueError("invalid match.min_coverage_reports")
     if settings["small_length_m"] >= settings["spoof_min_length_m"]:
         raise ValueError("match.small_length_m must be below spoof_min_length_m")
     from matplotlib.colors import is_color_like
@@ -114,7 +119,8 @@ def ais_observability(path, ais, metadata):
     return observable
 
 
-def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=None):
+def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=None,
+                   coverage_reports=None):
     """Maximise in-gate pairs, then minimise their total great-circle distance.
 
     Pairing precedes context classification. Only unpaired detections can be
@@ -148,6 +154,15 @@ def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=Non
     excluded_ais = [row for row, visible in zip(ais, ais_observable) if not visible]
     ais = [row for row, visible in zip(ais, ais_observable) if visible]
     ais_positions = [position for position, visible in zip(ais_positions, ais_observable) if visible]
+    # Direct callers can supply raw reports (including repeated MMSIs). Without
+    # them only the explicitly supplied observable rows demonstrate reception.
+    reception = ais if coverage_reports is None else coverage_reports
+    coverage_counts = np.zeros(len(radar), dtype=int)
+    # Bound memory even for dense scene windows; never build radar x all reports.
+    for offset in range(0, len(reception), 1000):
+        positions = [coordinates([r["lon"], r["lat"]]) for r in reception[offset:offset + 1000]]
+        coverage_counts += np.count_nonzero(
+            distance_matrix(radar_positions, positions) <= settings["coverage_radius_m"], axis=1)
     distances = distance_matrix(radar_positions, ais_positions)
     gate = settings["max_distance_m"]
     # One infeasible edge costs more than every feasible edge combined.
@@ -166,7 +181,8 @@ def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=Non
     features = []
     for i, feature in enumerate(radar):
         properties = dict(feature["properties"], detection_id=radar_ids[i], source="radar",
-                          mmsi=None, distance_m=None)
+                          mmsi=None, distance_m=None,
+                          ais_coverage_reports=int(coverage_counts[i]))
         if ais:
             nearest = int(np.argmin(distances[i]))
             properties.update(nearest_ais_mmsi=ais[nearest]["mmsi"],
@@ -191,7 +207,9 @@ def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=Non
             elif ais and float(np.min(distances[i])) <= settings["max_distance_m"]:
                 properties["category"] = "unmatched_radar"
             else:
-                properties["category"] = "dark"
+                properties["category"] = (
+                    "dark" if len(reception) >= settings["min_coverage_reports"]
+                    and coverage_counts[i] > 0 else "no_ais_coverage")
         features.append(dict(type="Feature", id=radar_ids[i], geometry=feature["geometry"],
                              properties=properties))
     for j, row in enumerate(ais):
@@ -295,6 +313,37 @@ def read_context(data):
     return layers, details, paths
 
 
+def reception_coverage(data, metadata, config_path):
+    """Raw reports inside the unbuffered footprint, not projected ship positions."""
+    from maris.ais_lookup import resolve_scene
+    from shapely.geometry import Point, shape
+    from shapely.prepared import prep
+
+    archive = data / "ais" / "ais.sqlite"
+    config = yaml.safe_load(Path(config_path).read_text())
+    target = utc_time(metadata["acquisition_time_utc"])
+    padding = timedelta(minutes=config["ais_lookup"]["window_minutes"])
+    low, high = target - padding, target + padding
+    inputs, reports = [], []
+    provenance = "unavailable (no AIS archive)"
+    if archive.is_file():
+        _, footprint, provenance = resolve_scene(data / "scenes.json", metadata["scene_id"],
+                                                 input_files=inputs)
+        polygon = prep(shape(footprint))
+        with closing(sqlite3.connect(archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT mmsi, timestamp_utc, lon, lat FROM positions "
+                              "WHERE timestamp_utc >= ? AND timestamp_utc < ?",
+                              ((low - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%S"),
+                               (high + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%S")))
+            for mmsi, stamp, lon, lat in rows:
+                if low <= utc_time(stamp) <= high and polygon.covers(Point(lon, lat)):
+                    reports.append(dict(mmsi=mmsi, lon=lon, lat=lat))
+        inputs.append(str(archive))
+    return reports, dict(reports=len(reports), distinct_mmsis=len({r["mmsi"] for r in reports}),
+                         window_start_utc=low.isoformat(), window_end_utc=high.isoformat(),
+                         archive_present=archive.is_file(), footprint_source=provenance), inputs
+
+
 def write_quicklook(path, features, metadata, settings, context):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -352,9 +401,13 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
             raise FileExistsError(f"refusing to overwrite {run / name}")
     radar, ais, metadata = read_inputs(run, metadata)
     ais_observable = ais_observability(run / "mask.tif", ais, metadata)
+    reception, coverage, coverage_paths = reception_coverage(data, metadata, config_path)
     layers, context, context_paths = read_context(data)
     features = match_features(radar, ais, settings, ports=layers["ports"], ignore=layers["ignore"],
-                              ais_observable=ais_observable)
+                              ais_observable=ais_observable, coverage_reports=reception)
+    coverage["reports_by_detection"] = {
+        f["id"]: f["properties"]["ais_coverage_reports"] for f in features
+        if f["properties"]["source"] == "radar"}
     for feature in features:
         feature["properties"].update(metadata)
     counts = {category: sum(feature["properties"]["category"] == category for feature in features)
@@ -364,10 +417,10 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
                    ais_only_small_unknown_length_count=sum(
                        item["properties"]["category"] == "ais_only_small"
                        and item["properties"]["length_unknown"] for item in features),
-                   thresholds=settings, context=context,
+                   thresholds=settings, context=context, coverage=coverage,
                    input_files=[str(run / "detect.geojson"), str(run / "ais_at_scene.parquet"),
                                 str(run / "mask.tif")]
-                               + [str(path) for path in context_paths],
+                               + [str(path) for path in context_paths] + coverage_paths,
                    config_file=str(Path(config_path).resolve()), output_files=list(OUTPUTS),
                    pairing="Hungarian minimum total great-circle distance, then reject above max_distance_m",
                    distance_model=dict(name="spherical haversine", earth_radius_m=EARTH_RADIUS_M),
@@ -376,7 +429,7 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
                    context_rule="Only unpaired radar: ignore before port; matched ships keep their pairing.",
                    spoofing_rule="Observable AIS only, length strictly above threshold; nearest of all unpaired radar within radius.",
                    time_rule="Detection start/end agree with product name; AIS target lies in acquisition interval.",
-                   interpretation="Received AIS coverage is incomplete; dark and suspected spoofing are heuristic labels, not proof.")
+                   interpretation="Dark means no matching AIS where AIS was received; scene report threshold and local reception required. Heuristic, not proof.")
     with tempfile.TemporaryDirectory(prefix=".match-", dir=run) as temporary:
         stage = Path(temporary)
         (stage / "match.geojson").write_text(json.dumps(
@@ -396,7 +449,7 @@ def main(argv=None):
     try:
         summary = match_scene(args.scene, data_root(), args.config)
         print(json.dumps(summary, allow_nan=False))
-    except (ValueError, OSError, KeyError, TypeError, pa.ArrowException,
+    except (ValueError, OSError, KeyError, TypeError, sqlite3.Error, pa.ArrowException,
             rasterio.errors.RasterioError) as error:
         parser.exit(1, f"match: {error}\n")
 

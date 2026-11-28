@@ -24,9 +24,9 @@ from maris.shiptype import with_type_text
 
 ROOT = Path(__file__).resolve().parents[1]
 GEOD = Geod(ellps="WGS84")
-POINT_KEYS = ("dark", "zone_dark", "suspected_spoofing", "infrastructure_near",
+POINT_KEYS = ("no_ais_coverage", "dark", "zone_dark", "suspected_spoofing", "infrastructure_near",
               "infrastructure_outer", "slow_near_cable", "ais_gap",
-              "offshore_neighbour", "long_ship")
+              "offshore_neighbour", "long_ship", "loiter_near_infrastructure")
 THRESHOLD_KEYS = ("infrastructure_near_m", "infrastructure_outer_m", "slow_speed_knots",
                   "slow_cable_distance_m", "gap_lookback_days", "neighbour_distance_m",
                   "offshore_distance_m", "long_ship_m")
@@ -103,7 +103,7 @@ def metric_distance(project, geometry):
     return Point(0, 0).distance(transform(project, geometry))
 
 
-def gap_mmsis(features, acquisition, lookback_days):
+def gap_mmsis(features, acquisition, lookback_days, kind="gap"):
     """A known MMSI and a gap interval overlapping the previous seven days.
 
     Future starts never count. A null end means an ongoing event;
@@ -114,10 +114,16 @@ def gap_mmsis(features, acquisition, lookback_days):
     result = set()
     for feature in features:
         props = feature["properties"]
+        if (props.get("kind") == "loiter") != (kind == "loiter"):
+            continue
         start = utc_time(props["start"])
         end = utc_time(props["end"]) if props["end"] is not None else None
         if end is not None and end < start:
             raise ValueError("gap end precedes start")
+        # A completed own-log event is known only once its closing report was
+        # received. Global exports may contain later data than this replay.
+        if props.get("source") == "own AIS log" and (end is None or end > acquisition):
+            continue
         if (props.get("mmsi") is not None and start <= acquisition
                 and (end is None or end >= cutoff)):
             result.add(str(props["mmsi"]))
@@ -134,6 +140,10 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
     points, limits = settings["points"], settings["thresholds"]
     segment = settings["line_segment_degrees"]
     gap_ids = gap_mmsis(gaps, acquisition, limits["gap_lookback_days"])
+    loiter_ids = gap_mmsis(gaps, acquisition, limits["gap_lookback_days"], kind="loiter")
+    cable_loiter_ids = gap_mmsis(
+        [f for f in gaps if f["properties"].get("infrastructure_kind") == "cable"],
+        acquisition, limits["gap_lookback_days"], kind="loiter")
     features = [feature for feature in features
                 if feature["properties"].get("category") not in {"ignored", "not_observable"}]
     ships = []
@@ -144,7 +154,7 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
             raise ValueError("match ships must be finite WGS84 points")
         if feature["properties"].get("category") not in {
                 "matched", "dark", "ais_only_small", "suspected_spoofing", "ais_only",
-                "port", "unmatched_radar"}:
+                "port", "unmatched_radar", "no_ais_coverage"}:
             raise ValueError("unknown match category")
         ships.append(position)
     # Densify static linework once, keeping sparse geographic segments from
@@ -178,6 +188,8 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
                 add("zone_dark", f"Dark in {inside[0]['kind']} zone {inside[0]['name']}")
             else:
                 add("dark", "Dark")
+        elif props["category"] == "no_ais_coverage":
+            add("no_ais_coverage", "No AIS reception here at this time")
         elif props["category"] == "suspected_spoofing":
             add("suspected_spoofing", "Suspected spoofing")
         if near:
@@ -187,10 +199,16 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
         cable_distance = next((d for d, kind, _ in distances if kind == "cable"), None)
         ais = ais_properties(props)
         speed = number(ais.get("sog"), "AIS sog")
-        if (props.get("mmsi") is not None and speed is not None
+        snapshot_slow = (props.get("mmsi") is not None and speed is not None
                 and speed < limits["slow_speed_knots"] and cable_distance is not None
-                and at_most_metres(cable_distance, limits["slow_cable_distance_m"])):
+                and at_most_metres(cable_distance, limits["slow_cable_distance_m"]))
+        identity = str(props.get("mmsi"))
+        if snapshot_slow:
             add("slow_near_cable", f"AIS speed {speed:g} kn near cable")
+        elif identity in cable_loiter_ids:
+            add("slow_near_cable", "Sustained slow AIS reports near cable in own log")
+        elif identity in loiter_ids:
+            add("loiter_near_infrastructure", "Sustained slow AIS reports near infrastructure in own log")
         if props.get("mmsi") is not None and str(props["mmsi"]) in gap_ids:
             add("ais_gap", f"AIS gap in last {limits['gap_lookback_days']:g} days")
         offshore = metric_distance(project, land) if land is not None else None
@@ -360,6 +378,16 @@ def risk(scene, data_dir, config_path=ROOT / "config.yaml"):
     gap_files = sorted((data / "gfw").glob("gaps_*.geojson"))
     gaps = [feature for path in gap_files for feature in read_collection(path)["features"]]
     inputs.extend(gap_files)
+    history_path = run / "aisgaps.geojson"
+    if history_path.is_file():
+        history = read_collection(history_path)
+        validate_provenance(history, metadata, history_path)
+        if utc_time(history["until"]) > utc_time(metadata["acquisition_time"]):
+            raise ValueError("aisgaps history cutoff is after scene acquisition")
+        # Prefer the scene-bounded extraction to any full-log own-source export.
+        gaps = [f for f in gaps if f["properties"].get("source") != "own AIS log"]
+        gaps.extend(history["features"])
+        inputs.append(history_path)
     land_path = data / "context" / "land.gpkg"
     land = load_land(land_path) if land_path.is_file() else None
     if land_path.is_file():
@@ -367,7 +395,7 @@ def risk(scene, data_dir, config_path=ROOT / "config.yaml"):
     warnings = []
     if land is None:
         warnings.append("Offshore rule unavailable: no land polygons")
-    if not gap_files:
+    if not gap_files and not history_path.is_file():
         warnings.append("AIS gap evidence unavailable: no cached gap files")
     features = score_ships(document["features"], layers, settings,
                            utc_time(metadata["acquisition_time"]), gaps, land)
@@ -387,8 +415,11 @@ def risk(scene, data_dir, config_path=ROOT / "config.yaml"):
             "sources": sorted({f["properties"]["source"] for f in items})}
             for layer, items in layers.items()},
         evidence={"offshore_available": land is not None, "gap_files": len(gap_files),
-                  "gap_events": len(gaps), "gap_events_without_mmsi": sum(
-                      f["properties"].get("mmsi") is None for f in gaps),
+                  "gap_events": sum(f["properties"].get("kind") != "loiter" for f in gaps),
+                  "loiter_events": sum(f["properties"].get("kind") == "loiter" for f in gaps),
+                  "gap_events_without_mmsi": sum(
+                      f["properties"].get("kind") != "loiter" and f["properties"].get("mmsi") is None
+                      for f in gaps),
                   "ships_without_ais_speed": sum(f["properties"].get("mmsi") is None or
                       ais_properties(f["properties"]).get("sog") is None for f in features)},
         distance_method="WGS84 ship-centred AEQD; densified context linework; geodesic ship pairs",

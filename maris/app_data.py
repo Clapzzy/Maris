@@ -596,7 +596,7 @@ def demo_metrics(summary, source, key):
     counts = summary_counts(summary) if key == "categories" else summary.get(key, {})
     if not isinstance(counts, dict):
         counts = {"Radar detections": counts} if key == "count" and counts is not None else {}
-    labels = {"suspected_spoofing": "AIS mismatch", "unmatched_radar": "Radar only",
+    labels = {"no_ais_coverage": "Unverified (no AIS coverage)", "suspected_spoofing": "AIS mismatch", "unmatched_radar": "Radar only",
               "ais_only_small": "AIS small", "ais_only": "AIS only", "not_observable": "Outside radar"}
     return [{"label": labels.get(label, str(label).replace("_", " ")), "value": value, "source": source}
             for label, value in counts.items()
