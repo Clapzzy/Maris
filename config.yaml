@@ -2,6 +2,16 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+run:
+  memory_max: 9G
+  memory_swap_max: 2G
+  method: cfar
+  sea_bbox: [28.0, 41.5, 31.5, 45.3]
+  min_sea: 0.2
+  ais_window_minutes: 15
+  lookback_hours: 24
+  every_seconds: 600
+
 preprocess:
   vv_db_range: [-25, 0]
   vh_db_range: [-32, -5]

@@ -1,0 +1,7 @@
+[
+  {"product_name": "S1D_IW_GRDH_1SDV_20261128T041200_20261128T041225_005626_00ACA7_0FF7", "start_time": "2026-11-28T04:12:00Z", "stop_time": "2026-11-28T04:12:25Z", "footprint": {"type": "Polygon", "coordinates": [[[28,41.5],[31.5,41.5],[31.5,45.3],[28,45.3],[28,41.5]]]}},
+  {"product_name": "S1D_IW_GRDH_1SDV_20261129T040000_20261129T040025_005626_00ACA7_0FF7", "start_time": "2026-11-29T04:00:00Z", "stop_time": "2026-11-29T04:00:25Z", "footprint": {"type": "Polygon", "coordinates": [[[28,41.5],[31.5,41.5],[31.5,45.3],[28,45.3],[28,41.5]]]}},
+  {"product_name": "S1D_IW_GRDH_1SDV_20261129T041200_20261129T041225_005626_00ACA7_0FF7", "start_time": "2026-11-29T04:12:00Z", "stop_time": "2026-11-29T04:12:25Z", "footprint": {"type": "Polygon", "coordinates": [[[28,41.5],[29.75,41.5],[29.75,45.3],[28,45.3],[28,41.5]]]}},
+  {"product_name": "S1D_IW_GRDH_1SDV_20261129T043000_20261129T043025_005626_00ACA7_0FF7", "start_time": "2026-11-29T04:30:00Z", "stop_time": "2026-11-29T04:30:25Z", "footprint": {"type": "Polygon", "coordinates": [[[28,41.5],[28.35,41.5],[28.35,45.3],[28,45.3],[28,41.5]]]}},
+  {"product_name": "S1D_IW_GRDH_1SDV_20261129T060000_20261129T060025_005626_00ACA7_0FF7", "start_time": "2026-11-29T06:00:00Z", "stop_time": "2026-11-29T06:00:25Z", "footprint": {"type": "Polygon", "coordinates": [[[28,41.5],[31.5,41.5],[31.5,45.3],[28,45.3],[28,41.5]]]}}
+]
