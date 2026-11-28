@@ -382,14 +382,14 @@ def select_ais(rows, footprint, excluded_land):
     return selected
 
 
-def compare_counts(yolo, cfar, ais_rows, settings):
+def compare_counts(yolo, cfar, ais_rows, settings, *, detector="yolo"):
     """Pure count logic; None means unavailable, [] means available and empty."""
     distance = settings["match_distance_m"]
     pairs = None if cfar is None else match_points(yolo, cfar, distance)
-    result = dict(yolo_count=len(yolo), cfar_count=None if cfar is None else len(cfar),
-        cfar_yolo_intersection=None if pairs is None else len(pairs),
-        yolo_only=None if pairs is None else len(yolo) - len(pairs),
-        cfar_only=None if pairs is None else len(cfar) - len(pairs), ais_recall=None)
+    result = {f"{detector}_count": len(yolo), "cfar_count": None if cfar is None else len(cfar),
+        f"cfar_{detector}_intersection": None if pairs is None else len(pairs),
+        f"{detector}_only": None if pairs is None else len(yolo) - len(pairs),
+        "cfar_only": None if pairs is None else len(cfar) - len(pairs), "ais_recall": None}
     if ais_rows is not None:
         metrics = {}
         large_key = f"length_ge_{settings['large_ship_length_m']:g}m"
@@ -397,38 +397,38 @@ def compare_counts(yolo, cfar, ais_rows, settings):
                 if row.get("length") is not None and row["length"] >= settings["large_ship_length_m"]])):
             points = [(row["lon"], row["lat"]) for row in rows]
             counts = {"eligible_ships": len(rows)}
-            for detector, detections in (("yolo", yolo), ("cfar", cfar)):
+            for detector_name, detections in ((detector, yolo), ("cfar", cfar)):
                 matches = None if detections is None else len(match_points(points, detections, distance))
-                counts[detector + "_matched"] = matches
-                counts[detector + "_recall"] = (matches / len(rows)
+                counts[detector_name + "_matched"] = matches
+                counts[detector_name + "_recall"] = (matches / len(rows)
                     if len(rows) and matches is not None else None)
             metrics[name] = counts
         result["ais_recall"] = metrics
     return result, pairs
 
 
-def example_points(yolo, cfar, pairs, ais, distance_m):
+def example_points(yolo, cfar, pairs, ais, distance_m, *, detector_label="YOLO"):
     """Round-robin categories; no repeated examples to fill an empty grid."""
     from itertools import zip_longest
     categories = []
     if pairs is not None:
         paired_yolo, paired_cfar = {i for i, _ in pairs}, {j for _, j in pairs}
         categories.extend([
-            [("YOLO-only", point) for i, point in enumerate(yolo) if i not in paired_yolo],
+            [(f"{detector_label}-only", point) for i, point in enumerate(yolo) if i not in paired_yolo],
             [("CFAR-only", point) for j, point in enumerate(cfar) if j not in paired_cfar],
             [("both", yolo[i]) for i, _ in pairs]])
     else:
-        categories.append([("YOLO (CFAR unavailable)", point) for point in yolo])
+        categories.append([(f"{detector_label} (CFAR unavailable)", point) for point in yolo])
     if ais is not None:
         points = [(row["lon"], row["lat"]) for row in ais]
         hit_yolo = {i for i, _ in match_points(points, yolo, distance_m)}
         hit_cfar = {i for i, _ in match_points(points, cfar or [], distance_m)}
-        categories.append([("AIS-missed (both)" if cfar is not None else "AIS-missed (YOLO)", point)
+        categories.append([("AIS-missed (both)" if cfar is not None else f"AIS-missed ({detector_label})", point)
                            for i, point in enumerate(points) if i not in hit_yolo | hit_cfar])
     return [item for group in zip_longest(*categories) for item in group if item is not None]
 
 
-def crop_grid(path, source, examples, yolo, cfar, ais, settings, metadata):
+def crop_grid(path, source, examples, yolo, cfar, ais, settings, metadata, *, detector_label="YOLO"):
     """Render exactly the configured number of slots using only 1km windows."""
     from PIL import Image, ImageDraw
     from rasterio.enums import Resampling
@@ -467,33 +467,44 @@ def crop_grid(path, source, examples, yolo, cfar, ais, settings, metadata):
                     py = y0 + label_height + (north - y) / (north - south) * (size - 1)
                     draw.ellipse((px - 3, py - 3, px + 3, py + 3), outline=color, width=1)
     image.save(path, pnginfo=png_metadata(dict(metadata,
-        legend="red=YOLO, cyan=CFAR, yellow=AIS; intensity in configured dB range",
+        legend=f"red={detector_label}, cyan=CFAR, yellow=AIS; intensity in configured dB range",
         crop_size_m=settings["crop_size_m"], examples_shown=min(len(examples), rows * cols))))
 
 
-def compare(scene, data, config_path=ROOT / "config.yaml", *, band=None, tag=None):
+def compare(scene, data, config_path=ROOT / "config.yaml", *, band=None, tag=None,
+            detector="yolo", settings=None):
     import pyarrow.parquet as pq
 
     started = time.perf_counter()
-    metadata, settings = scene_metadata(scene), load_settings(config_path, band=band)
+    if detector not in ("yolo", "xview3"):
+        raise ValueError("unsupported comparison detector")
+    detector_label = "YOLO" if detector == "yolo" else "xView3"
+    provided_settings = settings is not None
+    metadata = scene_metadata(scene)
+    settings = dict(settings) if provided_settings else load_settings(config_path, band=band)
     run = run_dir(scene, data)
     suffix = tag_suffix(tag)
-    outputs = (f"yolo_compare{suffix}.png", f"yolo_compare{suffix}.summary.json")
+    outputs = (f"{detector}_compare{suffix}.png", f"{detector}_compare{suffix}.summary.json")
     ensure_new(run, outputs)
-    yolo_path = run / f"detections_yolo{suffix}.geojson"
+    yolo_path = run / f"detections_{detector}{suffix}.geojson"
     cfar_path = run / "detections.geojson"
     if not cfar_path.exists():
         cfar_path = run / "detect.geojson"  # Existing CFAR module's current filename.
     yolo = coordinates(read_features(yolo_path, metadata))
     cfar = coordinates(read_features(cfar_path, metadata)) if cfar_path.exists() else None
     inputs = [str(run / "sigma0.tif"), str(yolo_path)]
-    inference_summary = run / f"detections_yolo{suffix}.summary.json"
+    inference_summary = run / f"detections_{detector}{suffix}.summary.json"
     if inference_summary.exists():
         previous = json.loads(inference_summary.read_text())
         validate_tags(previous, metadata, inference_summary.name)
         inputs.append(str(inference_summary))
         if band is None:
-            settings = load_settings(config_path, band=previous["thresholds"]["band"])
+            if provided_settings:
+                settings["band"] = previous["thresholds"]["band"]
+                if settings["band"] not in (1, 2):
+                    raise ValueError("invalid inference-summary band")
+            else:
+                settings = load_settings(config_path, band=previous["thresholds"]["band"])
             low, high = previous["thresholds"]["db_range"]
             if not (math.isfinite(low) and math.isfinite(high) and low < high):
                 raise ValueError("invalid inference-summary dB range")
@@ -508,8 +519,8 @@ def compare(scene, data, config_path=ROOT / "config.yaml", *, band=None, tag=Non
         validate_input(source, metadata)
         mask = open_sea_mask(stack, run, source, metadata)
         inputs.append(str(run / "mask.tif"))
-        excluded = dict(yolo=0, cfar=None if cfar is None else 0, ais=None)
-        for name, points in (("yolo", yolo), ("cfar", cfar)):
+        excluded = {detector: 0, "cfar": None if cfar is None else 0, "ais": None}
+        for name, points in ((detector, yolo), ("cfar", cfar)):
             if points is not None:
                 kept = [point for point in points if on_sea(mask, *point)]
                 excluded[name] = len(points) - len(kept)
@@ -552,9 +563,9 @@ def compare(scene, data, config_path=ROOT / "config.yaml", *, band=None, tag=Non
                 ais_reason = None
             else:
                 ais_reason = "context/land.gpkg unavailable; cannot establish 1km offshore denominator"
-        counts, pairs = compare_counts(yolo, cfar, rows, settings)
-        examples = example_points(yolo, cfar, pairs, rows, settings["match_distance_m"])
-        summary = dict(metadata, step="yolo_compare", tag=tag, **counts, thresholds=settings,
+        counts, pairs = compare_counts(yolo, cfar, rows, settings, detector=detector)
+        examples = example_points(yolo, cfar, pairs, rows, settings["match_distance_m"], detector_label=detector_label)
+        summary = dict(metadata, step=f"{detector}_compare", tag=tag, **counts, thresholds=settings,
             sea_mask_excluded=excluded,
             cfar_available=cfar is not None, ais_available=rows is not None, ais_unavailable_reason=ais_reason,
             reference_file=str(ais_path) if rows is not None else None, test_set_file=None,
@@ -563,12 +574,13 @@ def compare(scene, data, config_path=ROOT / "config.yaml", *, band=None, tag=Non
             ais_selection="inside preprocess sea mask, scene footprint and valid sigma0, outside local-metric 1km land buffer",
             input_files=inputs, output_files=list(outputs),
             examples_shown=min(len(examples), settings["crop_grid_rows"] * settings["crop_grid_cols"]),
-            crop_legend="red=YOLO; cyan=CFAR; yellow=AIS; empty slots mean no further examples")
+            crop_legend=f"red={detector_label}; cyan=CFAR; yellow=AIS; empty slots mean no further examples")
         if rows is not None:
             summary["offshore_metric_crs"] = metric_crs
-        with tempfile.TemporaryDirectory(prefix=".yolo-compare-", dir=run) as temporary:
+        with tempfile.TemporaryDirectory(prefix=f".{detector}-compare-", dir=run) as temporary:
             stage = Path(temporary)
-            crop_grid(stage / outputs[0], source, examples, yolo, cfar, rows, settings, metadata)
+            crop_grid(stage / outputs[0], source, examples, yolo, cfar, rows, settings, metadata,
+                      detector_label=detector_label)
             summary["runtime_seconds"] = time.perf_counter() - started
             summary["peak_rss_mb"] = peak_rss_mb(settings)
             write_json(stage / outputs[1], summary)

@@ -3,6 +3,7 @@
 data
 .venv
 .venv-yolo/
+.venv-xview3/
 __pycache__/
 *.pyc
 .pytest_cache/

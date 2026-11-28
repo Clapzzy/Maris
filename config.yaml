@@ -69,6 +69,37 @@ context:
   ignore_timeout_seconds: 45
   ignore_expected_names: [Galata, Kavarna, Lebada, Midia]
 
+xview3_trial:
+  db_offset: 40
+  db_scale: 15
+  model: val_only_TimmUnet_resnet34_77_xview
+  weights_sha256: e8996b174d0e8f352a6e4a9f7bf84f3cf5dbcb418498b4cead403aa687b8fda8
+  tile_size_px: 512
+  tile_overlap_px: 128
+  model_pixel_spacing_m: 10
+  warp_memory_mb: 64
+  gdal_cache_mb: 64
+  peak_rss_limit_mb: 3800
+  gpu_memory_limit_mb: 7500
+  max_candidates: 200000
+  centre_threshold: 100          # Upstream raw 0..255 centre regression, not a probability.
+  centre_scale: 255
+  dilation_iterations: 1
+  class_pixel_threshold: 100
+  class_min_pixels: 8
+  vessel_mean_threshold: 90
+  fishing_mean_threshold: 80
+  dedup_distance_px: 3           # 30m on model grid; highest centre score wins.
+  match_distance_m: 150
+  offshore_distance_m: 1000
+  large_ship_length_m: 50
+  band: 1                       # Comparison quicklook only; inference uses VV,VH.
+  db_range: [-25, 0]
+  crop_size_m: 1000
+  crop_grid_rows: 4
+  crop_grid_cols: 6
+  crop_display_px: 160
+
 yolo_trial:
   tile_size_px: 640
   tile_overlap_px: 128

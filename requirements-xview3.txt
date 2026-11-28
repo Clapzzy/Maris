@@ -1,0 +1,8 @@
+# Isolated overlay, reusing 024-yolo-trial's installed torch/CUDA via a .pth file.
+# See tasks/031-xview3-trial.md for setup; never install torch in the main venv.
+# Existing runtime pins inherited from requirements-yolo.txt:
+# torch==2.9.1, torchvision==0.24.1, numpy==2.5.5, rasterio==1.5.0,
+# scipy==1.18.1, PyYAML==6.0.3, pyproj==3.7.2, shapely==2.1.2,
+# Pillow==13.0.0, pyarrow==26.0.1, pyogrio==0.12.1.
+# Install --no-deps into .venv-xview3, whose .pth points to that existing environment.
+timm==1.0.22
