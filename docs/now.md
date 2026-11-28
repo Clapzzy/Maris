@@ -39,7 +39,7 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 ## Night plan (Martin, 23:10)
 
 - Martin chose a new map page (web, Leaflet/MapLibre) built from his WIP design (tasks/051-design/*.png; Figma access Sunday). Streamlit stays as fallback. Tonight only the parts any design needs.
-- Demo may show 1–2 example high/medium ships (proof of concept); how they are marked on screen is still open (data carries `example: true`).
+- Demo may show 1–2 example high/medium ships (proof of concept). Martin 23:20: no on-screen tag; explained in the presentation. Data keeps `example: true` so counts and slide numbers never include them.
 - Raw scene data may be deleted once results are saved (Martin's rule); results never.
 - Running Codex: 050 scene scan (plan + runner that deletes raw after results), 051 ships.json view model, 052 offline satellite basemap. After 051 merges: bare map page reading ships.json. Claude: merge only, 60-min wakeups; full inspection after the Claude 5h reset (~03:00).
 - Next for Claude: read 050 plan.json, start `hk job` scan on top scenes; A5000 xView3/hybrid on the scanned scenes.
