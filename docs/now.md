@@ -14,21 +14,21 @@ The live state the command center needs beyond `hk status` and the task files. U
 - `.env` has: AISSTREAM_KEY, LAB_TOKEN, SH_CLIENT_ID, SH_CLIENT_SECRET, CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY, GFW_TOKEN. All five services were checked working on 27 Nov 23:50.
 - Lab (Raya's CDSE account, Large): 4 CPU, 16 GB, no GPU, 132 GB scratch; see docs/lab.md. S3 keys are NOT on the lab (Martin has not decided whether to copy his keys to Raya's server); GRDs download on this PC (46 GB free).
 
-## Running at handover (Sat 11:50)
+## Running at handover (Sat 12:50)
 
-- Merged today: 023 job scopes, 013 accuracy fix, 006 tiled CFAR, 003 SH fix, 005 AOI clip, 025 batch runner (`python -m maris.run`), 027 alerts, 009 EEZ (6 states), 028 demo mode. Context rebuilt (eez 6).
-- First full pipeline run on …A1F4 (pipe-a1f4): works, but CFAR precision is bad (~4 real ships in 24 sampled chips; 144 detections in 139 km² sea). See tasks/006-cfar.inspect.md. YOLO trial ran on GPU (job yolo-trial, .venv-yolo in the 024 worktree): 3/4 AIS ships, but 17/20 detections on land (no sea mask).
-- Codex running: fix 006 (CFAR false alarms), fix 024 (YOLO sea mask + VH), fix 026 (label collect majors), implement 029 (ignore list).
-- Label kit zips: dist/labelkit/<scene>/<short>_aNN.zip. A1F4: 3 areas of 10 km ready (checked a01 visually). 0FF7: job kit-0ff7 cutting 6 areas of 25 km. Team labels in ArcGIS Pro; returned files go to `python -m maris.labelkit collect` (after fix 026).
-- Job `ais` fine. Nophyx cleanup done (72 GB free).
-- Monitor-driven loop: a Monitor wakes the command center when any `last`/`job` line changes.
+- End to end on S1C_…_A1F4 via `python -m maris.run`: CFAR 5 ships (split responses merged), 4 matched, 1 unmatched radar, 59 AIS not_observable (ports), risk all LOW, 0 alerts. Demo app runs all 5 steps (job demo-app on :8599; screenshots .hk/scratch/demo_step*.png); presentation fix 028 running (black overlay, zoom, step-5 counts, rounding, chip size, no blue/cyan).
+- Job `sunday-batch`: `maris.run --watch --since 2026-11-29T00:00Z --every 600 --min-sea 0.15` (restarted 12:35 on main 148dc14 with the alerts step). Expected scene: Sun ~04:12 UTC S1D Varna–Balchik.
+- Codex: fix 028 (demo look), implement 031 (xView3 trial; founder said try it before YOLO). Job yolo-ft-prepare (LS-SSDD VV 8-bit subset; train next with .hk/scratch/030-yolo-finetune/train-yolo.sh).
+- Label kit in Drive "Maris – CASSINI Hackathon 2026/Labelling kit (ArcGIS Pro)" with READ ME doc and "Returned labels" folder (https://drive.google.com/drive/folders/1g8x6zAb7XhM6K-ZWeDVkVh8VOkV9Gr7A).
+- git stash@{0}: someone's uncommitted cfar.py docstring removal (12:01), kept for its owner.
+- Disk: 105 GB free after cache cleanup.
 
 ## Next, in order
 
-1. Fix 006 lands → rerun detect→match→risk→alerts on A1F4 via `python -m maris.run --scene … --force detect`; inspect chips again; then app_data --prepare and look at the demo (028).
-2. Fix 024 lands → GPU rerun of YOLO with sea mask on A1F4 and 0FF7.
-3. Tonight: start `python -m maris.run --watch --since 2026-11-29T00:00Z --every 600` as job sunday-batch (needs the founder's ok on the Sunday golden scene).
-4. Founder open: xView3 trial yes/no; system cache cleanup; Sunday scene; D4 push.
+1. 028 lands → re-screenshot the demo; then rehearse `maris.run` on …0FF7 end to end.
+2. yolo-ft-prepare done → start train-yolo.sh (GPU job). 031 done → xView3 GPU run on A1F4 and 0FF7 → compare with CFAR.
+3. Labels returned → `maris.labelkit collect` → `maris.accuracy` for CFAR, YOLO, xView3 (same areas).
+4. 18:00 gate: one scene end to end (met at pipeline level on A1F4; app polish pending).
 
 ## Scenes
 
