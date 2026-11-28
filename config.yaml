@@ -421,18 +421,23 @@ benchmark:
   shore_distance_unit: null  # Set m or km only after checking the downloaded raster metadata.
 
 classify:
-  model_run: opensarship-v1-041
+  model_run: opensarship-v2-045
   max_scene_archive_bytes: 200000000
   max_source_pixels: 1000000
   source_band_order: [VH, VV]  # OpenSARShip Patch_Cal fallback; XML overrides if populated.
   split_fractions: [0.7, 0.15, 0.15]
-  split_attempts: 1000         # Find scene-disjoint coverage of all four classes.
+  split_attempts: 1000         # Find scene-disjoint coverage of the supported merged classes.
+  min_test_chips: 30           # Freeze class merges from support before training.
   seed: 41
   epochs: 20
   batch_size: 64
   workers: 2
   learning_rate: 0.0003
   patience: 4
+  flip_probability: 0.5
+  rotation_degrees: 10
+  speckle_std: 0.12            # Multiplicative noise on rendered chips; approximate SAR augmentation.
+  min_balanced_accuracy_gain: 0.10
   max_train_seconds: 2400      # Leave time for held-out evaluation within 45 minutes.
   imagenet_mean: [0.485, 0.456, 0.406]
   imagenet_std: [0.229, 0.224, 0.225]

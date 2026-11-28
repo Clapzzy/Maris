@@ -84,7 +84,7 @@ def main(argv=None):
     parser.add_argument('--config', type=Path, default=ROOT / 'config.yaml')
     parser.add_argument('--prepared', type=Path)
     parser.add_argument('--run')
-    parser.add_argument('--prepare', action='store_true', help='Fetch cached OpenSARShip_1 and prepare locally first; job only.')
+    parser.add_argument('--prepare', action='store_true', help='Prepare both cached local OpenSARShip archives first; job only.')
     args = parser.parse_args(argv)
     data = args.data or data_root()
     cfg = classify.settings(args.config)
@@ -95,9 +95,12 @@ def main(argv=None):
     output = classify.beneath(data / 'models/classify' / run_name, data / 'models/classify')
     if output.exists() or output.is_symlink():
         raise FileExistsError(f'refusing to overwrite {output}')
-    prepared = classify.training_path(args.prepared or data / 'train/opensarship/prepared', data)
+    prepared = classify.training_path(args.prepared or data / 'train/opensarship/prepared-v2-045', data)
     if args.prepare and not (prepared / 'prepare.summary.json').exists():
-        source = classify.fetch_source(data / 'train/opensarship/OpenSARShip_1.zip', data, args.config)
+        source = data / 'train/opensarship'
+        for name in ('OpenSARShip_1.zip', 'OpenSARShip_2.zip'):
+            if not (source / name).is_file():
+                raise FileNotFoundError(f'both local archives required: {source / name}')
         classify.prepare(source, prepared, data, args.config)
     summary, splits = classify.load_prepared(prepared, data)
     if summary['thresholds'] != cfg:
@@ -143,7 +146,9 @@ def main(argv=None):
             metrics = json.loads((received / 'metrics.json').read_text())
             if (metrics['model_sha256'] != classify.sha256(received / 'model.pt')
                     or metrics['test_set_sha256'] != classify.sha256(prepared / 'test.json')
-                    or metrics['classes'] != list(classify.CLASSES)
+                    or metrics['classes'] != summary['classes']
+                    or metrics.get('class_policy') != summary['class_policy']
+                    or metrics.get('shipping_gate') != classify.shipping_gate(metrics, cfg)
                     or metrics['thresholds'] != cfg or metrics['source_scenes'] != summary['scenes']
                     or metrics['test_count'] != len(splits['test'])):
                 raise ValueError('returned model/test/config provenance differs')
@@ -165,7 +170,9 @@ def main(argv=None):
         print(f'A5000 job failed; preserve ~/{work} and ~/{lock} for inspection. No process was killed.', file=sys.stderr)
         raise
     print(json.dumps(dict(model=str(output / 'model.pt'), metrics=str(output / 'metrics.json'),
-                          test_accuracy=metrics['test_accuracy'], test_count=metrics['test_count'])))
+                          test_accuracy=metrics['test_accuracy'], test_count=metrics['test_count'],
+                          balanced_accuracy=metrics['balanced_accuracy'], macro_f1=metrics['macro_f1'],
+                          baseline=metrics['baseline'], shipping_gate=metrics['shipping_gate'])))
     return 0
 
 

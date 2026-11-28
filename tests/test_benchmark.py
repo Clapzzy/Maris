@@ -77,6 +77,46 @@ def test_ingest_hand_power_mask_labels_and_provenance(scene_files):
     assert summary["acquisition_time"] == "2026-11-27T12:00:00+00:00"
 
 
+def test_ingest_outputs_are_tiled_and_large_scene_bigtiff_safe(scene_files, monkeypatch, tmp_path):
+    # The live 28872 x 24809 output is 5.73 GB for sigma0 alone. Inspect the
+    # actual creation options on a tiny input instead of allocating gigabytes.
+    original_open = benchmark.rasterio.open
+    creation_options = []
+    def checked_open(path, mode="r", **kwargs):
+        if mode == "w":
+            creation_options.append(kwargs)
+        return original_open(path, mode, **kwargs)
+    monkeypatch.setattr(benchmark.rasterio, "open", checked_open)
+    _, run = do_ingest(scene_files)
+    assert len(creation_options) == 4
+    for name in ("sigma0.tif", "prep.tif", "mask.tif", "shore_distance_km.tif"):
+        with original_open(run / name) as source:
+            assert source.is_tiled, f"{name}: window writes must not rewrite full-width strips"
+    assert all(options.get("BIGTIFF") == "IF_SAFER" for options in creation_options)
+    grid = json.loads((FIXTURES / "large_scene.json").read_text())
+    large = tmp_path / "large-sparse.tif"
+    # Sparse tiles test GDAL's real size decision without writing 5.73 GB.
+    with original_open(large, "w", **dict(creation_options[0], **grid, SPARSE_OK=True)):
+        pass
+    assert large.read_bytes()[:4] in (b"II+\x00", b"MM\x00+")
+
+
+def test_coarse_bathymetry_warps_nodata_and_sea_to_vv_grid(scene_files):
+    fixture, root, data, config = scene_files
+    # Each bathymetry cell covers 4x4 VV cells: first column land, second sea,
+    # third nodata, fourth sea. One invalid VV pixel is already on land.
+    depth = np.array([[10, -100, -32768, -100]] * 3, dtype="float32")
+    with rasterio.open(root / fixture["scene"] / "bathymetry.tif", "w", driver="GTiff",
+                       height=3, width=4, count=1, dtype="float32", crs="EPSG:4326",
+                       transform=from_origin(*fixture["origin"], .0004, .0004), nodata=-32768) as target:
+        target.write(depth, 1)
+    summary, run = do_ingest(scene_files)
+    with rasterio.open(run / "mask.tif") as source:
+        expected = np.tile(np.repeat([0, 1, 0, 1], 4), (12, 1))
+        np.testing.assert_array_equal(source.read(1), expected)
+    assert summary["sea_pixels"] == 96
+
+
 def test_ingest_refuses_overwrite_without_changing_outputs(scene_files):
     _, run = do_ingest(scene_files)
     original = (run / "sigma0.tif").read_bytes()
@@ -258,6 +298,64 @@ def test_all_method_report_and_a5000_cli_plan(scene_files, monkeypatch, tmp_path
     assert sum("scripts/a5000.sh" in command for command in commands) == 2
 
 
+@pytest.mark.parametrize("bad_scene,all_failed", [("000-bad", False), ("zzz-bad", False), ("000-bad", True)])
+def test_cli_all_continues_and_reports_each_scene(scene_files, bad_scene, all_failed):
+    import shutil
+    fixture, root, data, _ = scene_files
+    shutil.copytree(root / fixture["scene"], root / bad_scene)
+    (root / bad_scene / "VH_dB.tif").unlink()
+    if all_failed:
+        (root / fixture["scene"] / "VH_dB.tif").unlink()
+    result = cli_command(scene_files, "ingest", "--xview3", str(root), "--all")
+    assert result.returncode == 1  # Failed batches remain visible to the job runner.
+    statuses = json.loads(result.stdout)
+    assert [row["benchmark_scene_id"] for row in statuses] == ["xv3_" + scene for scene in sorted([bad_scene, fixture["scene"]])]
+    by_scene = {row["benchmark_scene_id"]: row for row in statuses}
+    bad = by_scene["xv3_" + bad_scene]
+    assert bad["status"] == "failed" and "VH_dB.tif" in bad["error"]
+    good = by_scene["xv3_" + fixture["scene"]]
+    assert good["status"] == ("failed" if all_failed else "ok")
+    if not all_failed:
+        assert good["sea_pixels"] == fixture["expected_sea_pixels"]
+        assert (data / "runs" / good["benchmark_scene_id"] / "benchmark_ingest.summary.json").is_file()
+    assert not (data / "runs" / ("xv3_" + bad_scene)).exists()
+    assert not list((data / "runs").glob(".benchmark-ingest-*"))
+    assert "Traceback" not in result.stderr
+    assert "xv3_" + bad_scene + ": failed" in result.stderr
+    assert good["benchmark_scene_id"] + ": " + good["status"] in result.stderr
+
+
+def test_cli_all_write_failure_cleans_stage_and_keeps_next_scene(scene_files, monkeypatch, capsys):
+    import shutil
+    fixture, root, data, config = scene_files
+    bad_scene = "000-write-failure"
+    shutil.copytree(root / fixture["scene"], root / bad_scene)
+    original_ingest = benchmark.ingest
+    def write_error(*args):
+        raise rasterio.errors.RasterioIOError("fixture block write failed") from RuntimeError("fixture disk failure")
+    def ingest_with_failure(xview3, scene, *args):
+        if scene == bad_scene:
+            with monkeypatch.context() as patch:
+                # Fail only after staging files and writers have been created.
+                patch.setattr(benchmark, "sigma0_to_rgb", write_error)
+                return original_ingest(xview3, scene, *args)
+        return original_ingest(xview3, scene, *args)
+    monkeypatch.setattr(benchmark, "ingest", ingest_with_failure)
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    with pytest.raises(SystemExit) as result:
+        benchmark.main(["ingest", "--xview3", str(root), "--all", "--config", str(config)])
+    assert result.value.code == 1
+    captured = capsys.readouterr()
+    statuses = json.loads(captured.out)
+    assert [row["status"] for row in statuses] == ["failed", "ok"]
+    assert "fixture disk failure" in statuses[0]["error"]
+    assert "fixture disk failure" in captured.err
+    assert not (data / "runs" / ("xv3_" + bad_scene)).exists()
+    assert not (data / "labels" / ("xv3_" + bad_scene + ".geojson")).exists()
+    assert not list((data / "runs").glob(".benchmark-ingest-*"))
+    assert (data / "runs" / ("xv3_" + fixture["scene"]) / "benchmark_ingest.summary.json").is_file()
+
+
 def test_all_raster_reads_are_bounded_windows(scene_files, monkeypatch):
     original = benchmark.WarpedVRT
     calls = []
@@ -365,6 +463,27 @@ def test_cli_missing_data_and_invalid_scene_errors_are_clean(tmp_path, monkeypat
     assert result.value.code == 1
     output = capsys.readouterr().err
     assert error in output and "Traceback" not in output
+
+
+@pytest.mark.parametrize("explicit_cause", [True, False])
+def test_cli_reports_underlying_rasterio_write_exception_chain(scene_files, monkeypatch, capsys, explicit_cause):
+    fixture, root, data, config = scene_files
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    def failed_ingest(*args):
+        try:
+            raise RuntimeError("TIFFAppendToStrip:Maximum TIFF file size exceeded. Use BIGTIFF=YES creation option.")
+        except RuntimeError as cause:
+            if explicit_cause:
+                raise rasterio.errors.RasterioIOError("Write failed. See previous exception for details.") from cause
+            raise rasterio.errors.RasterioIOError("Write failed. See previous exception for details.")
+    monkeypatch.setattr(benchmark, "ingest", failed_ingest)
+    with pytest.raises(SystemExit) as result:
+        benchmark.main(["ingest", "--xview3", str(root), "--scene", fixture["scene"], "--config", str(config)])
+    assert result.value.code == 1
+    error = capsys.readouterr().err
+    assert "RasterioIOError: Write failed" in error
+    assert "Maximum TIFF file size exceeded" in error and "BIGTIFF=YES" in error
+    assert "Traceback" not in error
 
 
 def test_cli_requires_explicit_shared_data_directory(monkeypatch, capsys):

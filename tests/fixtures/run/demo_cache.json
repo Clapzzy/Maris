@@ -1,0 +1,8 @@
+{
+  "demo-radar-focus.png": "synthetic radar image bytes",
+  "demo-radar-focus.summary.json": "{}",
+  "demo-chip-fixture.png": "synthetic review chip bytes",
+  "demo-chip-fixture.summary.json": "{}",
+  "demo-land.geojson": "{\"type\":\"FeatureCollection\",\"features\":[]}",
+  "demo.summary.json": "{}"
+}

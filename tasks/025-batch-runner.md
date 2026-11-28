@@ -2,7 +2,7 @@
 
 **Title.** One command from scene id (or "newest scene over the sea") to app-ready outputs
 **Size.** M
-**Status.** merged 3cc5b18b
+**Status.** merged aa70a7a1
 **Area.** maris/run.py, tests/test_run.py, config.yaml (run keys)
 **Secrets.** CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY (for live use only; tests need none)
 
@@ -27,13 +27,17 @@ The demo's golden scene is predicted for Sun 29 Nov ~04:12 UTC (S1D, Varna–Bal
 
 ## Approach
 
-1. Fix increment 1: test future/equal `--since` windows with the existing offline scene/AIS fixtures and a fake clock; prove no catalogue requests or outputs before the window opens.
-2. Make `--newest` report "window not open yet" and exit 0; make watch print its next check time and wait, then select/run once after opening; run `make check`.
-3. Fix increment 2: add alerts after risk/before app, with configured MEDIUM minimum and root `alerts.summary.json` completion marker.
-4. Extend fake-step tests for command flags/order, root-marker resume, downstream force backups including the alerts directory, and alert failure stopping app; run `make check`.
-5. Record both findings, red/green receipts and the exact safe preview command; do not touch the running sunday-batch job. Two of the three permitted increments planned.
+1. One fix increment: add a tiny guided-demo cache fixture and fake app preparation that rejects stale match signatures and orphan assets before publishing its completion marker.
+2. Add failing tests for force from match/risk/app (including app_data alias), preserved cache bytes and existing backups, and ordinary resume leaving caches untouched.
+3. Extend the runner's app output preservation to demo PNG/JSON caches, demo-land.geojson and demo.summary.json, using the existing .prev.<timestamp> convention.
+4. Run the regression red before implementation; run `make check` after the increment and `git diff --check`; record receipts and all supplied findings under Deviations.
+5. Update Next with an exact command-center replay command; no live runs, requests, producer changes, jobs or shared output changes.
 
 ## Receipts
+
+- Guided-demo fix increment 1 red: `python -B -m pytest -q tests/test_run.py -k 'demo_caches' --tb=short` — exit 1; 4 failed, 1 passed. Force match reproduces the exact live stale-radar error; risk/app/app_data expose missing cache backups. Ordinary resume passes before the change.
+- Guided-demo fix increment 1 green: `make check` — exit 0; 1385 passed, 4171 existing deprecation warnings in 158.40 s. All four forced-rerun cases and ordinary resume pass; no tests skipped or weakened. Full fixture file size is 176,098 bytes (under 1 MB).
+- Guided-demo final `git diff --check` — exit 0. One increment used; no additional increments needed. No live requests or shared-data writes performed.
 
 - Fix increment 2 green: `make check` — exit 0; 989 passed in 73.67 s. Fake steps verify alerts order, root-summary skip, force from alerts/risk preserving the directory and both summaries, app downstream rerun, alerts failure/missing-marker stopping app, configured minimum and invalid-setting rejection. Existing dependency deprecation warnings remain; no tests skipped or weakened.
 - Final `git diff --check` — exit 0. Both fix increments complete; no third increment needed. No live requests, credential reads, shared output writes, job restarts, commits or pushes in this fix session.
@@ -53,9 +57,13 @@ The demo's golden scene is predicted for Sun 29 Nov ~04:12 UTC (S1D, Varna–Bal
 
 ## Deviations
 
+- Current live-use finding — **fixed**: forcing match/risk or any preceding step now preserves demo-*.png, demo-*.json, demo-land.geojson and demo.summary.json with the existing `.prev.<timestamp>` convention before rerunning app preparation. Direct app/app_data force also refreshes these caches. Existing backups are excluded by extension-anchored patterns; ordinary resume retains active caches.
+- Current review/inspect findings: neither file exists in this checkout; the supplied guided-demo live-use finding is the current fix list. Prior findings below remain resolved.
+- Current fix scope: implementation changes only in maris/run.py; tests/test_run.py plus the tiny synthetic demo cache and existing fake-step fixture/README provide offline regression coverage. Task-file bookkeeping and required fixtures are the only changes outside the implementation area. No producer module, config, dependency, real scene, shared data, job, server, commit or push changed.
+
 - Live-use finding 1 — **fixed**: future/equal `--since` no longer reaches catalogue collection. Watch waits on the configured interval and prints the next check timestamp until `since < now`; newest prints "window not open yet" and exits 0 (also with `--dry-run`).
 - Live-use finding 2 — **fixed**: alerts now runs after risk/before app with `--min-level MEDIUM`, from the new editable `run.alerts_min_level` setting. Resume uses the producer's root `alerts.summary.json`; force preserves the full `alerts/` directory and root marker and reruns downstream app. Failure or missing marker stops app.
-- Fix scope: no review/inspect files exist in this checkout; the two supplied live-use findings are the full fix list. Only the three authorized implementation files and this task file changed. Existing tiny fake-step/scene/AIS fixtures are reused; no producer module, dependency, live output or running job changed.
+- Prior fix scope: no review/inspect files existed; the two earlier supplied live-use findings were resolved within the three authorized implementation files and this task file, reusing existing fixtures. No producer module, dependency, live output or running job changed.
 
 - Added `tests/fixtures/run/` as required by the fixture-testing instructions, plus this task-file bookkeeping outside the three implementation files. No existing step modules or dependencies changed.
 - App export is named `app` in run summaries because its actual completion marker is `app.summary.json`; `--force app_data` is also accepted. AIS lookup's actual output `ais_at_scene.parquet` is preserved on force.
@@ -65,14 +73,14 @@ The demo's golden scene is predicted for Sun 29 Nov ~04:12 UTC (S1D, Varna–Bal
 
 ## Questions
 
-- None. Both supplied findings are addressed. Recommendation: command center integrates the fix through its normal workflow; leave the existing sunday-batch process running. No job was restarted or otherwise managed here.
+- None. Recommendation: integrate through the command center and replay one affected real scene to confirm regenerated guided-demo caches. Offline fixtures cover the fix; no live scene replay was performed here.
 
 ## Next
 
-No further implementation increments are planned. After integration, with `SCENE_ID` set to the actual selected official product name, preview the eight-step plan without running steps or fetching data:
+Checks passed; no further implementation increments are planned (one of three used). After integration, with `SCENE_ID` set to an affected official product name and no runner active for that scene, the command center can launch the exact replay as a job:
 
 ```sh
-MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene "$SCENE_ID" --dry-run
+scripts/hk job start guided-demo-cache-replay -- env MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene "$SCENE_ID" --force match
 ```
 
-Do not restart the running sunday-batch job. Inspect its existing run summary/logs through the command center as usual. The changes are validated with offline fixtures; no live scene replay was performed.
+This command regenerates match and all following outputs, preserving old outputs and guided-demo caches. Use `--force risk` instead if only rerisking is intended. Do not interrupt existing jobs. Confirm run.summary.json ends with app status ok and inspect the guided demo through the command center.

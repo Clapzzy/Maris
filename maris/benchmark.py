@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 
@@ -27,6 +28,8 @@ from maris.scene_id import acquisition_in_interval
 
 METHODS = ("cfar", "xview3", "hybrid")
 SHORE_CLASSES = ("near", "coastal", "offshore", "unknown")
+CLI_ERRORS = (ValueError, OSError, KeyError, TypeError, RuntimeError, ImportError,
+              rasterio.errors.RasterioError)
 
 
 def write_json(path, value):
@@ -209,7 +212,7 @@ def ingest(xview3, scene, data, config_path=ROOT / "config.yaml", product_name=N
             output = stage / "run"
             output.mkdir()
             profile = dict(driver="GTiff", width=width, height=height, transform=affine,
-                           crs="EPSG:4326", compress="deflate")
+                           crs="EPSG:4326", compress="deflate", tiled=True, BIGTIFF="IF_SAFER")
             writers = {}
             for name, count, dtype, nodata in (("sigma0.tif", 2, "float32", float("nan")),
                     ("prep.tif", 3, "uint8", None), ("mask.tif", 1, "uint8", 0),
@@ -584,6 +587,18 @@ def run_benchmark(scenes, data, methods=METHODS, config_path=ROOT / "config.yaml
     return summary
 
 
+def exception_message(error):
+    """Keep GDAL's nested causes visible without dumping Python stack frames."""
+    lines, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        lines.append(f"{type(error).__name__}: {error}")
+        cause = error.__cause__
+        context = None if error.__suppress_context__ else error.__context__
+        error = cause if cause is not None else context
+    return "\n  underlying: ".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -616,18 +631,33 @@ def main(argv=None):
                       if args.all else [args.scene])
             if not scenes:
                 raise ValueError("no downloaded xView3 scenes found")
-            result = [ingest(args.xview3, scene, data, args.config, args.product_name) for scene in scenes]
-            result = result if args.all else result[0]
+            if args.all:
+                result = []
+                for scene in scenes:
+                    scene_id = f"xv3_{scene}"
+                    print(f"benchmark: {scene_id}: starting", file=sys.stderr, flush=True)
+                    try:
+                        summary = ingest(args.xview3, scene, data, args.config)
+                    except CLI_ERRORS as error:
+                        message = exception_message(error)
+                        result.append(dict(benchmark_scene_id=scene_id, status="failed", error=message))
+                        print(f"benchmark: {scene_id}: failed: {message}", file=sys.stderr, flush=True)
+                    else:
+                        result.append(dict(summary, status="ok"))
+                        print(f"benchmark: {scene_id}: ok", file=sys.stderr, flush=True)
+            else:
+                result = ingest(args.xview3, args.scene, data, args.config, args.product_name)
         else:
             scenes = ([p.parent.name for p in sorted((data / "runs").glob("xv3_*/benchmark_ingest.summary.json"))]
                       if args.all else args.scene)
             result = run_benchmark(scenes, data, [m.strip() for m in args.methods.split(",")], args.config,
                                    ensemble=args.ensemble, a5000=args.a5000, commands_only=args.commands_only,
                                    out=args.out)
-        print(json.dumps(result, allow_nan=False))
-    except (ValueError, OSError, KeyError, TypeError, RuntimeError, ImportError,
-            rasterio.errors.RasterioError) as error:
-        parser.exit(1, f"benchmark: {error}\n")
+        print(json.dumps(result, allow_nan=False), flush=True)
+        if args.command == "ingest" and args.all and any(row["status"] == "failed" for row in result):
+            parser.exit(1)
+    except CLI_ERRORS as error:
+        parser.exit(1, f"benchmark: {exception_message(error)}\n")
 
 
 if __name__ == "__main__":
