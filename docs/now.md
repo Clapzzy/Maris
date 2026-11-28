@@ -62,7 +62,7 @@ The live state the command center needs beyond `hk status` and the task files. U
 
 ## Agenda from Sat 18:50 (Claude usage low; Codex does the work, Claude verifies)
 
-Running: Codex 043 fix (real OSM pipelines via maps.mail.ru mirror; cables stay placeholder), 044 (no "dark" without AIS coverage + gaps/loiter from own AIS log), 045 (classifier v2, gated on beating majority baseline 0.882). Job xv3-ingest2 → chained xv3-benchmark (--a5000) on 6 validation scenes.
+Running: Codex 042 fix (ingest "Write failed" on real xView3 scenes; then run ingest + benchmark commands it gives), 043 fix (real OSM pipelines via maps.mail.ru mirror; cables stay placeholder), 044 (no "dark" without AIS coverage + gaps/loiter from own AIS log), 045 (classifier v2, gated on beating majority baseline 0.882). xv3-ingest2 failed (Write failed) → 042 fix.
 
 Claude must verify before merge (do not trust Codex receipts alone):
 1. 043: pipelines.geojson really holds OSM TurkStream/Blue Stream/CPC geometry (plot over land.gpkg), licences kept, cables still marked placeholder; rebuild context, `--force risk` both scenes, check nearest_infrastructure values changed sensibly.
