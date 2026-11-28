@@ -1,0 +1,16 @@
+{
+  "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "acquisition_time": "2026-11-28T04:21:15+00:00",
+  "ships": [
+    {"id": "b", "lon": 0, "lat": 0, "category": "dark", "source": "radar", "points": 3, "level": "medium", "risk_terms": [{"rule": "dark", "points": 3}], "nearest_ais_mmsi": 999999999},
+    {"id": "a", "lon": 0.01, "lat": 0, "category": "matched", "source": "radar", "mmsi": 123456789, "points": 3, "level": "medium", "risk_terms": [{"rule": "long_ship", "points": 3}], "length_m": 140, "ais": {"name": "TEST SHIP", "mmsi": 123456789, "sog": 1.5, "cog": 90, "length": 130}},
+    {"id": "c", "lon": 0.02, "lat": 0, "category": "no_ais_coverage", "source": "radar", "points": 0, "level": "low", "risk_terms": [{"rule": "no_ais_coverage", "points": 0}]},
+    {"id": "d", "lon": 0.03, "lat": 0, "category": "ais_only_small", "source": "ais", "mmsi": 222222222, "name": "AIS ONLY", "sog": 4, "points": 0, "level": "low", "risk_terms": []},
+    {"id": "e", "lon": 0.04, "lat": 0, "category": "suspected_spoofing", "source": "ais", "points": 3, "level": "medium", "risk_terms": [{"rule": "suspected_spoofing", "points": 3}]}
+  ],
+  "excluded": [
+    {"id": "f", "lon": 0.05, "lat": 0, "category": "ignored", "source": "radar"},
+    {"id": "g", "lon": 0.06, "lat": 0, "category": "not_observable", "source": "ais"}
+  ],
+  "expected_counts": {"detections": 4, "matched": 1, "radar_only": 2, "ais_only": 1, "ais_mismatch": 1, "no_ais_coverage": 1, "outside_radar": 1, "ignored": 1, "low": 2, "medium": 3, "high": 0, "examples": {"total": 0, "low": 0, "medium": 0, "high": 0}}
+}

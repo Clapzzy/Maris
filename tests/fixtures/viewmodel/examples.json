@@ -1,0 +1,26 @@
+[
+  {
+    "display_number": 999,
+    "id": "example-dark-near-cable",
+    "lon": 0,
+    "lat": 0,
+    "risk_level": "high",
+    "total_points": 6,
+    "reasons": [
+      {"label": "No AIS broadcast matches this echo", "points": 3},
+      {"label": "Very close to a cable or pipeline", "points": 3}
+    ],
+    "context": [],
+    "ais_status": "dark",
+    "ais": {"name": null, "mmsi": null, "speed_knots": null, "course_degrees": null},
+    "length_m": null,
+    "type_label": "probable type: cargo (experimental)",
+    "nearest_infrastructure": {
+      "name": "Test cable", "kind": "cable", "distance_m": 0,
+      "placeholder": false, "line": [[0,0],[0,0]]
+    },
+    "chip_image_path": null,
+    "example": false,
+    "example_note": "Hand-written demonstration of a high-risk case; not a real detection."
+  }
+]

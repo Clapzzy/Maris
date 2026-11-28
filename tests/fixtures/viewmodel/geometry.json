@@ -1,0 +1,9 @@
+{
+  "footprint": {"type": "Polygon", "coordinates": [[[-0.1,-0.1],[0.1,-0.1],[0.1,0.1],[-0.1,0.1],[-0.1,-0.1]]]},
+  "cable": {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[0,-0.01],[0,0.01]]}, "properties": {"name": "Test cable", "source": "fixture", "placeholder": false, "attribution": "Fixture author"}},
+  "pipeline": {"type": "Feature", "geometry": {"type": "MultiLineString", "coordinates": [[[1,0],[1.01,0]]]}, "properties": {"name": "Demo pipe", "source": "placeholder", "placeholder": true}},
+  "mask": [[1,1],[1,0]],
+  "mask_transform": [0.01,0,0,0,-0.01,0.02],
+  "mask_area_km2": 3.6927215,
+  "equatorial_distance_m": 1113.194908
+}
