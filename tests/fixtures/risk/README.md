@@ -51,6 +51,15 @@ risk outputs, scores dark +3, and has no ship neighbour. Scene summaries count
 scored ships by level and disclose excluded infrastructure as `ignored_count`.
 An all-ignored scene has zero ships and still produces the three risk files.
 
+The `not_observable` upstream inputs supply mask membership `[false, false]`
+to real matching for two AIS rows: one about 111 m from a dark radar ship,
+one about 11.1 km away. Neither can pair, hide dark or become spoofing evidence.
+Risk omits both from scoring and neighbour searches: the only ship scores
+dark +3, with no offshore neighbour +2. Their lengths exceed 100 m, and one
+has no speed; neither enters level or missing-speed counts. Mixed and
+excluded-only scenes separately report `not_observable_count: 2` and
+`ignored_count: 1`, preserve match inputs and produce all three risk files.
+
 The geometry reuse regression combines the two competing radar detections,
 ignored platform and context fixtures. Expected scores are 3+2+2+1=8 for the
 matched slow/long ship and 3+2=5 for its competitor. Their cable distances

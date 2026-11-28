@@ -91,6 +91,47 @@ def test_scene_with_cached_ongoing_gaps(scene_files):
     assert props["points"] == 6  # Spoof 3 + gap once 2 + length 1.
 
 
+def test_not_observable_ais_is_neither_scored_nor_a_ship_neighbour():
+    features = upstream_match("not_observable")
+    original = deepcopy(features)
+    # Excluded AIS within 2 km cannot hide dark; the distant long AIS cannot spoof.
+    assert [f["properties"]["category"] for f in features] == [
+        "dark", "not_observable", "not_observable"]
+    for feature in features[1:]:
+        assert feature["properties"]["nearest_unmatched_radar_id"] is None
+        assert feature["properties"]["nearest_unmatched_radar_distance_m"] is None
+    land = Polygon([[-1, -1], [-.5, -1], [-.5, 1], [-1, 1]])
+    results = score(features, land=land)
+    assert [f["id"] for f in results] == ["vessel"]
+    assert results[0]["properties"]["points"] == 3  # Dark only; no false offshore +2.
+    assert results[0]["properties"]["nearest_ship_distance_m"] is None
+    assert features == original
+
+
+@pytest.mark.parametrize("only_excluded", [False, True])
+def test_not_observable_excluded_from_scene_ship_counts(scene_files, only_excluded):
+    data, run, config_path = scene_files
+    add_land(data)
+    document = json.loads((run / "match.geojson").read_text())
+    document["features"] = upstream_match("not_observable")[1 if only_excluded else 0:]
+    # Keep ignored_count separate from the two outside-mask AIS positions.
+    document["features"].append(upstream_match("ignored")[1])
+    source = run / "match.geojson"
+    source.write_text(json.dumps(document))
+    before = source.read_bytes()
+    summary = risk.risk(SCENE, data, config_path)
+    assert summary["count"] == (0 if only_excluded else 1)
+    assert summary["not_observable_count"] == 2
+    assert summary["ignored_count"] == 1
+    assert summary["counts_by_level"] == {"low": 0, "medium": 0 if only_excluded else 1, "high": 0}
+    assert summary["evidence"]["ships_without_ais_speed"] == (0 if only_excluded else 1)
+    output = json.loads((run / "risk.geojson").read_text())
+    assert [f["id"] for f in output["features"]] == ([] if only_excluded else ["vessel"])
+    assert json.loads((run / "risk.summary.json").read_text()) == summary
+    assert (run / "risk.png").is_file()
+    assert source.read_bytes() == before
+
+
 def test_ignored_platform_is_neither_scored_nor_a_ship_neighbour():
     features = upstream_match("ignored")
     original = deepcopy(features)
@@ -397,6 +438,7 @@ def test_empty_scene(scene_files):
     (run / "match.geojson").write_text(json.dumps(document))
     summary = risk.risk(SCENE, data, config_path)
     assert summary["count"] == 0
+    assert summary["not_observable_count"] == 0
     assert summary["counts_by_level"] == {"low": 0, "medium": 0, "high": 0}
     assert json.loads((run / "risk.geojson").read_text())["features"] == []
     assert (run / "risk.png").is_file()

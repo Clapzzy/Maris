@@ -12,6 +12,16 @@
     ],
     "ais": [{"mmsi":111111111,"lon":0.18,"lat":0,"sog":1,"length":101}]
   },
+  "not_observable": {
+    "radar": [
+      {"type":"Feature","id":"vessel","geometry":{"type":"Point","coordinates":[0.3,0]},"properties":{"length_m":90}}
+    ],
+    "ais": [
+      {"mmsi":111111111,"lon":0.301,"lat":0,"sog":null,"length":150},
+      {"mmsi":222222222,"lon":0.4,"lat":0,"sog":1,"length":101}
+    ],
+    "ais_observable": [false, false]
+  },
   "ignored": {
     "radar": [
       {"type":"Feature","id":"vessel","geometry":{"type":"Point","coordinates":[0.3,0]},"properties":{"length_m":90}},

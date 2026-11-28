@@ -124,7 +124,7 @@ def gap_mmsis(features, acquisition, lookback_days):
 
 
 def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
-    """Return copied ship features, excluding ignored infrastructure detections.
+    """Return copied ships, excluding ignored detections and unobservable AIS.
 
     `land` is the available WGS84 Polygon/MultiPolygon geometry, or None.
     Slow motion is sourced only from AIS `sog` on a ship with a known MMSI.
@@ -133,7 +133,8 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
     points, limits = settings["points"], settings["thresholds"]
     segment = settings["line_segment_degrees"]
     gap_ids = gap_mmsis(gaps, acquisition, limits["gap_lookback_days"])
-    features = [feature for feature in features if feature["properties"].get("category") != "ignored"]
+    features = [feature for feature in features
+                if feature["properties"].get("category") not in {"ignored", "not_observable"}]
     ships = []
     for feature in features:
         position = shape(feature["geometry"])
@@ -372,6 +373,8 @@ def risk(scene, data_dir, config_path=ROOT / "config.yaml"):
         feature["properties"].update(metadata)
     summary = dict(metadata, step="risk", count=len(features),
         ignored_count=sum(f["properties"]["category"] == "ignored" for f in document["features"]),
+        not_observable_count=sum(f["properties"]["category"] == "not_observable"
+                                 for f in document["features"]),
         counts_by_level={level: sum(f["properties"]["level"] == level for f in features)
                          for level in ("low", "medium", "high")},
         thresholds=settings, input_files=[str(path) for path in inputs],
