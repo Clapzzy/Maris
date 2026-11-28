@@ -57,3 +57,5 @@ The live state the command center needs beyond `hk status` and the task files. U
 2. 006 merged (CFAR −15 dB floor + VH agreement: 0FF7 169 → 10, A1F4 5/5). Rerun comparisons after step 1.
 3. Codex implement 032 running (xView3 detector + hybrid CFAR→xView3 + A5000 script).
 4. Labels from the team → labelkit collect → accuracy per detector.
+
+- D4 answered 28 Nov 17:05: push allowed (no Claude attribution). Pushed main e102998; use `hk merge --push` from now on. Backup ref of the pre-reword main: branch backup-before-reword.
