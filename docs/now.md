@@ -14,21 +14,21 @@ The live state the command center needs beyond `hk status` and the task files. U
 - `.env` has: AISSTREAM_KEY, LAB_TOKEN, SH_CLIENT_ID, SH_CLIENT_SECRET, CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY, GFW_TOKEN. All five services were checked working on 27 Nov 23:50.
 - Lab (Raya's CDSE account, Large): 4 CPU, 16 GB, no GPU, 132 GB scratch; see docs/lab.md. S3 keys are NOT on the lab (Martin has not decided whether to copy his keys to Raya's server); GRDs download on this PC (46 GB free).
 
-## Running at handover (Sat 12:50)
+## Running at handover (Sat 14:10)
 
-- End to end on S1C_…_A1F4 via `python -m maris.run`: CFAR 5 ships (split responses merged), 4 matched, 1 unmatched radar, 59 AIS not_observable (ports), risk all LOW, 0 alerts. Demo app runs all 5 steps (job demo-app on :8599; screenshots .hk/scratch/demo_step*.png); presentation fix 028 running (black overlay, zoom, step-5 counts, rounding, chip size, no blue/cyan).
-- Job `sunday-batch`: `maris.run --watch --since 2026-11-29T00:00Z --every 600 --min-sea 0.15` (restarted 12:35 on main 148dc14 with the alerts step). Expected scene: Sun ~04:12 UTC S1D Varna–Balchik.
-- Codex: fix 028 (demo look), implement 031 (xView3 trial; founder said try it before YOLO). Job yolo-ft-prepare (LS-SSDD VV 8-bit subset; train next with .hk/scratch/030-yolo-finetune/train-yolo.sh).
-- Label kit in Drive "Maris – CASSINI Hackathon 2026/Labelling kit (ArcGIS Pro)" with READ ME doc and "Returned labels" folder (https://drive.google.com/drive/folders/1g8x6zAb7XhM6K-ZWeDVkVh8VOkV9Gr7A).
-- git stash@{0}: someone's uncommitted cfar.py docstring removal (12:01), kept for its owner.
-- Disk: 105 GB free after cache cleanup.
+- Codex blocked until 15:53 (accounts 1 and 3 at 100% of the 5h window; account 2 shows 0% but codex-lb refuses it: 'No account selected … rate limit'). Queue at 15:53, in order: respawn fix 004 (VV zeros around the Danube mouth on 0FF7; WIP 4ae53df), fix 006 (CFAR absolute floor/dual-pol; WIP e2533da), then implement 032 (xView3 as detector + A5000 ensemble).
+- Detector evidence (tasks/006-cfar.inspect.md): A1F4 all three find the same 5 ships; 0FF7 CFAR 169 / xView3 53 / fine-tuned YOLO 4,340. Lead candidate xView3; decision on the team's labels.
+- A5000: WireGuard /etc/wireguard/maris-a5000.conf (wg-quick up maris-a5000, not enabled at boot); `ssh a5000` = gorobg@192.168.1.75, key ~/.ssh/id_ed25519_a5000; 2× RTX A5000 but ~18 GB each held by user andrey's llama server (ask before expecting full GPUs); ~/maris has venv (torch 2.9.1+cu128, uv in ~/maris/bin), 15 GB disk free; upload ~57 MB/s.
+- Demo app on A1F4 passes all 5 steps (resolution fix merged); 0FF7 full rehearsal via maris.run passed all 8 steps.
+- Jobs: ais, sunday-batch (watch from 2026-11-29T00:00Z, min-sea 0.15, alerts step included).
+- Figma: new page 'Redesign — editorial' (3 screens + style notes) in file 6s6wFmGhYMv5XPhBWp6TbD.
+- git stash@{0}: someone's cfar.py docstring edit, kept for its owner.
 
 ## Next, in order
 
-1. 028 lands → re-screenshot the demo; then rehearse `maris.run` on …0FF7 end to end.
-2. yolo-ft-prepare done → start train-yolo.sh (GPU job). 031 done → xView3 GPU run on A1F4 and 0FF7 → compare with CFAR.
-3. Labels returned → `maris.labelkit collect` → `maris.accuracy` for CFAR, YOLO, xView3 (same areas).
-4. 18:00 gate: one scene end to end (met at pipeline level on A1F4; app polish pending).
+1. 15:53: respawn 004, 006; then 032. Re-run CFAR/xView3/YOLO comparisons after 004.
+2. Labels from the team → labelkit collect → accuracy for each detector (same areas).
+3. 18:00 gate status to the founder.
 
 ## Scenes
 
