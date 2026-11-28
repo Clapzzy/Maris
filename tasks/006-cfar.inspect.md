@@ -34,3 +34,7 @@ CFAR 8 detections = 5 distinct ships (3 large, 2 small) + 3 split-response dupli
 ## xView3 (031, r34-10m-v1) vs CFAR on A1F4, 12:55
 
 Both 5 detections, the same 5 ships (crop grid xview3_compare.r34-10m-v1.png: all "both"); xView3 positions on the hull centre, CFAR on the brightest peak. AIS ≥1 km offshore within 150 m: xView3 4/4, CFAR 3/4 (one CFAR peak 188 m from AIS). RTX 3060 Ti, peak RSS 1.8 GB. n is tiny; labels decide.
+
+## xView3 vs CFAR on 0FF7 (western shelf, no AIS), 13:25
+
+CFAR 169, xView3 53, 10 in common. "Both" crops: clear ships. CFAR-only crops: speckle in dark low-backscatter water (FAIL → fix 006 absolute floor / dual-pol). xView3-only crops: bright targets on black where VV = 0 (VH valid) around the Danube mouth → calibration bug suspected (fix 004). Evidence .hk/scratch/xview3-cfar-0ff7.png.
