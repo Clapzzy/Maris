@@ -1,4 +1,4 @@
-# Now (handover, Sat 28 Nov 22:55 Sofia)
+# Now (handover, Sat 28 Nov 23:15 Sofia)
 
 The live state the command center needs beyond `hk status` and the task files. Read this, then `scripts/hk status`, then `/loop /tick`. Update it at each gate; delete what is no longer true.
 
@@ -35,6 +35,14 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 - Placeholder video: dist/video/maris-demo-placeholder.mp4 (91 s = A1F4 43 s + 0FF7 48 s, captions on, recorded with scripts/record_demo.sh; needs PATH=.venv/bin). Frames checked.
 - xView3 benchmark (6 scenes) done 22:17: dist/benchmark/xview3.md. Ship labels 1518 = validation.csv per scene (ship = vessel non-LOW, unsure = LOW, platform = is_vessel False), checked. Overall: xview3 P 0.723 R 0.742 F1 0.733; hybrid P 0.752 R 0.626 F1 0.683; cfar P 0.272 R 0.511 F1 0.355. 049 merged (shore bins fixed: FP now split <2 km / 2–20 / >20 and sum to totals; cached rescoring; --force). **xView3/hybrid numbers are in-sample, not held-out**: checkpoint is selimsef `val_only_TimmUnet_resnet34_77_xview`; his README: "In the end I used pure validation data with small holdout sets for evaluation" (github.com/selimsef/xview3_solution). Only CFAR's xView3 numbers are clean. Slides: CFAR only, or xView3 numbers labelled 'model trained on these scenes'. 3 extra scenes ingested 22:28; xv3-bench-more (inference, --out dist/benchmark/xview3-new3) running; then `maris.benchmark run --all --methods cfar,xview3,hybrid --ensemble r34 --a5000 --out dist/benchmark/xview3-9-shore-fixed.md` (reuses cache).
 - Drive returns c01 (S1C 11 Nov) and b01 (Bosphorus 18 Nov) are also empty templates. Only a08 (6 ships) has labels. Martin says more labelled ships exist: location unknown, asked.
+
+## Night plan (Martin, 23:10)
+
+- Martin chose a new map page (web, Leaflet/MapLibre) built from his WIP design (tasks/051-design/*.png; Figma access Sunday). Streamlit stays as fallback. Tonight only the parts any design needs.
+- Demo may show 1–2 example high/medium ships (proof of concept); how they are marked on screen is still open (data carries `example: true`).
+- Raw scene data may be deleted once results are saved (Martin's rule); results never.
+- Running Codex: 050 scene scan (plan + runner that deletes raw after results), 051 ships.json view model, 052 offline satellite basemap. After 051 merges: bare map page reading ships.json. Claude: merge only, 60-min wakeups; full inspection after the Claude 5h reset (~03:00).
+- Next for Claude: read 050 plan.json, start `hk job` scan on top scenes; A5000 xView3/hybrid on the scanned scenes.
 
 ## Merged at 21:05 (all pushed; main = f99ffc8)
 
