@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "totalFeatures": 2,
+  "numberMatched": 2,
+  "numberReturned": 2,
+  "timeStamp": "2026-11-28T00:00:00Z",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"iso_ter1": "BGR", "geoname": "Fixture overlapping claim", "mrgid": 1, "pol_type": "Overlapping claim", "iso_sov1": "BGR", "iso_sov2": "ROU", "iso_sov3": null},
+      "geometry": {"type": "Polygon", "coordinates": [
+        [[-1,-1],[1,-1],[1,3],[-1,3],[-1,-1]],
+        [[0.25,0.25],[0.25,0.75],[0.75,0.75],[0.75,0.25],[0.25,0.25]]
+      ]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"iso_ter1": "ROU", "geoname": "Fixture Romanian EEZ", "mrgid": 2, "pol_type": "200NM", "iso_sov1": "ROU"},
+      "geometry": {"type": "MultiPolygon", "coordinates": [
+        [[[1,0],[1.5,0],[2,0],[3,0],[3,2],[1,2],[1,0]]],
+        [[[10,10],[11,10],[11,11],[10,11],[10,10]]]
+      ]}
+    }
+  ]
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -13,6 +14,8 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 import yaml
 
@@ -121,6 +124,13 @@ def normalise(feature, layer, filename):
         if len(country) != 3 or not country.isascii() or not country.isalpha():
             raise ValueError("country must be an ISO3 code")
         result["country"] = country
+        if layer == "eez":
+            # Retain redistribution terms and the source's overlapping claims.
+            for key in ("source_url", "licence", "licence_url", "attribution", "mrgid",
+                        "boundary_type", "sovereign_claims", "clip_bbox",
+                        "simplify_tolerance_degrees", "retrieved_at_utc", "raw_sha256"):
+                if key in properties:
+                    result[key] = properties[key]
     elif layer in ("zones", "ignore"):
         kind = required(properties, "kind")
         allowed = {"thin_ais", "war_affected"} if layer == "zones" else {"platform", "buoy", "wind"}
@@ -288,6 +298,110 @@ def load_config(path):
     return config
 
 
+def eez_request_url(config):
+    settings = config["context"]
+    countries = settings["eez_countries"]
+    if not countries or any(len(code) != 3 or not code.isascii() or not code.isalpha()
+                            or code != code.upper() for code in countries):
+        raise ValueError("eez_countries must contain uppercase ISO3 codes")
+    bbox = ",".join(map(str, config["aoi"]["bbox"]))
+    codes = ",".join(f"'{code}'" for code in countries)
+    return settings["eez_wfs_url"] + "?" + urlencode({
+        "service": "WFS", "version": "1.0.0", "request": "GetFeature",
+        "typeName": settings["eez_wfs_layer"], "outputFormat": "application/json",
+        "srsName": "EPSG:4326", "maxFeatures": settings["eez_max_features"],
+        "CQL_FILTER": f"BBOX(the_geom,{bbox},'EPSG:4326') AND iso_ter1 IN ({codes})",
+    })
+
+
+def prepare_eez(raw, config, source_url):
+    """Clip a complete Marine Regions response without inventing country borders."""
+    from shapely.geometry import box, mapping, shape
+
+    document = json.loads(raw)
+    if document.get("type") != "FeatureCollection":
+        raise ValueError("expected an EEZ FeatureCollection")
+    features = document["features"]
+    for key in ("numberMatched", "totalFeatures"):
+        if key in document and int(document[key]) != len(features):
+            raise ValueError("incomplete EEZ response; refusing truncated boundaries")
+    settings = config["context"]
+    if len(features) >= settings["eez_max_features"]:
+        raise ValueError("EEZ response reached feature limit")
+    tolerance = settings["eez_simplify_tolerance_degrees"]
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("EEZ simplification tolerance must be positive and finite")
+    extent = box(*config["aoi"]["bbox"])
+    countries = set(settings["eez_countries"])
+    result = []
+    for feature in features:
+        props = fields(feature["properties"])
+        country = required(props, "iso_ter1")
+        if country not in countries:
+            continue
+        geom = shape(geometry(feature["geometry"]))
+        if not geom.is_valid or geom.geom_type not in GEOMETRIES["eez"]:
+            raise ValueError("invalid source EEZ polygon")
+        # Clip first: the Russian and Turkish features extend far beyond the AOI.
+        geom = geom.intersection(extent)
+        if geom.is_empty or geom.area == 0:
+            continue
+        geom = geom.simplify(tolerance, preserve_topology=True)
+        if not geom.is_valid or geom.geom_type not in GEOMETRIES["eez"]:
+            raise ValueError("invalid clipped EEZ polygon")
+        result.append({"type": "Feature", "geometry": mapping(geom), "properties": {
+            "country": country, "name": required(props, "geoname"),
+            "source": "Marine Regions EEZ (Flanders Marine Institute)",
+            "source_url": source_url,
+            "licence": "CC BY 4.0", "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "Flanders Marine Institute (VLIZ), Marine Regions, World EEZs",
+            "placeholder": False, "approximate": True,
+            "mrgid": props.get("mrgid"), "boundary_type": props.get("pol_type"),
+            "sovereign_claims": sorted({props[key] for key in ("iso_sov1", "iso_sov2", "iso_sov3")
+                                        if props.get(key)}),
+            "clip_bbox": config["aoi"]["bbox"], "simplify_tolerance_degrees": tolerance,
+            "retrieved_at_utc": document.get("timeStamp"),
+            "raw_sha256": hashlib.sha256(raw).hexdigest(),
+        }})
+    if {f["properties"]["country"] for f in result} != countries:
+        raise ValueError("EEZ response does not cover every configured country in the AOI")
+    return collection(sorted(result, key=lambda f: (f["properties"]["country"],
+                                                   f["properties"]["name"])))
+
+
+def eez_bytes(document, config):
+    data = (json.dumps(document, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    if len(data) > config["context"]["eez_max_bytes"]:
+        raise ValueError("simplified EEZ exceeds configured byte limit")
+    return data
+
+
+def download_eez(data_root, config):
+    """One request, no retries or pagination; replay the immutable raw cache offline."""
+    url = eez_request_url(config)
+    cache = Path(data_root) / "raw" / "context" / hashlib.sha256(url.encode()).hexdigest()
+    raw_path = cache / "response.geojson"
+    if not raw_path.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        with urlopen(url, timeout=config["context"]["eez_timeout_seconds"]) as response:
+            raw = response.read()
+        raw_path.write_bytes(raw)
+        (cache / "request.txt").write_text(url + "\n")
+    raw = raw_path.read_bytes()
+    document = prepare_eez(raw, config, url)
+    content = eez_bytes(document, config)
+    output = Path(data_root) / "context" / "incoming" / "eez" / "marine_regions.geojson"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # A refresh must never replace an existing researcher or curated file.
+    if output.exists():
+        if output.read_bytes() != content:
+            raise ValueError(f"refusing to overwrite {output}")
+    else:
+        with output.open("xb") as stream:
+            stream.write(content)
+    return output
+
+
 def draw_map(layers, config, path):
     # Keep the backend and its cache local; no display or tile service is needed.
     os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "maris-matplotlib"))
@@ -359,6 +473,8 @@ def build(data_root, config):
         if not files:
             files = [placeholders / f"{layer}.geojson"]
         features = [feature for path in files for feature in load_layer(path, layer)]
+        if mode == "placeholder" and features and not any(f["properties"]["placeholder"] for f in features):
+            mode = "bundled"
         layers[layer] = features
         inputs.extend(str(path) for path in files)
         summaries[layer] = {
@@ -395,16 +511,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     parser.add_argument("--build", action="store_true", help="normalise all six layers and write the context map")
+    parser.add_argument("--download-eez", action="store_true",
+                        help="cache one AOI WFS response and stage EEZs in context/incoming/eez")
     args = parser.parse_args()
-    if not args.build:
-        parser.error("choose --build")
+    if not (args.build or args.download_eez):
+        parser.error("choose --build or --download-eez")
     data = data_root()
     try:
         config = load_config(args.config)
-        summary = build(data, config)
+        if args.download_eez:
+            print(download_eez(data, config))
+        if args.build:
+            summary = build(data, config)
+            print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"context: {error}\n")
-    print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))
 
 
 if __name__ == "__main__":

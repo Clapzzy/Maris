@@ -128,15 +128,26 @@ def test_build_cli_placeholders_summary_and_map(tmp_path, config, monkeypatch):
     context.main()
     output = tmp_path / "context"
     summary = json.loads((output / "context.summary.json").read_text())
-    expected = {"cables": 1, "pipelines": 2, "eez": 0, "ports": 8, "zones": 0, "ignore": 1}
+    expected = {"cables": 1, "pipelines": 2, "eez": 6, "ports": 8, "zones": 0, "ignore": 1}
     assert {layer: item["feature_count"] for layer, item in summary["layers"].items()} == expected
     for layer, count in expected.items():
         data = json.loads((output / f"{layer}.geojson").read_text())
         assert data["type"] == "FeatureCollection"
         assert len(data["features"]) == count
-        assert all(f["properties"]["source"] == "placeholder" for f in data["features"])
-        assert summary["layers"][layer]["placeholder_count"] == count
-        assert summary["layers"][layer]["sources"] == (["placeholder"] if count else [])
+        if layer == "eez":
+            assert {f["properties"]["country"] for f in data["features"]} == {
+                "BGR", "ROU", "UKR", "RUS", "GEO", "TUR"}
+            assert all(f["properties"]["name"] and not f["properties"]["placeholder"]
+                       and f["properties"]["licence"] == "CC BY 4.0"
+                       and "Flanders Marine Institute" in f["properties"]["attribution"]
+                       for f in data["features"])
+            assert summary["layers"][layer]["placeholder_count"] == 0
+            assert summary["layers"][layer]["sources"] == ["eez.geojson"]
+            assert summary["layers"][layer]["input_mode"] == "bundled"
+        else:
+            assert all(f["properties"]["source"] == "placeholder" for f in data["features"])
+            assert summary["layers"][layer]["placeholder_count"] == count
+            assert summary["layers"][layer]["sources"] == (["placeholder"] if count else [])
     ports = json.loads((output / "ports.geojson").read_text())["features"]
     assert {f["properties"]["name"] for f in ports} == {
         "Varna", "Burgas", "Constanta", "Istanbul", "Odesa", "Novorossiysk", "Batumi", "Poti"}
@@ -188,3 +199,107 @@ def test_explicit_empty_layer_and_no_maris_data(tmp_path, config, monkeypatch):
     monkeypatch.setattr("sys.argv", ["context", "--build"])
     context.main()
     assert calls[0][0] == tmp_path / "data"
+
+
+@pytest.fixture
+def eez_config(config):
+    config["aoi"]["bbox"] = [0, 0, 2, 2]
+    config["context"]["eez_countries"] = ["BGR", "ROU"]
+    return config
+
+
+def test_eez_fixture_clips_simplifies_and_preserves_source_claims(eez_config, tmp_path):
+    from shapely.geometry import Polygon, box, shape
+
+    raw = (FIXTURES / "eez-wfs.geojson").read_bytes()
+    result = context.prepare_eez(raw, eez_config, "https://geo.vliz.be/fixture")
+    bulgaria, romania = result["features"]
+    # Hand calculation: clipped 1 x 2 rectangle minus 0.5 x 0.5 hole = 1.75.
+    expected = Polygon([(0, 0), (1, 0), (1, 2), (0, 2)], holes=[
+        [(0.25, 0.25), (0.25, 0.75), (0.75, 0.75), (0.75, 0.25)]])
+    assert shape(bulgaria["geometry"]).equals(expected)
+    assert shape(bulgaria["geometry"]).area == 1.75
+    assert shape(romania["geometry"]).equals(box(1, 0, 2, 2))
+    assert len(romania["geometry"]["coordinates"][0]) == 5  # redundant vertex removed
+    props = bulgaria["properties"]
+    assert props["name"] == "Fixture overlapping claim"
+    assert props["sovereign_claims"] == ["BGR", "ROU"]
+    assert props["boundary_type"] == "Overlapping claim"
+    assert props["source_url"] == "https://geo.vliz.be/fixture"
+    assert props["licence"] == "CC BY 4.0"
+    assert props["approximate"] is True and props["placeholder"] is False
+    path = tmp_path / "eez.geojson"
+    path.write_bytes(context.eez_bytes(result, eez_config))
+    loaded = context.load_layer(path, "eez")
+    for before, after in zip(result["features"], loaded):
+        for key in before["properties"].keys() - {"source"}:
+            assert after["properties"][key] == before["properties"][key]
+        assert after["properties"]["source"] == "eez.geojson"
+
+
+def test_download_eez_one_request_cache_and_no_overwrite(tmp_path, eez_config, monkeypatch):
+    from io import BytesIO
+    from urllib.parse import parse_qs, urlsplit
+
+    raw = (FIXTURES / "eez-wfs.geojson").read_bytes()
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append((url, timeout))
+        return BytesIO(raw)
+
+    monkeypatch.setattr(context, "urlopen", fetch)
+    monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr(context, "load_config", lambda path: eez_config)
+    monkeypatch.setattr("sys.argv", ["context", "--download-eez", "--build"])
+    context.main()
+    path = tmp_path / "context" / "incoming" / "eez" / "marine_regions.geojson"
+    assert context.download_eez(tmp_path, eez_config) == path
+    assert len(calls) == 1
+    params = parse_qs(urlsplit(calls[0][0]).query)
+    assert params["typeName"] == ["MarineRegions:eez"]
+    assert params["srsName"] == ["EPSG:4326"]
+    assert params["CQL_FILTER"] == [
+        "BBOX(the_geom,0,0,2,2,'EPSG:4326') AND iso_ter1 IN ('BGR','ROU')"]
+    assert next((tmp_path / "raw" / "context").glob("*/response.geojson")).read_bytes() == raw
+    output = json.loads((tmp_path / "context" / "eez.geojson").read_text())
+    assert [f["properties"]["country"] for f in output["features"]] == ["BGR", "ROU"]
+    path.write_text("curated researcher input")
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        context.download_eez(tmp_path, eez_config)
+    assert path.read_text() == "curated researcher input"
+    assert len(calls) == 1
+
+
+def test_incomplete_or_oversized_eez_is_rejected(eez_config):
+    document = json.loads((FIXTURES / "eez-wfs.geojson").read_bytes())
+    document["totalFeatures"] = 3
+    with pytest.raises(ValueError, match="incomplete"):
+        context.prepare_eez(json.dumps(document).encode(), eez_config, "fixture")
+    document["totalFeatures"] = 2
+    eez_config["context"]["eez_countries"].append("UKR")
+    with pytest.raises(ValueError, match="every configured country"):
+        context.prepare_eez(json.dumps(document).encode(), eez_config, "fixture")
+    eez_config["context"]["eez_max_bytes"] = 10
+    with pytest.raises(ValueError, match="byte limit"):
+        context.eez_bytes(document, eez_config)
+
+
+def test_bundled_eez_is_real_valid_clipped_and_under_one_mb(config):
+    from shapely.geometry import box, shape
+
+    source = context.ROOT / "data_sources" / "eez.geojson"
+    assert sum(p.stat().st_size for p in source.parent.iterdir() if p.is_file()) < 1_000_000
+    features = json.loads(source.read_bytes())["features"]
+    assert {f["properties"]["country"] for f in features} == {"BGR", "ROU", "UKR", "RUS", "GEO", "TUR"}
+    extent = box(*config["aoi"]["bbox"])
+    for feature in features:
+        geom = shape(feature["geometry"])
+        props = feature["properties"]
+        assert geom.is_valid and geom.area > 0 and extent.covers(geom)
+        assert props["source"] != "placeholder" and props["placeholder"] is False
+        assert props["source_url"].startswith("https://geo.vliz.be/geoserver/MarineRegions/wfs?")
+        assert props["licence"] == "CC BY 4.0"
+        assert "Flanders Marine Institute" in props["attribution"]
+    ukraine, = [f for f in features if f["properties"]["country"] == "UKR"]
+    assert ukraine["properties"]["sovereign_claims"] == ["RUS", "UKR"]

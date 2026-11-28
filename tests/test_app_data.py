@@ -72,7 +72,12 @@ def test_context_placeholders_and_real_override(run):
     layers = data.load_context(root)
     assert layers["cables"]["features"]
     assert all(f["properties"]["display_name"].endswith("[placeholder]") for f in layers["cables"]["features"])
-    assert layers["eez"]["features"] == []
+    assert {f["properties"]["country"] for f in layers["eez"]["features"]} == {
+        "BGR", "ROU", "UKR", "RUS", "GEO", "TUR"}
+    assert all(not f["properties"]["placeholder"]
+               and f["properties"]["display_name"].endswith("[approximate]")
+               and f["properties"]["licence"] == "CC BY 4.0"
+               for f in layers["eez"]["features"])
     write_json(root / "context/cables.geojson", {"type": "FeatureCollection", "features": []})
     assert data.load_context(root)["cables"]["features"] == []
 
@@ -182,7 +187,7 @@ def test_headless_import_and_offline_map_layers(run, monkeypatch):
     chart = app.build_map(view)
     groups = {child.layer_name: child for child in chart._children.values() if hasattr(child, "layer_name")}
     assert set(groups) == {"Radar quicklook", "Cables [placeholder]", "Pipelines [placeholder]",
-                           "EEZs [no cached features]", "Ships by risk", "AIS positions at scene time", "Unmatched AIS (hollow)"}
+                           "EEZs", "Ships by risk", "AIS positions at scene time", "Unmatched AIS (hollow)"}
     assert len(groups["Ships by risk"]._children) == 3
     assert len(groups["AIS positions at scene time"]._children) == 1
     unmatched = next(iter(groups["Unmatched AIS (hollow)"]._children.values()))

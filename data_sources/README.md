@@ -41,10 +41,43 @@ The committed routes are illustrative straight lines, not surveyed alignments.
 Balchik–Poti connects approximate endpoints; TurkStream and Blue Stream are
 approximate lines. All eight port locations are approximate. Galata uses the task's
 approximate 28.27 E, 43.18 N position; its 500 m radius is illustrative placeholder
-data, not a verified exclusion radius. EEZ and zones placeholders are empty: no
-invented borders or affected areas. The PNG labels placeholder features explicitly;
+data, not a verified exclusion radius. The zones placeholder is empty. EEZs contain
+real source boundaries as described below. The PNG labels placeholder features explicitly;
 EEZs and zones, when supplied, are drawn as outlines (including holes).
 
-`--download-eez` is pending authorization of the Marine Regions WFS host
-`geo.vliz.be` (see task 009 Questions). Until then, supply EEZ files through the
-same incoming directory. No EEZ boundaries are downloaded during `--build`.
+## Marine Regions EEZs
+
+`eez.geojson` is a clipped, simplified derivative of the Marine Regions WFS
+`MarineRegions:eez` layer, retrieved on 2026-11-28 from
+<https://geo.vliz.be/geoserver/MarineRegions/wfs>. Attribution: **Flanders Marine
+Institute (VLIZ), Marine Regions, World EEZs**. Licence: **CC BY 4.0**
+(<https://creativecommons.org/licenses/by/4.0/>). Each feature includes the exact
+request URL, attribution, licence, original Marine Regions ID, raw-response SHA256,
+retrieval timestamp, clipping bbox and simplification tolerance in its properties.
+Normalised build outputs retain these fields; `source` becomes the input basename,
+as with other context inputs. The summary identifies this input as `bundled`.
+
+The WFS query selects BGR, ROU, UKR, RUS, GEO and TUR by `iso_ter1`, intersecting
+the configured AOI. Geometries are clipped to `[27.4, 40.9, 41.8, 46.7]` in WGS84
+and simplified with topology preservation at 0.001 degrees (about 110 m latitude).
+This is a map reference layer, marked `approximate: true` for that simplification.
+The source's Ukraine feature is named "Overlapping claim Ukraine: Ukraine / Russia";
+its name, `boundary_type` and `sovereign_claims` are retained. Country is the source's
+territory ISO3, not a resolution of overlapping claims. Separate feature
+simplification does not guarantee coincident shared edges between countries.
+
+`--build` uses this committed dataset offline. To fetch a new AOI subset, run:
+
+```sh
+MARIS_DATA=/path/to/shared/data python -m maris.context --download-eez --build
+```
+
+The downloader makes at most **one HTTP request per uncached query**, with no
+automatic retries or pagination. Raw responses and request URLs are cached under
+`$MARIS_DATA/raw/context/<query-sha256>/`. A complete response covering every
+configured state is required. The prepared file must fit `context.eez_max_bytes`
+(999999). It is staged at `context/incoming/eez/marine_regions.geojson`; a different
+existing file is never overwritten. Other incoming EEZ files are still combined
+normally, so use a clean incoming directory for a refresh. Change the bbox,
+simplification or WFS settings in `config.yaml`, not in code. A broader query taking
+more than a few minutes should be run by the command center as a job.

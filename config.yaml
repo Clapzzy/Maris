@@ -43,6 +43,13 @@ context:
   map_width_inches: 12
   map_height_inches: 6
   map_dpi: 100
+  eez_wfs_url: https://geo.vliz.be/geoserver/MarineRegions/wfs
+  eez_wfs_layer: MarineRegions:eez
+  eez_countries: [BGR, ROU, UKR, RUS, GEO, TUR]
+  eez_simplify_tolerance_degrees: 0.001  # About 110 m latitude; display boundaries.
+  eez_max_features: 100
+  eez_max_bytes: 999999
+  eez_timeout_seconds: 45
 
 # Distances are metres, speed is AIS knots, length is metres; endpoints are inclusive
 # except speed/length/offshore, whose rules say under/over.

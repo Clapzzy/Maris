@@ -145,7 +145,7 @@ def load_context(data_dir, settings=None):
         collection = load_collection(path) if path.is_file() else {"type": "FeatureCollection", "features": []}
         for feature in collection["features"]:
             props = feature.setdefault("properties", {})
-            placeholder = props.get("placeholder") or props.get("source") == "placeholder" or fallback
+            placeholder = props.get("placeholder") or props.get("source") == "placeholder"
             props["placeholder"] = bool(placeholder)
             props["display_name"] = str(props.get("name", name)) + (" [placeholder]" if placeholder else " [approximate]" if props.get("approximate") else "")
         layers[name] = collection
