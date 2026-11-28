@@ -203,6 +203,12 @@ def test_scene_option_does_not_change_normal_replay():
     assert data.demo_options(["--demo"]).scene is None
 
 
+def test_pitch_toolbar_hides_deploy():
+    import streamlit as st
+
+    assert st.get_option("client.toolbarMode") == "viewer"
+
+
 def make_land(root):
     import numpy as np
     import pyogrio.raw
@@ -213,6 +219,40 @@ def make_land(root):
     pyogrio.raw.write(str(root / "context/land.gpkg"), np.array([polygon.wkb], dtype=object),
                       [], [], driver="GPKG", layer="land", geometry_type="Polygon", crs="EPSG:4326")
     write_json(root / "context/landmask.summary.json", {"attribution": "Fixture land"})
+
+
+def test_fractional_provenance_across_all_cached_artifacts(demo_run):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import rasterio
+
+    root, folder = demo_run
+    stamp = "2026-11-27T12:00:00.202805Z"
+    # Same annotation offset as the real GRD summary, on the tiny synthetic pass.
+    with rasterio.open(folder / "prep.tif", "r+") as raster:
+        raster.update_tags(acquisition_time=stamp)
+    (folder / "app.summary.json").unlink()
+    (folder / "app.png").unlink()
+    data.prepare_overlay(root, SCENE)
+    make_land(root)
+    data.prepare_demo_basemap(root, SCENE, data.load_settings())
+    for path in folder.rglob("*"):
+        if path.suffix not in {".json", ".geojson"}:
+            continue
+        document = json.loads(path.read_text())
+        records = document if isinstance(document, list) else [document]
+        for record in records:
+            record["acquisition_time"] = stamp
+            for feature in record.get("features", []):
+                feature.setdefault("properties", {})["acquisition_time"] = stamp
+        write_json(path, document)
+    rows = [dict(row, acquisition_time=stamp) for row in FIXTURE["ais"]]
+    pq.write_table(pa.Table.from_pylist(rows), folder / "ais_at_scene.parquet")
+    for view in (data.load_view(root, SCENE), data.load_demo_view(root, SCENE)):
+        assert not view["warnings"]
+        assert view["overlay"] and len(view["ais"]) == 2
+    assert all(step["available"] for step in view["steps"])
+    assert view["land"] and not view["steps"][4]["alert"]["fallback"]
 
 
 def test_prepare_cli_basemap_cache_and_no_overwrite(demo_run, monkeypatch, capsys):

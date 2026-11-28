@@ -1,0 +1,114 @@
+{
+  "scene": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "summaries": {
+    "grd.summary.json": {
+      "product_name": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15.202805Z",
+      "counts": {
+        "measurements": 2,
+        "bands": 2,
+        "components": 8
+      }
+    },
+    "preprocess.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "step": "preprocess",
+      "counts": {
+        "total_pixels": 618744861,
+        "valid_pixels": 426189551,
+        "invalid_pixels": 192555310,
+        "aoi_pixels": 111440778,
+        "outside_aoi_pixels": 507304083,
+        "land_or_coast_pixels": 92248303,
+        "sea_pixels": 1392787,
+        "tiles_kept": 11,
+        "tiles_skipped": 1876,
+        "tiles_total": 1887
+      }
+    },
+    "detect.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "step": "detect",
+      "count": 5
+    },
+    "match.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "acquisition_time_utc": "2026-11-28T04:21:27.702693+00:00",
+      "step": "match",
+      "counts_by_category": {
+        "matched": 4,
+        "dark": 0,
+        "ais_only_small": 0,
+        "suspected_spoofing": 0,
+        "ais_only": 0,
+        "ignored": 0,
+        "port": 0,
+        "unmatched_radar": 1,
+        "not_observable": 59
+      }
+    },
+    "risk.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "step": "risk",
+      "count": 5,
+      "counts_by_level": {
+        "low": 5,
+        "medium": 0,
+        "high": 0
+      }
+    },
+    "ais_lookup.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time_utc": "2026-11-28T04:21:27.702693+00:00",
+      "scene_source": "catalogue",
+      "footprint": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              27.644947,
+              42.356983
+            ],
+            [
+              28.048008,
+              43.856728
+            ],
+            [
+              24.78874,
+              44.265049
+            ],
+            [
+              24.464952,
+              42.765823
+            ],
+            [
+              27.644947,
+              42.356983
+            ]
+          ]
+        ]
+      }
+    },
+    "alerts/alerts.summary.json": {
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "product_name": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "step": "alerts",
+      "count": 0,
+      "counts_by_level": {
+        "low": 0,
+        "medium": 0,
+        "high": 0
+      }
+    }
+  }
+}

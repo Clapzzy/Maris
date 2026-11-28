@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from maris.scene_id import data_root
+from maris.scene_id import acquisition_in_interval, data_root
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = ("preprocess", "detect", "ais_lookup", "match", "risk", "alerts")
 SHIP_FILES = ("risk.geojson", "match.geojson", "detect.geojson")
@@ -78,7 +78,7 @@ def check_provenance(document, scene, source):
         raise ValueError(f"{source}: scene provenance disagrees with {scene}")
     # AIS lookup uses acquisition_time_utc for the midpoint. Preserve it separately.
     stamp = document.get("acquisition_time")
-    if stamp and datetime.fromisoformat(stamp.replace("Z", "+00:00")) != scene_time(scene):
+    if stamp and not acquisition_in_interval(stamp, scene):
         raise ValueError(f"{source}: acquisition_time disagrees with product name")
 
 

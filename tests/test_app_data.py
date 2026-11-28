@@ -7,6 +7,7 @@ from maris import app_data as data
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/app/fixture.json").read_text())
 SCENE = FIXTURE["scene"]
+FRACTIONAL = json.loads((Path(__file__).parent / "fixtures/app/fractional_summaries.json").read_text())
 
 
 def write_json(path, document):
@@ -60,6 +61,56 @@ def test_empty_and_provenance(run, tmp_path):
     write_json(folder / "risk.geojson", {"type": "FeatureCollection", "acquisition_time": "2026-11-27T13:00:00Z", "features": []})
     with pytest.raises(ValueError, match="acquisition_time"):
         data.load_scene(root, SCENE)
+
+
+@pytest.mark.parametrize("stamp", [
+    "2026-11-28T04:21:15.202805Z", "2026-11-28T06:21:15.202805+02:00",
+    "2026-11-28T04:21:27.702693+00:00", "2026-11-28T04:21:40Z",
+])
+def test_fractional_acquisition_inside_product_interval(stamp):
+    data.check_provenance({"acquisition_time": stamp}, FRACTIONAL["scene"], "fixture")
+
+
+@pytest.mark.parametrize("stamp", [
+    "2026-11-28T04:21:14.999999Z", "2026-11-28T04:21:40.000001Z",
+    "2026-11-28T04:21:15.202805", "invalid",
+])
+def test_invalid_acquisition_still_refused(stamp):
+    with pytest.raises(ValueError):
+        data.check_provenance({"acquisition_time": stamp}, FRACTIONAL["scene"], "fixture")
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_real_shape_fractional_summaries_in_both_app_modes(tmp_path, monkeypatch, demo):
+    import sys
+    from streamlit.testing.v1 import AppTest
+
+    scene = FRACTIONAL["scene"]
+    folder = tmp_path / "runs" / scene
+    for name, summary in FRACTIONAL["summaries"].items():
+        write_json(folder / name, summary)
+    feature = json.loads(json.dumps(FIXTURE["ships"][0]))
+    feature["properties"].update(scene_id=scene, acquisition_time="2026-11-28T04:21:15.202805Z")
+    for name in ("detect", "match", "risk"):
+        write_json(folder / f"{name}.geojson", {"type": "FeatureCollection", "scene_id": scene,
+                   "acquisition_time": "2026-11-28T04:21:15.202805Z", "features": [feature]})
+    write_json(folder / "alerts/alerts.json", [])
+    monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["app.py"] + (["--demo", "--scene", scene] if demo else []))
+    app = AppTest.from_file(str(data.ROOT / "app.py")).run(timeout=20)
+    assert not app.exception and not app.error
+    assert app.selectbox[0].value == scene
+    if demo:
+        assert "Sentinel-1C, 28 Nov 06:21 Sofia, Copernicus" in app.markdown[0].value
+        for index in range(1, 5):
+            app.button[1].click().run(timeout=20)
+            assert not app.exception and not app.error
+            assert app.subheader[0].value.startswith(f"{index + 1} / 5")
+            if index == 1:
+                assert app.metric[0].value == "5"
+        assert any("reasons fallback" in item.value for item in app.markdown)
+    else:
+        assert next(metric.value for metric in app.metric if metric.label == "matched") == "4"
 
 
 @pytest.mark.parametrize("level,color", [("low", "green"), ("medium", "orange"), ("HIGH", "red"), (None, "grey")])

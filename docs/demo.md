@@ -60,8 +60,9 @@ footprint. Rehearse with the full footprint available.
 No map tiles, CDN scripts, external fonts or remote chip images are requested by
 the demo. Leaflet and its images come from the installed wheel; cached land
 provides the basemap. Without prepared land the map stays plain and says so.
-The repository's `.streamlit/config.toml` disables usage telemetry. Start from
-the checkout so Streamlit reads that configuration. Disconnect the laptop's
+The repository's `.streamlit/config.toml` disables usage telemetry and uses the
+viewer toolbar to hide Deploy for the pitch. Start from the checkout so
+Streamlit reads that configuration. Disconnect the laptop's
 network and rehearse all five stages before the pitch.
 
 Counts are read from stage summaries, never recounted from map features. Hover

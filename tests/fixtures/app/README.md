@@ -14,3 +14,9 @@ Risk candidates tie at six points: the ship at 1400 m ranks before the one at
 over this fallback ranking. Tests create only tiny images and disposable runs.
 The optional land basemap is another hand-drawn rectangle, not real coastline;
 the tests write it to a disposable GeoPackage and check the prepared geometry.
+
+fractional_summaries.json preserves selected provenance/count/footprint fields
+from the cached A1F4 run inspected on 28 November. Its GRD annotation time is
+04:21:15.202805 UTC, inside the product's 04:21:15–04:21:40 UTC interval;
+the AIS midpoint is 04:21:27.702693 UTC. These are regression inputs, not
+evaluation results. Tests pair them with the synthetic map feature above.
