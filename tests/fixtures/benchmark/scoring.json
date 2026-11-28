@@ -1,0 +1,23 @@
+{
+  "area": [28.9, 42.9, 29.2, 43.1],
+  "labels": [
+    {"lon": 29, "class": "ship", "length_m": 20, "distance_from_shore_km": 1},
+    {"lon": 29.01, "class": "ship", "length_m": 50, "distance_from_shore_km": 2},
+    {"lon": 29.02, "class": "ship", "length_m": 150, "distance_from_shore_km": 20},
+    {"lon": 29.03, "class": "ship", "length_m": null, "distance_from_shore_km": 21},
+    {"lon": 29.04, "class": "platform", "length_m": null, "distance_from_shore_km": 10},
+    {"lon": 29.05, "class": "unsure", "length_m": null, "distance_from_shore_km": null}
+  ],
+  "detections": [
+    {"lon": 29, "length_m": 200},
+    {"lon": 29.01, "length_m": 5},
+    {"lon": 29.06, "length_m": 150, "shore_sample_km": 20},
+    {"lon": 29.07, "length_m": 10, "shore_sample_km": 21},
+    {"lon": 29.04, "length_m": 100},
+    {"lon": 29.05, "length_m": 100}
+  ],
+  "expected_overall": {"tp": 2, "fp": 2, "fn": 2, "precision": 0.5, "recall": 0.5, "f1": 0.5},
+  "expected_size": {"small": [1, 1, 0], "medium": [1, 0, 0], "large": [0, 1, 1], "unknown": [0, 0, 1]},
+  "expected_shore": {"near": [1, 0, 0], "coastal": [1, 1, 1], "offshore": [0, 1, 1], "unknown": [0, 0, 0]},
+  "expected_excluded_non_ship": 2
+}

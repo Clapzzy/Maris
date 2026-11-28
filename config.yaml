@@ -384,6 +384,12 @@ yolo_train:
   hsv_v: 0.0
   deterministic: true
 
+benchmark:
+  window_size_px: 512
+  gdal_cache_mb: 64
+  shore_edges_km: [2, 20]  # <2, 2–20 inclusive, >20; missing distances are unknown.
+  shore_distance_unit: null  # Set m or km only after checking the downloaded raster metadata.
+
 classify:
   model_run: opensarship-v1-041
   max_scene_archive_bytes: 200000000
