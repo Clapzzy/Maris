@@ -4,12 +4,17 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import csv
+import hashlib
+import io
 import json
 import math
 import os
 from pathlib import Path
 import re
+import pickle
+import shutil
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -48,6 +53,9 @@ def settings_from(path):
         raise ValueError("benchmark.shore_edges_km must be two increasing positive distances")
     if settings["shore_distance_unit"] not in (None, "m", "km"):
         raise ValueError("benchmark.shore_distance_unit must be null, m or km")
+    spacing = settings["shoreline_pixel_spacing_m"]
+    if type(spacing) not in (int, float) or not math.isfinite(spacing) or spacing <= 0:
+        raise ValueError("benchmark.shoreline_pixel_spacing_m must be positive")
     return config
 
 
@@ -290,6 +298,101 @@ def shore_class(distance, edges):
     return "near" if distance < edges[0] else "coastal" if distance <= edges[1] else "offshore"
 
 
+class ShorelineUnpickler(pickle.Unpickler):
+    """xView3 stores ragged numeric contours in an object-array .npy file."""
+
+    def find_class(self, module, name):
+        if (module, name) not in {
+            ("numpy.core.multiarray", "_reconstruct"),
+            ("numpy._core.multiarray", "_reconstruct"),
+            ("numpy", "ndarray"), ("numpy", "dtype"),
+        }:
+            raise ValueError("unsupported shoreline pickle global")
+        return super().find_class(module, name)
+
+
+def shoreline_points(stream):
+    version = np.lib.format.read_magic(stream)
+    if version != (1, 0):
+        raise ValueError("unsupported shoreline npy version")
+    _, _, dtype = np.lib.format.read_array_header_1_0(stream)
+    if dtype.hasobject:
+        contours = ShorelineUnpickler(stream).load()
+        points = np.concatenate(list(contours))
+    else:
+        stream.seek(0)
+        points = np.load(stream, allow_pickle=False)
+    points = np.asarray(points, dtype="float64")
+    if points.ndim != 2 or points.shape[1] != 2 or not len(points) or not np.isfinite(points).all():
+        raise ValueError("shoreline must contain finite native row/column pairs")
+    return points
+
+
+class ShoreSampler:
+    """Prefer the distance raster; use the same native shoreline points as xView3 CSV."""
+
+    def __init__(self, stack, run, ingest_summary, config):
+        self.shore = stack.enter_context(rasterio.open(run / "shore_distance_km.tif"))
+        self.to_shore = Transformer.from_crs(4326, self.shore.crs, always_xy=True)
+        self.input_files = [str(run / "shore_distance_km.tif")]
+        self.stack, self.summary, self.config = stack, ingest_summary, config
+        self.tree = self.native = None
+        self.fallback_reason = None
+
+    def load_fallback(self):
+        from scipy.spatial import cKDTree
+        root = Path(self.summary["test_set_file"]).parent
+        scene = self.summary["source_scene_id"]
+        member = f"validation/{scene}_shoreline.npy"
+        path = root / member
+        archive = root / "shoreline-validation.tar.gz"
+        if path.is_file():
+            with path.open("rb") as stream:
+                points = shoreline_points(stream)
+            self.input_files.append(str(path))
+        elif archive.is_file():
+            with tarfile.open(archive) as source:
+                try:
+                    stream = source.extractfile(member)
+                except KeyError:
+                    self.fallback_reason = "scene missing from local shoreline archive"
+                    return
+                points = shoreline_points(io.BytesIO(stream.read()))
+            self.input_files.append(f"{archive}::{member}")
+        else:
+            self.fallback_reason = "no local xView3 shoreline file or archive"
+            return
+        native_path = root / scene / "VV_dB.tif"
+        if not native_path.is_file():
+            self.fallback_reason = "native VV georeference unavailable for shoreline coordinates"
+            return
+        self.native = self.stack.enter_context(rasterio.open(native_path))
+        self.to_native = Transformer.from_crs(4326, self.native.crs, always_xy=True)
+        self.input_files.append(str(native_path))
+        self.tree = cKDTree(points)
+
+    def __call__(self, position):
+        row, col = self.shore.index(*self.to_shore.transform(*position))
+        reason = "position outside distance raster"
+        if 0 <= row < self.shore.height and 0 <= col < self.shore.width:
+            # A list of bands avoids rasterio's deprecated ndarray.shape assignment
+            # when squeezing a scalar band on NumPy 2.5.
+            distance = self.shore.read([1], window=rasterio.windows.Window(col, row, 1, 1)).item()
+            if math.isfinite(distance) and distance >= 0 and distance != self.shore.nodata:
+                return distance, None
+            reason = "distance raster nodata or invalid value"
+        if self.tree is None and self.fallback_reason is None:
+            self.load_fallback()
+        if self.tree is None:
+            return None, f"{reason}; {self.fallback_reason}"
+        col, row = ~self.native.transform @ self.to_native.transform(*position)
+        if not (0 <= row < self.native.height and 0 <= col < self.native.width):
+            return None, f"{reason}; position outside native shoreline grid"
+        # Contours and CSV detections use zero-based pixel centres, row then column.
+        distance = self.tree.query((row - .5, col - .5))[0]
+        return float(distance * self.config["benchmark"]["shoreline_pixel_spacing_m"] / 1000), None
+
+
 def score_collections(detections, labels, settings, edges, sample_shore):
     """One global assignment, then group outcomes; never match within strata."""
     _, indices, _ = accuracy.select_labels(labels, "test")
@@ -301,14 +404,18 @@ def score_collections(detections, labels, settings, edges, sample_shore):
         feature = labels["features"][j] if j is not None else detections["features"][i]
         distance = (number(feature["properties"].get("distance_from_shore_km"),
                            "distance_from_shore_km", True) if j is not None else None)
+        reason = None
         if distance is None:
-            distance = sample_shore(accuracy.centre(feature))
+            sampled = sample_shore(accuracy.centre(feature))
+            distance, reason = sampled if isinstance(sampled, tuple) else (sampled, None)
         category = shore_class(distance, edges)
         counts[category][record["outcome"]] += 1
         record.update(shore_class=category, distance_from_shore_km=distance,
+                      shore_unknown_reason=(reason or "shore sampler returned no distance") if distance is None else None,
                       detection_id=detections["features"][i].get("id", f"detection-{i}") if i is not None else None,
                       label_id=labels["features"][j].get("id", f"label-{j}") if j is not None else None)
     report["by_shore"] = {name: accuracy.metrics(**count) for name, count in counts.items()}
+    report["shore_unknowns"] = [record for record in report["assignments"] if record["shore_class"] == "unknown"]
     return report
 
 
@@ -392,39 +499,53 @@ def score_method(scene, data, method, config_path=ROOT / "config.yaml"):
         raise ValueError("detect summary count disagrees with detections")
     accuracy_settings = accuracy.load_settings(config_path)
     shore_path = run / "shore_distance_km.tif"
-    with rasterio.open(shore_path) as shore:
-        def sample(position):
-            row, col = shore.index(*position)
-            if not 0 <= row < shore.height or not 0 <= col < shore.width:
-                return None
-            value = float(shore.read(1, window=rasterio.windows.Window(col, row, 1, 1))[0, 0])
-            return value if math.isfinite(value) and value >= 0 else None
+    with ExitStack() as stack:
+        sample = ShoreSampler(stack, run, ingest_summary, config)
         report = score_collections(detections, labels, accuracy_settings,
                                    config["benchmark"]["shore_edges_km"], sample)
     report.update(metadata, step="benchmark_accuracy", benchmark_scene_id=scene, method=method,
                   detector_method=declared, ensemble=detection_summary.get("ensemble"), split="test",
                   source_split="xView3 validation", labels_file=str(labels_path),
                   test_set_file=ingest_summary["test_set_file"],
-                  input_files=[str(detection_path), str(summary_path), str(labels_path), str(shore_path)],
+                  input_files=[str(detection_path), str(summary_path), str(labels_path), *sample.input_files],
                   thresholds=dict(accuracy=accuracy_settings, benchmark=config["benchmark"]),
                   detector_thresholds=detection_summary["thresholds"],
                   weights=detection_summary.get("weights", []),
+                  checkpoint_provenance=checkpoint_provenance(detection_summary, data, config, config_path),
                   detections_file_count=len(detections["features"]), labels_file_count=len(labels["features"]),
                   pairing_rule=f"maris.accuracy: global one-to-one maximum matching within {accuracy_settings['max_distance_m']:g} m, then minimum distance; platform/unsure matches excluded",
                   length_rule="Label length preferred; fallback to detection length; unmatched detections use detection length; missing length -> unknown",
-                  shore_rule=ingest_summary["shore_rule"],
+                  shore_rule="CSV distance for TP/FN; distance raster for FP/fallback, then local xView3 native shoreline nearest-point distance; every unknown has a reason",
                   runtime_seconds=time.perf_counter() - started)
     return report
 
 
+def checkpoint_provenance(summary, data, config, config_path):
+    """Cite local origin evidence; checkpoint names do not prove training splits."""
+    assets = {item["name"]: item for item in config["xview3_trial"]["ensemble_weights"]}
+    result = []
+    for weight in summary.get("weights", []):
+        asset = assets.get(weight["name"], {})
+        source = asset.get("url") if asset.get("sha256") == weight["sha256"] else None
+        result.append(dict(name=weight["name"], sha256=weight["sha256"],
+                           local_file=str(Path(data).resolve() / "models/xview3_trial" / weight["name"]),
+                           source_url=source, source_status="pinned release asset" if source else "not verified",
+                           evidence_files=[str(Path(config_path).resolve()), str(ROOT / "docs/data-sources.md"),
+                                           str(ROOT / "tasks/031-xview3-trial.md"),
+                                           str(ROOT / "third_party/xview3_selim/README.md")],
+                           training_used_xview3_validation="not verified",
+                           training_split_reason="Local manifest and documentation identify origin, hashes and architecture, but do not establish training split; val_only in a filename is not verification."))
+    return result
+
+
 def run_detectors(scene, data, methods=METHODS, config_path=ROOT / "config.yaml", *,
-                  ensemble="r34", a5000=False, commands_only=False):
+                  ensemble="r34", a5000=False, commands_only=False, force=False):
     import shlex
     import subprocess
     if (not methods or len(set(methods)) != len(methods) or any(m not in METHODS for m in methods)
             or ensemble not in ("r34", "full")):
         raise ValueError("methods must be unique cfar,xview3,hybrid; ensemble must be r34 or full")
-    settings_from(config_path)
+    config = settings_from(config_path)
     reports, commands = [], []
     for method in methods:
         workspace, target, metadata = method_workspace(scene, data, method)
@@ -433,16 +554,108 @@ def run_detectors(scene, data, methods=METHODS, config_path=ROOT / "config.yaml"
         if commands_only:
             continue
         detection, summary = target / "detect.geojson", target / "detect.summary.json"
-        if not detection.exists() and not summary.exists():
-            result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
-            if result.returncode:
-                raise RuntimeError(f"{method} detector failed (exit {result.returncode}): {result.stderr[-4000:]}")
+        manifest = target / "benchmark.detector-cache.json"
+        if not force and not detection.exists() and not summary.exists() and any(
+                (target / name).exists() for name in ("detect.png", "chips", manifest.name)):
+            raise FileExistsError(f"partial detector outputs in {target}; inspect before retrying")
+        signature = detector_signature(target, data, method, config, ensemble, a5000)
+        reused = detection.is_file() and summary.is_file() and not force
+        if reused:
+            saved = json.loads(summary.read_text())
+            if method != "cfar" and saved.get("ensemble") != ensemble:
+                raise ValueError("existing detector ensemble disagrees with requested ensemble; use --force")
+            if manifest.is_file():
+                if json.loads(manifest.read_text()) != dict(inputs=signature, outputs=output_signature(target)):
+                    raise ValueError("cached detector inputs/config/outputs changed; use --force")
+            else:
+                validate_legacy_cache(target, saved, signature, method)
+        elif force or (not detection.exists() and not summary.exists()):
+            # Keep previous inference artifacts reviewable, including on failure.
+            names = ("detect.geojson", "detect.summary.json", "detect.png", "chips", manifest.name,
+                     f"accuracy_{method}.json", "accuracy.summary.json")
+            previous = [name for name in names if (target / name).exists()]
+            archive = None
+            if previous:
+                archive = target.parent / f"{target.name}.previous-{time.time_ns()}"
+                archive.mkdir()
+                for name in previous:
+                    (target / name).rename(archive / name)
+            try:
+                result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+                if result.returncode:
+                    raise RuntimeError(f"{method} detector failed (exit {result.returncode}): {result.stderr[-4000:]}")
+            except (OSError, RuntimeError):
+                if archive is not None:
+                    for name in names:
+                        path = target / name
+                        if path.is_dir():
+                            shutil.rmtree(path)
+                        elif path.exists():
+                            path.unlink()
+                    for name in previous:
+                        (archive / name).rename(target / name)
+                    archive.rmdir()
+                    if manifest.is_file():
+                        restored = json.loads(manifest.read_text())
+                        restored["outputs"] = output_signature(target)
+                        write_json(manifest, restored)
+                raise
         elif not detection.is_file() or not summary.is_file():
             raise FileExistsError(f"partial detector outputs in {target}; inspect before retrying")
-        if method != "cfar" and json.loads(summary.read_text()).get("ensemble") != ensemble:
-            raise ValueError("existing detector ensemble disagrees with requested ensemble")
-        reports.append(score_method(scene, data, method, config_path))
+        report = score_method(scene, data, method, config_path)
+        if not reused:
+            write_json(manifest, dict(inputs=signature, outputs=output_signature(target)))
+        report["inference_reused"] = reused
+        report["cache_validation"] = "manifest" if manifest.is_file() else "legacy thresholds, provenance, input timestamps and checkpoint hashes"
+        reports.append(report)
     return dict(scene=scene, reports=reports, commands=commands)
+
+
+def file_signature(path):
+    path = Path(path).resolve()
+    stat = path.stat()
+    return dict(path=str(path), size=stat.st_size, mtime_ns=stat.st_mtime_ns, ctime_ns=stat.st_ctime_ns)
+
+
+def output_signature(target):
+    return {name: file_signature(target / name) for name in ("detect.geojson", "detect.summary.json")}
+
+
+def detector_signature(target, data, method, config, ensemble, a5000):
+    settings = dict(config["detect"] if method == "cfar" else config["xview3_trial"])
+    if a5000 and method != "cfar":
+        settings.update(tile_size_px=settings["a5000_tile_size_px"],
+                        tile_overlap_px=settings["a5000_tile_overlap_px"],
+                        gpu_memory_limit_mb=settings["a5000_gpu_memory_limit_mb"])
+    weights = []
+    if method != "cfar":
+        from maris.xview3_trial import ensemble_settings
+        for asset in ensemble_settings(settings, ensemble):
+            path = Path(data) / "models/xview3_trial" / asset["name"]
+            weights.append(dict(name=asset["name"], sha256=asset["sha256"], file=file_signature(path)))
+    return dict(method=method, ensemble=ensemble if method != "cfar" else None,
+                inputs={name: file_signature(target / name) for name in ("sigma0.tif", "prep.tif", "mask.tif")},
+                thresholds=settings, render_thresholds=dict(detect=config["detect"], preprocess=config["preprocess"]),
+                weights=weights)
+
+
+def validate_legacy_cache(target, saved, signature, method):
+    """Adopt pre-manifest results only when their recorded evidence agrees."""
+    if saved["thresholds"] != signature["thresholds"]:
+        raise ValueError("cached detector config changed; use --force")
+    if method != "cfar" and saved.get("render_thresholds") != signature["render_thresholds"]:
+        raise ValueError("cached detector render config changed; use --force")
+    if method == "hybrid" and saved.get("cfar_thresholds") != signature["render_thresholds"]["detect"]:
+        raise ValueError("cached hybrid CFAR config changed; use --force")
+    finished = (target / "detect.summary.json").stat().st_mtime_ns
+    if any(item["mtime_ns"] > finished for item in signature["inputs"].values()):
+        raise ValueError("cached detector inputs changed after inference; use --force")
+    receipts = {item["name"]: item["sha256"] for item in saved.get("weights", [])}
+    for weight in signature["weights"]:
+        with Path(weight["file"]["path"]).open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if receipts.get(weight["name"]) != weight["sha256"] or digest != weight["sha256"]:
+            raise ValueError("cached detector checkpoint disagrees with current weights/config; use --force")
 
 
 def aggregate_reports(reports):
@@ -500,8 +713,18 @@ def markdown_report(reports, combined):
         count_lines += [f"{method}: {result['detection_count']} scored detections; {result['label_count']} ship labels; "
                         f"{result['excluded_detection_count']} excluded detections; {result['scene_count']} scenes.", ""]
     lines += ["", *count_lines,
-              "*xView3 models were trained on xView3 data. Their validation split is the fairest available, "
-              "but is not independent of the model family. Checkpoint split overlap has not been verified.", "",
+              "*xView3 models were trained on xView3 data. This evaluation is not independent of the model family. "
+              "Whether these checkpoints trained on the xView3 validation split: **not verified**. "
+              "Local sources identify origin, hashes and architecture but do not establish training split; "
+              "`val_only` in a filename is not verification.", ""]
+    checkpoints = {(item["name"], item["sha256"]): item
+                   for report in reports for item in report.get("checkpoint_provenance", [])}
+    for item in checkpoints.values():
+        origin = f"[pinned release asset]({item['source_url']})" if item["source_url"] else "origin not verified"
+        evidence = ", ".join(f"[{Path(path).name}]({path})" for path in item["evidence_files"])
+        lines += [f"Checkpoint `{item['name']}`, SHA-256 `{item['sha256']}`, cached at `{item['local_file']}`: "
+                  f"{origin}. Local evidence: {evidence}. Validation-split training: **not verified**.", ""]
+    lines += [
               reports[0]["pairing_rule"] + ".", "", reports[0]["length_rule"] + ".", "",
               reports[0]["shore_rule"] + ". Unknown-distance false positives are excluded from the known-distance "
               "rows, so shore-bin precision is incomplete when false positives have unknown distance.", "",
@@ -531,17 +754,19 @@ def publish_text(artifacts):
 
 
 def run_benchmark(scenes, data, methods=METHODS, config_path=ROOT / "config.yaml", *,
-                  ensemble="r34", a5000=False, commands_only=False, out=ROOT / "dist/benchmark/xview3.md"):
+                  ensemble="r34", a5000=False, commands_only=False, force=False,
+                  out=ROOT / "dist/benchmark/xview3.md"):
     started = time.perf_counter()
     if not scenes or len(set(scenes)) != len(scenes):
         raise ValueError("need distinct ingested scenes")
     out = Path(out).resolve()
+    results_root = out.parent / (out.stem + ".scenes")
     report_paths = [out, out.with_suffix(".summary.json")]
     for scene in scenes:
         run, _, metadata = benchmark_inputs(scene, data)
-        report_paths.append(run / "benchmark.summary.json")
+        report_paths.append(results_root / scene / "benchmark.summary.json")
         for method in methods:
-            target = run / "methods" / method / "runs" / metadata["scene_id"]
+            target = results_root / scene / method
             report_paths.extend([target / f"accuracy_{method}.json", target / "accuracy.summary.json"])
     if not commands_only:
         for path in report_paths:
@@ -550,7 +775,7 @@ def run_benchmark(scenes, data, methods=METHODS, config_path=ROOT / "config.yaml
     reports, commands = [], []
     for scene in scenes:
         result = run_detectors(scene, data, methods, config_path, ensemble=ensemble,
-                               a5000=a5000, commands_only=commands_only)
+                               a5000=a5000, commands_only=commands_only, force=force)
         reports.extend(result["reports"])
         commands.extend(result["commands"])
     if commands_only:
@@ -561,27 +786,41 @@ def run_benchmark(scenes, data, methods=METHODS, config_path=ROOT / "config.yaml
                    input_files=sorted({path for report in reports for path in report["input_files"]}),
                    test_set_files=sorted({report["test_set_file"] for report in reports}),
                    labels_files=sorted({report["labels_file"] for report in reports}),
+                   inference_reused_count=sum(report["inference_reused"] for report in reports),
+                   shore_unknowns=[dict(benchmark_scene_id=r["benchmark_scene_id"], method=r["method"], **item)
+                                   for r in reports for item in r["shore_unknowns"]],
+                   checkpoint_provenance=list({(item["name"], item["sha256"]): item
+                                               for r in reports for item in r["checkpoint_provenance"]}.values()),
                    provenance=[{key: report[key] for key in ("benchmark_scene_id", "scene_id", "acquisition_time",
-                               "method", "detector_method", "ensemble", "weights")} for report in reports],
+                               "method", "detector_method", "ensemble", "weights", "inference_reused", "cache_validation")} for report in reports],
                    output_files=list(map(str, report_paths)), runtime_seconds=time.perf_counter() - started)
     def encoded(value):
         return json.dumps(value, indent=2, allow_nan=False) + "\n"
     artifacts = {}
     for report in reports:
         run, _, metadata = benchmark_inputs(report["benchmark_scene_id"], data)
-        target = run / "methods" / report["method"] / "runs" / metadata["scene_id"]
+        target = results_root / report["benchmark_scene_id"] / report["method"]
         artifacts[target / f"accuracy_{report['method']}.json"] = encoded(report)
         artifacts[target / "accuracy.summary.json"] = encoded({k: v for k, v in report.items() if k != "assignments"})
+        legacy = run / "methods" / report["method"] / "runs" / metadata["scene_id"]
+        for name in (f"accuracy_{report['method']}.json", "accuracy.summary.json"):
+            if not (legacy / name).exists():
+                artifacts[legacy / name] = artifacts[target / name]
     for scene in scenes:
         run, _, metadata = benchmark_inputs(scene, data)
         selected = [r for r in reports if r["benchmark_scene_id"] == scene]
-        artifacts[run / "benchmark.summary.json"] = encoded(dict(metadata, step="benchmark", benchmark_scene_id=scene,
+        scene_summary = encoded(dict(metadata, step="benchmark", benchmark_scene_id=scene,
             methods=aggregate_reports(selected), thresholds=selected[0]["thresholds"],
             input_files=sorted({p for r in selected for p in r["input_files"]}),
             test_set_file=selected[0]["test_set_file"], labels_file=selected[0]["labels_file"],
+            shore_unknowns=[dict(method=r["method"], **item) for r in selected for item in r["shore_unknowns"]],
             output_files=[str(out), str(out.with_suffix(".summary.json"))],
             runtime_seconds=time.perf_counter() - started))
+        artifacts[results_root / scene / "benchmark.summary.json"] = scene_summary
+        if not (run / "benchmark.summary.json").exists():
+            artifacts[run / "benchmark.summary.json"] = scene_summary
     artifacts[out] = markdown_report(reports, combined)
+    summary["output_files"] = list(map(str, [*artifacts, out.with_suffix(".summary.json")]))
     artifacts[out.with_suffix(".summary.json")] = encoded(summary)
     publish_text(artifacts)
     return summary
@@ -616,6 +855,7 @@ def main(argv=None):
     run_parser.add_argument("--ensemble", choices=("r34", "full"), default="r34")
     run_parser.add_argument("--a5000", action="store_true", help="use existing A5000 runner for xview3/hybrid")
     run_parser.add_argument("--commands-only", action="store_true", help="prepare input links and print commands without inference")
+    run_parser.add_argument("--force", action="store_true", help="archive saved detector outputs and rerun inference")
     run_parser.add_argument("--out", type=Path, default=ROOT / "dist/benchmark/xview3.md")
     for child in (ingest_parser, run_parser):
         child.add_argument("--config", type=Path, default=ROOT / "config.yaml")
@@ -652,7 +892,7 @@ def main(argv=None):
                       if args.all else args.scene)
             result = run_benchmark(scenes, data, [m.strip() for m in args.methods.split(",")], args.config,
                                    ensemble=args.ensemble, a5000=args.a5000, commands_only=args.commands_only,
-                                   out=args.out)
+                                   out=args.out, force=args.force)
         print(json.dumps(result, allow_nan=False), flush=True)
         if args.command == "ingest" and args.all and any(row["status"] == "failed" for row in result):
             parser.exit(1)

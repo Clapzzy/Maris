@@ -1,5 +1,6 @@
 """Tiny generated xView3-layout rasters with hand-calculated expectations."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 
@@ -42,6 +43,14 @@ def scene_files(tmp_path):
         writer.writeheader()
         writer.writerows(dict(scene_id=fixture["scene"], **row) for row in fixture["labels"])
     config = yaml.safe_load((benchmark.ROOT / "config.yaml").read_text())
+    models = tmp_path / "data/models/xview3_trial"
+    models.mkdir(parents=True)
+    for asset in config["xview3_trial"]["ensemble_weights"]:
+        content = asset["name"].encode()
+        (models / asset["name"]).write_bytes(content)
+        asset.update(size_bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        if asset["name"] == config["xview3_trial"]["model"]:
+            config["xview3_trial"]["weights_sha256"] = asset["sha256"]
     config["benchmark"]["window_size_px"] = 4
     config_path = tmp_path / "config.yaml"
     config_path.write_text(yaml.safe_dump(config))
@@ -176,9 +185,16 @@ def fake_detector(command, **kwargs):
     run = workspace / "runs" / product
     metadata = benchmark.scene_metadata(product)
     declared = "cfar" if method == "cfar" else method + ":fixture"
+    config = yaml.safe_load(Path(command[command.index("--config") + 1]).read_text())
+    ensemble = command[command.index("--ensemble") + 1]
+    from maris.xview3_trial import ensemble_settings
+    weights = [] if method == "cfar" else [dict(name=a["name"], sha256=a["sha256"])
+                                           for a in ensemble_settings(config["xview3_trial"], ensemble)]
     benchmark.write_json(run / "detect.geojson", dict(type="FeatureCollection", **metadata, features=[]))
-    benchmark.write_json(run / "detect.summary.json", dict(metadata, method=declared, count=0, thresholds={},
-                         ensemble=command[command.index("--ensemble") + 1]))
+    benchmark.write_json(run / "detect.summary.json", dict(metadata, method=declared, count=0,
+                         thresholds=config["detect"] if method == "cfar" else config["xview3_trial"],
+                         render_thresholds=dict(detect=config["detect"], preprocess=config["preprocess"]),
+                         cfar_thresholds=config["detect"], weights=weights, ensemble=ensemble))
     return SimpleNamespace(returncode=0, stderr="", stdout="")
 
 
@@ -559,3 +575,266 @@ def test_reusing_another_model_ensemble_is_rejected(scene_files, monkeypatch):
     benchmark.run_detectors(scene, data, methods=["xview3"], config_path=config, ensemble="r34")
     with pytest.raises(ValueError, match="ensemble disagrees"):
         benchmark.run_detectors(scene, data, methods=["xview3"], config_path=config, ensemble="full")
+
+
+@pytest.mark.parametrize("shore_source", ["raster", "archive", "projected_archive", "missing"])
+def test_fp_shore_distance_and_unknown_reason(scene_files, monkeypatch, shore_source):
+    import io
+    import subprocess
+    import tarfile
+    import warnings
+    fixture, root, data, config = scene_files
+    if shore_source != "raster":
+        (root / fixture["scene"] / "distance_from_shore.tif").unlink()
+    if shore_source == "projected_archive":
+        for path in (root / fixture["scene"]).glob("*.tif"):
+            with rasterio.open(path, "r+") as source:
+                source.crs = "EPSG:32635"
+                source.transform = from_origin(500000, 4700000, 10, 10)
+    summary, run = do_ingest(scene_files)
+    if shore_source in ("archive", "projected_archive"):
+        # Nearest native row/column (3, 4) to FP (6, 8): 3-4-5 triangle,
+        # 5 pixels * 10 metres = .05 km, independently of WGS84 pixel size.
+        contours = np.empty(1, dtype=object)
+        contours[0] = np.array([[3., 4.], [0., 0.]])
+        stream = io.BytesIO()
+        np.save(stream, contours)
+        with tarfile.open(root / "shoreline-validation.tar.gz", "w:gz") as archive:
+            member = tarfile.TarInfo(f"validation/{fixture['scene']}_shoreline.npy")
+            member.size = len(stream.getvalue())
+            archive.addfile(member, io.BytesIO(stream.getvalue()))
+    labels_path = Path(summary["labels_file"])
+    labels = json.loads(labels_path.read_text())
+    labels["features"] = []
+    benchmark.write_json(labels_path, labels)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    scene = "xv3_" + fixture["scene"]
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    _, target, metadata = benchmark.method_workspace(scene, data, "cfar")
+    with rasterio.open(root / fixture["scene"] / "VV_dB.tif") as source:
+        position = benchmark.Transformer.from_crs(source.crs, 4326, always_xy=True).transform(
+            *(source.transform @ (8.5, 6.5)))
+    feature = dict(type="Feature", id="known-fp", properties=metadata,
+                   geometry=dict(type="Point", coordinates=position))
+    benchmark.write_json(target / "detect.geojson", dict(type="FeatureCollection", **metadata, features=[feature]))
+    benchmark.write_json(target / "detect.summary.json", dict(metadata, method="cfar", count=1, thresholds={}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        report = benchmark.score_method(scene, data, "cfar", config)
+    assert report["overall"]["fp"] == 1
+    record = report["assignments"][0]
+    if shore_source == "missing":
+        assert report["by_shore"]["unknown"]["fp"] == 1
+        assert report["shore_unknowns"][0]["detection_id"] == "known-fp"
+        assert "no local xView3 shoreline" in record["shore_unknown_reason"]
+    else:
+        expected = 2 if shore_source == "raster" else .05
+        assert record["distance_from_shore_km"] == pytest.approx(expected)
+        assert report["by_shore"]["coastal" if shore_source == "raster" else "near"]["fp"] == 1
+        assert report["shore_unknowns"] == []
+
+
+def test_fresh_report_rescores_cached_methods_without_overwriting(scene_files, monkeypatch, tmp_path):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        return fake_detector(command, **kwargs)
+    monkeypatch.setattr(subprocess, "run", runner)
+    scene = "xv3_" + fixture["scene"]
+    first = tmp_path / "first.md"
+    initial = benchmark.run_benchmark([scene], data, config_path=config, out=first)
+    original = {p: p.read_bytes() for p in [first, first.with_suffix(".summary.json"),
+                                           data / "runs" / scene / "benchmark.summary.json"]}
+    # Scoring-only settings may change without invalidating inference.
+    settings = yaml.safe_load(config.read_text())
+    settings["benchmark"]["shore_edges_km"] = [1, 10]
+    config.write_text(yaml.safe_dump(settings))
+    second = tmp_path / "second.md"
+    rerun = benchmark.run_benchmark([scene], data, config_path=config, out=second)
+    assert len(calls) == 3
+    assert initial["inference_reused_count"] == 0 and rerun["inference_reused_count"] == 3
+    assert all(p.read_bytes() == content for p, content in original.items())
+    assert (tmp_path / "second.scenes" / scene / "cfar/accuracy_cfar.json").is_file()
+    assert rerun["shore_unknowns"] == []
+
+
+@pytest.mark.parametrize("change", ["input", "config", "output", "weights"])
+def test_changed_cache_requires_force(scene_files, monkeypatch, change):
+    import os
+    import subprocess
+    fixture, _, data, config = scene_files
+    _, run = do_ingest(scene_files)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    scene = "xv3_" + fixture["scene"]
+    method = "xview3" if change == "weights" else "cfar"
+    benchmark.run_detectors(scene, data, methods=[method], config_path=config)
+    _, target, _ = benchmark.method_workspace(scene, data, method)
+    if change == "config":
+        settings = yaml.safe_load(config.read_text())
+        settings["detect"]["pfa"] *= 2
+        config.write_text(yaml.safe_dump(settings))
+    else:
+        path = (run / "mask.tif" if change == "input" else target / "detect.geojson"
+                if change == "output" else next((data / "models/xview3_trial").glob("*resnet34*")))
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000000))
+    def forbidden(*args, **kwargs):
+        pytest.fail("changed cache must require explicit --force before inference")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    with pytest.raises(ValueError, match="changed; use --force"):
+        benchmark.run_detectors(scene, data, methods=[method], config_path=config)
+
+
+def test_force_reruns_and_preserves_previous_inference(scene_files, monkeypatch):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        return fake_detector(command, **kwargs)
+    monkeypatch.setattr(subprocess, "run", runner)
+    scene = "xv3_" + fixture["scene"]
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    _, target, _ = benchmark.method_workspace(scene, data, "cfar")
+    original = (target / "detect.summary.json").read_bytes()
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config, force=True)
+    assert len(calls) == 2
+    archive = next(target.parent.glob(target.name + ".previous-*"))
+    assert (archive / "detect.summary.json").read_bytes() == original
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    assert len(calls) == 2
+
+
+def test_legacy_cfar_cache_validates_thresholds_and_input_age(scene_files, monkeypatch):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    scene = "xv3_" + fixture["scene"]
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    _, target, _ = benchmark.method_workspace(scene, data, "cfar")
+    (target / "benchmark.detector-cache.json").unlink()
+    def forbidden(*args, **kwargs):
+        pytest.fail("validated legacy output must not invoke inference")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    result = benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    assert result["reports"][0]["inference_reused"]
+    assert result["reports"][0]["cache_validation"].startswith("legacy")
+    summary_path = target / "detect.summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary["thresholds"]["pfa"] *= 2
+    benchmark.write_json(summary_path, summary)
+    with pytest.raises(ValueError, match="config changed; use --force"):
+        benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_failed_force_restores_saved_inference(scene_files, monkeypatch, raises):
+    import subprocess
+    from types import SimpleNamespace
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    scene = "xv3_" + fixture["scene"]
+    benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    _, target, _ = benchmark.method_workspace(scene, data, "cfar")
+    original = (target / "detect.geojson").read_bytes()
+    def failed(*args, **kwargs):
+        (target / "detect.geojson").write_text("partial replacement")
+        if raises:
+            raise OSError("fixture process failed")
+        return SimpleNamespace(returncode=1, stderr="fixture process failed")
+    monkeypatch.setattr(subprocess, "run", failed)
+    with pytest.raises((OSError, RuntimeError), match="fixture process failed"):
+        benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config, force=True)
+    assert (target / "detect.geojson").read_bytes() == original
+    assert (target / "benchmark.detector-cache.json").is_file()
+    assert benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)["reports"][0]["inference_reused"]
+
+
+def test_report_cites_used_checkpoint_and_unverified_validation_training(scene_files, monkeypatch, tmp_path):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    out = tmp_path / "provenance.md"
+    summary = benchmark.run_benchmark(["xv3_" + fixture["scene"]], data,
+                                      methods=["xview3", "hybrid"], config_path=config, out=out)
+    assert len(summary["checkpoint_provenance"]) == 1  # Same checkpoint, two methods.
+    checkpoint = summary["checkpoint_provenance"][0]
+    settings = yaml.safe_load(config.read_text())["xview3_trial"]
+    assert checkpoint["name"] == settings["model"]
+    assert checkpoint["sha256"] == settings["weights_sha256"]
+    assert checkpoint["training_used_xview3_validation"] == "not verified"
+    assert checkpoint["source_url"].endswith("/" + settings["model"])
+    text = out.read_text()
+    for value in (settings["model"], settings["weights_sha256"], checkpoint["local_file"],
+                  checkpoint["source_url"], "docs/data-sources.md", "tasks/031-xview3-trial.md",
+                  "third_party/xview3_selim/README.md", "**not verified**"):
+        assert value in text
+    # A changed local manifest must not attribute an unrecognised hash to the release.
+    unknown = dict(weights=[dict(name=settings["model"], sha256="0" * 64)])
+    assert benchmark.checkpoint_provenance(unknown, data, yaml.safe_load(config.read_text()), config)[0]["source_url"] is None
+
+
+def test_legacy_learned_cache_verifies_checkpoint_bytes(scene_files, monkeypatch):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    monkeypatch.setattr(subprocess, "run", fake_detector)
+    scene = "xv3_" + fixture["scene"]
+    benchmark.run_detectors(scene, data, methods=["xview3"], config_path=config)
+    _, target, _ = benchmark.method_workspace(scene, data, "xview3")
+    (target / "benchmark.detector-cache.json").unlink()
+    def forbidden(*args, **kwargs):
+        pytest.fail("legacy cache validation must not execute inference")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    result = benchmark.run_detectors(scene, data, methods=["xview3"], config_path=config)
+    assert result["reports"][0]["inference_reused"]
+    model = next((data / "models/xview3_trial").glob("*resnet34*"))
+    model.write_bytes(b"invalid checkpoint")
+    with pytest.raises(ValueError, match="checkpoint disagrees"):
+        benchmark.run_detectors(scene, data, methods=["xview3"], config_path=config)
+
+
+def test_cli_force_archives_accuracy_with_previous_detections(scene_files, monkeypatch, tmp_path, capsys):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        return fake_detector(command, **kwargs)
+    monkeypatch.setattr(subprocess, "run", runner)
+    args = ["run", "--scene", "xv3_" + fixture["scene"], "--methods", "cfar", "--config", str(config)]
+    benchmark.main([*args, "--out", str(tmp_path / "original.md")])
+    capsys.readouterr()
+    benchmark.main([*args, "--force", "--out", str(tmp_path / "forced.md")])
+    result = json.loads(capsys.readouterr().out)
+    assert len(calls) == 2 and result["inference_reused_count"] == 0
+    _, target, _ = benchmark.method_workspace("xv3_" + fixture["scene"], data, "cfar")
+    archive = next(target.parent.glob(target.name + ".previous-*"))
+    assert (archive / "accuracy_cfar.json").is_file()
+    assert (archive / "detect.geojson").is_file()
+    assert (target / "accuracy_cfar.json").is_file()
+
+
+def test_partial_inference_requires_inspection_without_force(scene_files, monkeypatch):
+    import subprocess
+    fixture, _, data, config = scene_files
+    do_ingest(scene_files)
+    scene = "xv3_" + fixture["scene"]
+    _, target, _ = benchmark.method_workspace(scene, data, "cfar")
+    (target / "chips").mkdir()
+    (target / "chips/previous.txt").write_text("partial fixture")
+    def forbidden(*args, **kwargs):
+        pytest.fail("partial inference must be inspected before a retry")
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    with pytest.raises(FileExistsError, match="partial detector outputs"):
+        benchmark.run_detectors(scene, data, methods=["cfar"], config_path=config)
+    assert (target / "chips/previous.txt").read_text() == "partial fixture"

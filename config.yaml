@@ -419,6 +419,7 @@ benchmark:
   gdal_cache_mb: 64
   shore_edges_km: [2, 20]  # <2, 2–20 inclusive, >20; missing distances are unknown.
   shore_distance_unit: null  # Set m or km only after checking the downloaded raster metadata.
+  shoreline_pixel_spacing_m: 10  # Native xView3 shoreline/CSV grid, before ingest warping.
 
 classify:
   model_run: opensarship-v2-045
