@@ -63,18 +63,25 @@ def unpack_incoming(incoming, destination):
     return sources
 
 
-def collect_incoming(incoming, workspace, kit_root=ROOT / "dist" / "labelkit"):
+def collect_incoming(incoming, workspace, kit_root=ROOT / "dist" / "labelkit", allow_empty=()):
     """Use kit manifests to partition returns; collect in a private data tree.
 
     An embedded manifest owns its subtree. Without one, a kit filename prefix
     identifies a manifest in kit_root (the original send kits need not be returned).
+    Empty areas require an explicit area or scene/area selector to count as surveyed.
     """
+    allow_empty = set(allow_empty)
+    matched_overrides = set()
     workspace = Path(workspace)
     unpacked = workspace / "incoming"
     sources = unpack_incoming(incoming, unpacked)
     manifests = {}
     embedded, manifest_sources = {}, {}
-    for path in sorted(unpacked.rglob("manifest.json")) + sorted(Path(kit_root).rglob("manifest.json")):
+    kit_root = Path(kit_root)
+    kit_manifests = [path for path in sorted(kit_root.rglob("manifest.json"))
+                     if not any(part.startswith("superseded-")
+                                for part in path.relative_to(kit_root).parts[:-1])]
+    for path in sorted(unpacked.rglob("manifest.json")) + kit_manifests:
         manifest = json.loads(path.read_text())
         scene = manifest["scene_id"]
         accuracy.validate_provenance(manifest, scene_metadata(scene), str(path))
@@ -148,8 +155,30 @@ def collect_incoming(incoming, workspace, kit_root=ROOT / "dist" / "labelkit"):
             raise ValueError(message) from error
         summary["input_files"] = inputs
         labels_path = workspace / "collected" / "labels" / f"{scene}.geojson"
-        result[scene] = dict(labels=accuracy.read_collection(labels_path), summary=summary,
+        labels = accuracy.read_collection(labels_path)
+        empty_areas = {name for name, counts in summary["counts_by_area"].items()
+                       if not any(counts.values())}
+        allowed_areas = set()
+        for name in summary["counts_by_area"]:
+            selectors = allow_empty & {name, f"{scene}/{name}"}
+            if selectors:
+                allowed_areas.add(name)
+                matched_overrides.update(selectors)
+        summary["allowed_empty_returns"] = [dict(scene_metadata(scene), area_id=name,
+                                                  reason="explicit --allow-empty")
+                                            for name in sorted(empty_areas & allowed_areas)]
+        empty_areas -= allowed_areas
+        summary["excluded_returns"] = [dict(scene_metadata(scene), area_id=name,
+                                             reason="no features (unedited template?)")
+                                       for name in sorted(empty_areas)]
+        labels["labelled_areas"] = [area for area in labels["labelled_areas"]
+                                    if area["properties"]["area_id"] not in empty_areas]
+        write_json(labels_path, labels)
+        result[scene] = dict(labels=labels, summary=summary,
                              labels_path=labels_path, input_files=inputs)
+    if allow_empty - matched_overrides:
+        raise ValueError("--allow-empty selectors do not identify returned areas: "
+                         + ", ".join(sorted(allow_empty - matched_overrides)))
     return result
 
 
@@ -258,6 +287,8 @@ def score_artifact(scene, collected, artifact, workspace, output, config_path=RO
 def score_scenes(collected, data, methods, workspace, output, config_path=ROOT / "config.yaml"):
     reports, missing = [], []
     for scene, labels in collected.items():
+        if not labels["labels"]["labelled_areas"]:
+            continue
         for method in methods:
             artifacts = detection_artifacts(scene, data, method)
             if not artifacts:
@@ -269,6 +300,8 @@ def score_scenes(collected, data, methods, workspace, output, config_path=ROOT /
 
 def labelled_area_km2(collection):
     """Union survey polygons within an acquisition, then measure on WGS84."""
+    if collection["labelled_areas"] == []:
+        return 0.0
     region = orient_polygons(accuracy.labelled_region(collection["labelled_areas"]))
     polygons = region.geoms if region.geom_type == "MultiPolygon" else [region]
     geod = Geod(ellps="WGS84")
@@ -314,6 +347,7 @@ def aggregate_reports(reports, collected, methods):
 
 
 CAVEAT = ("What this does not show: scores cover only returned labelled areas, not the whole sea. "
+          "Empty returns are excluded unless explicitly confirmed with --allow-empty. "
           "Labels are single-annotator judgments; inter-annotator agreement is unmeasured. "
           "Test split declarations do not verify model training history. Methods may cover different scenes.")
 
@@ -350,11 +384,20 @@ def comparison_markdown(report):
     if report["missing_outputs"]:
         lines += ["", "Missing method outputs (excluded from that method's scores):", ""]
         lines += [f"- {item['scene_id']} / {item['method']}: {item['reason']}" for item in report["missing_outputs"]]
+    lines += ["", "## Excluded returns", ""]
+    lines += [f"- {item['scene_id']} / {item['area_id']}: {item['reason']}"
+              for item in report["excluded_returns"]] or ["None."]
+    if report["allowed_empty_returns"]:
+        lines += ["", "## Allowed empty returns", "",
+                  "Explicitly confirmed as surveyed with no ship/platform/unsure features:", ""]
+        lines += [f"- {item['scene_id']} / {item['area_id']}: {item['reason']}"
+                  for item in report["allowed_empty_returns"]]
     return "\n".join(lines) + "\n"
 
 
 def evaluate_incoming(incoming, data, methods=METHODS, output=ROOT / "dist" / "evaluation",
-                      kit_root=ROOT / "dist" / "labelkit", config_path=ROOT / "config.yaml"):
+                      kit_root=ROOT / "dist" / "labelkit", config_path=ROOT / "config.yaml",
+                      allow_empty=()):
     started = time.perf_counter()
     if not methods or len(set(methods)) != len(methods) or any(method not in METHODS for method in methods):
         raise ValueError("--methods must be a comma-separated subset of " + ",".join(METHODS))
@@ -364,7 +407,7 @@ def evaluate_incoming(incoming, data, methods=METHODS, output=ROOT / "dist" / "e
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".evaluate-", dir=output.parent) as temporary:
         workspace = Path(temporary)
-        collected = collect_incoming(Path(incoming).resolve(), workspace, kit_root)
+        collected = collect_incoming(Path(incoming).resolve(), workspace, kit_root, allow_empty)
         reports, missing = score_scenes(collected, Path(data).resolve(), methods, workspace, output, config_path)
         aggregate = aggregate_reports(reports, collected, methods)
         stage = workspace / "publish"
@@ -384,6 +427,10 @@ def evaluate_incoming(incoming, data, methods=METHODS, output=ROOT / "dist" / "e
             scene_reports.append(str(output / relative / names[0]))
         report = dict(step="evaluate", methods_requested=list(methods), methods=aggregate,
                       scenes=scene_info, scene_reports=scene_reports, missing_outputs=missing,
+                      excluded_returns=[excluded for item in collected.values()
+                                        for excluded in item["summary"]["excluded_returns"]],
+                      allowed_empty_returns=[allowed for item in collected.values()
+                                             for allowed in item["summary"]["allowed_empty_returns"]],
                       test_set_files=[item["labels_file"] for item in scene_info],
                       labelled_ship_count=sum(item["labelled_ship_count"] for item in scene_info),
                       labelled_area_km2=sum(item["labelled_area_km2"] for item in scene_info),
@@ -410,17 +457,27 @@ def main(argv=None):
     parser.add_argument("--kits", type=Path, default=ROOT / "dist" / "labelkit",
                         help="original kit manifests, used when returns contain only label files")
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
+    parser.add_argument("--allow-empty", metavar="AREA[,AREA]",
+                        help="confirm empty areas as surveyed; a02 applies across scenes, "
+                             "SCENE_ID/a02 selects one scene")
     args = parser.parse_args(argv)
     try:
         if not os.environ.get("MARIS_DATA"):
             raise ValueError("set MARIS_DATA to the shared data directory")
         methods = tuple(method.strip() for method in args.methods.split(","))
+        allow_empty = (tuple(area.strip() for area in args.allow_empty.split(","))
+                       if args.allow_empty is not None else ())
         report = evaluate_incoming(args.incoming, os.environ["MARIS_DATA"], methods,
-                                   args.out, args.kits, args.config)
+                                   args.out, args.kits, args.config, allow_empty=allow_empty)
         for missing in report["missing_outputs"]:
             print(f"Missing: {missing['scene_id']} / {missing['method']}: {missing['reason']}", file=sys.stderr)
+        for excluded in report["excluded_returns"]:
+            print(f"Excluded return: {excluded['scene_id']} / {excluded['area_id']}: {excluded['reason']}",
+                  file=sys.stderr)
         print(json.dumps(dict(output=str(args.out.absolute()), scene_count=len(report["scenes"]),
                               labelled_ship_count=report["labelled_ship_count"],
+                              excluded_returns=report["excluded_returns"],
+                              allowed_empty_returns=report["allowed_empty_returns"],
                               missing_outputs=report["missing_outputs"]), allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as error:
         parser.exit(1, f"evaluate: {error}\n")

@@ -6,7 +6,12 @@ unknown length and one outside-area detection (excluded): TP=2 FP=1 FN=1.
 xView3 matches small+large and misses medium: TP=2 FP=0 FN=1.
 Duplicating a scene doubles counts, keeping rates unchanged. A scene containing
 only the first ship and its matched detection adds one TP, distinguishing
-micro metrics from averages of scene metrics. Empty returned shapefiles still
-mark an evaluated area. WGS84 area of the 0.02° square is about 3.62 km²
+micro metrics from averages of scene metrics. Empty returned areas are excluded
+from evaluation by default. Tests translate the square 1° east to represent an
+empty return: its detections must not add false positives or survey area.
+Explicit `--allow-empty` selections restore survey area and count those detections
+as false positives. Short area selectors apply across scenes; `SCENE_ID/a02`
+selects one scene. Comma-separated selections leave other empty areas excluded.
+WGS84 area of the 0.02° square is about 3.62 km²
 (0.02*111.1 km north/south * 0.02*81.5 km east/west), a hand tolerance only.
 Fixtures synthesize files in pytest temp directories; no radar data or models.

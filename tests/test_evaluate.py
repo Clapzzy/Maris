@@ -70,6 +70,21 @@ def test_filename_resolves_original_kit_manifest(tmp_path):
     assert list(evaluate.collect_incoming(incoming, tmp_path / "work", kits)) == [SCENE]
 
 
+@pytest.mark.parametrize("archive", ["superseded-old", "nested/superseded-v1/archive"])
+def test_superseded_kit_manifests_are_ignored(tmp_path, archive):
+    incoming, kits = tmp_path / "incoming", tmp_path / "kits"
+    returned(incoming, embedded=False)
+    evaluate.write_json(kits / SCENE / "manifest.json", manifest(SCENE))
+    old = manifest(SCENE)
+    old["areas"]["a01"]["bounds"] = [30, 44, 30.02, 44.02]
+    archived = kits / archive / SCENE / "manifest.json"
+    evaluate.write_json(archived, old)
+    result = evaluate.collect_incoming(incoming, tmp_path / "work", kits)
+    assert list(result) == [SCENE]
+    assert result[SCENE]["summary"]["counts_by_class"]["ship"] == 3
+    assert str(archived) not in result[SCENE]["input_files"]
+
+
 def test_rejected_feature_names_source_and_reason(tmp_path):
     incoming = tmp_path / "incoming"
     folder = returned(incoming)
@@ -258,8 +273,119 @@ def test_all_missing_produces_unavailable_not_zero_scores(tmp_path):
     assert "| cfar | Overall | — | — | — | — | — | — | 0 | — | — |" in (out / "accuracy.md").read_text()
 
 
-@pytest.mark.parametrize("empty", [False, True])
-def test_zipped_shapefile_cli(tmp_path, monkeypatch, capsys, empty):
+def mixed_returns(incoming, scene=SCENE, empty_areas=("a02",)):
+    folder = returned(incoming, scene)
+    kit = manifest(scene)
+    for offset, area in enumerate(empty_areas, start=1):
+        bounds = [value + offset if index % 2 == 0 else value
+                  for index, value in enumerate(FIXTURE["bounds"])]
+        prefix = kit["areas"]["a01"]["prefix"].replace("a01", area)
+        kit["areas"][area] = dict(bounds=bounds, prefix=prefix)
+        evaluate.write_json(folder / f"{prefix}_ships.geojson", dict(type="FeatureCollection", features=[]))
+    evaluate.write_json(folder / "manifest.json", kit)
+    return folder
+
+
+def test_empty_return_excluded_from_area_and_false_positives(tmp_path):
+    incoming, data, out = (tmp_path / name for name in ("incoming", "data", "out"))
+    mixed_returns(incoming)
+    detections(data, positions=FIXTURE["cfar"] + [[30.01, 43.01]])
+    report = evaluate.evaluate_incoming(incoming, data, ("cfar",), out, kit_root=tmp_path / "kits")
+    cfar = report["methods"][0]
+    assert (cfar["overall"]["tp"], cfar["overall"]["fp"], cfar["overall"]["fn"]) == (2, 1, 1)
+    assert cfar["labelled_area_km2"] == report["labelled_area_km2"] == pytest.approx(3.62, abs=.02)
+    excluded = [dict(scene_metadata(SCENE), area_id="a02", reason="no features (unedited template?)")]
+    assert report["excluded_returns"] == excluded
+    assert json.loads((out / "evaluate.summary.json").read_text())["excluded_returns"] == excluded
+    assert json.loads((out / "labels" / f"{SCENE}.summary.json").read_text())["excluded_returns"] == excluded
+    saved_labels = json.loads((out / "labels" / f"{SCENE}.geojson").read_text())
+    assert [area["properties"]["area_id"] for area in saved_labels["labelled_areas"]] == ["a01"]
+    scored = json.loads(Path(report["scene_reports"][0]).read_text())
+    assert scored["excluded_outside_labelled_areas_count"] == 2
+    markdown = (out / "accuracy.md").read_text()
+    assert "## Excluded returns" in markdown
+    assert f"{SCENE} / a02: no features (unedited template?)" in markdown
+
+
+@pytest.mark.parametrize("category", ["platform", "unsure"])
+def test_neutral_only_return_is_surveyed(tmp_path, category):
+    incoming, data, out = (tmp_path / name for name in ("incoming", "data", "out"))
+    folder = returned(incoming)
+    labels = ships()
+    for feature in labels["features"]:
+        feature["properties"]["class"] = category
+    evaluate.write_json(next(folder.glob("*_ships.geojson")), labels)
+    detections(data)
+    report = evaluate.evaluate_incoming(incoming, data, ("cfar",), out, kit_root=tmp_path / "kits")
+    assert report["excluded_returns"] == []
+    assert report["labelled_area_km2"] == pytest.approx(3.62, abs=.02)
+    assert report["methods"][0]["overall"]["fp"] == 1
+    assert report["labelled_ship_count"] == 0
+
+
+def test_empty_scene_does_not_prevent_other_scene_scoring(tmp_path):
+    incoming, data, out = (tmp_path / name for name in ("incoming", "data", "out"))
+    folder = returned(incoming)
+    evaluate.write_json(next(folder.glob("*_ships.geojson")), dict(type="FeatureCollection", features=[]))
+    returned(incoming, OTHER)
+    detections(data)
+    detections(data, OTHER)
+    report = evaluate.evaluate_incoming(incoming, data, ("cfar",), out, kit_root=tmp_path / "kits")
+    assert report["methods"][0]["scene_ids"] == [OTHER]
+    assert report["methods"][0]["overall"]["fp"] == 1
+    assert report["labelled_area_km2"] == pytest.approx(3.62, abs=.02)
+    assert report["excluded_returns"][0]["scene_id"] == SCENE
+
+
+@pytest.mark.parametrize("selector", ["a02", f"{SCENE}/a02"])
+def test_allow_empty_restores_only_selected_survey_areas(tmp_path, selector):
+    incoming, data, out = (tmp_path / name for name in ("incoming", "data", "out"))
+    for scene in (SCENE, OTHER):
+        mixed_returns(incoming, scene)
+        detections(data, scene, positions=FIXTURE["cfar"] + [[30.01, 43.01]])
+    report = evaluate.evaluate_incoming(incoming, data, ("cfar",), out, kit_root=tmp_path / "kits",
+                                        allow_empty=(selector,))
+    both = selector == "a02"
+    assert report["methods"][0]["overall"]["fp"] == (4 if both else 3)
+    assert report["labelled_area_km2"] == pytest.approx(14.48 if both else 10.86, abs=.08)
+    assert len(report["excluded_returns"]) == (0 if both else 1)
+    assert {item["scene_id"] for item in report["allowed_empty_returns"]} == ({SCENE, OTHER} if both else {SCENE})
+    assert all(item["area_id"] == "a02" for item in report["allowed_empty_returns"])
+    summary = json.loads((out / "evaluate.summary.json").read_text())
+    assert summary["allowed_empty_returns"] == report["allowed_empty_returns"]
+    assert "## Allowed empty returns" in (out / "accuracy.md").read_text()
+    assert "explicit --allow-empty" in (out / "accuracy.md").read_text()
+
+
+@pytest.mark.parametrize("selector", ["a99", "", "typo", f"{OTHER}/a02"])
+def test_unknown_allow_empty_selector_refused_before_publication(tmp_path, selector):
+    incoming, out = tmp_path / "incoming", tmp_path / "out"
+    mixed_returns(incoming)
+    with pytest.raises(ValueError, match="--allow-empty selectors do not identify returned areas"):
+        evaluate.evaluate_incoming(incoming, tmp_path / "data", ("cfar",), out,
+                                   kit_root=tmp_path / "kits", allow_empty=(selector,))
+    assert not out.exists()
+
+
+def test_cli_comma_separated_empty_overrides_are_selective(tmp_path, monkeypatch, capsys):
+    incoming, data, out = (tmp_path / name for name in ("incoming", "data", "out"))
+    mixed_returns(incoming, empty_areas=("a02", "a03", "a04"))
+    detections(data, positions=FIXTURE["cfar"] + [[30.01, 43.01], [31.01, 43.01], [32.01, 43.01]])
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    evaluate.main(["--incoming", str(incoming), "--methods", "cfar", "--out", str(out),
+                   "--kits", str(tmp_path / "kits"), "--allow-empty", "a02, a03"])
+    captured = capsys.readouterr()
+    result = json.loads((out / "evaluate.summary.json").read_text())
+    assert result["methods"][0]["overall"]["fp"] == 3
+    assert result["labelled_area_km2"] == pytest.approx(10.86, abs=.06)
+    assert [item["area_id"] for item in result["excluded_returns"]] == ["a04"]
+    assert [item["area_id"] for item in result["allowed_empty_returns"]] == ["a02", "a03"]
+    assert json.loads(captured.out)["allowed_empty_returns"] == result["allowed_empty_returns"]
+    assert "a04: no features (unedited template?)" in captured.err
+
+
+@pytest.mark.parametrize("empty,allow_empty", [(False, False), (True, False), (True, True)])
+def test_zipped_shapefile_cli(tmp_path, monkeypatch, capsys, empty, allow_empty):
     import numpy as np
     import pyogrio.raw
     import shapely
@@ -282,15 +408,30 @@ def test_zipped_shapefile_cli(tmp_path, monkeypatch, capsys, empty):
         for member in source.iterdir():
             archive.write(member, f"nested/{member.name}")
     data, out = tmp_path / "data", tmp_path / "out"
-    detections(data, positions=[] if empty else FIXTURE["cfar"][:1])
+    detections(data, positions=FIXTURE["cfar"][:1])
     monkeypatch.setenv("MARIS_DATA", str(data))
-    evaluate.main(["--incoming", str(incoming), "--out", str(out), "--kits", str(tmp_path / "kits")])
+    arguments = ["--incoming", str(incoming), "--out", str(out), "--kits", str(tmp_path / "kits")]
+    if allow_empty:
+        arguments += ["--allow-empty", "a01"]
+    evaluate.main(arguments)
     captured = capsys.readouterr()
-    assert "Missing:" in captured.err and "xview3" in captured.err
+    if empty and not allow_empty:
+        assert "Excluded return:" in captured.err and "no features (unedited template?)" in captured.err
+    else:
+        assert "Missing:" in captured.err and "xview3" in captured.err
     assert json.loads(captured.out)["labelled_ship_count"] == (0 if empty else 1)
     result = json.loads((out / "accuracy.json").read_text())
-    assert result["methods"][0]["overall"]["tp"] == (0 if empty else 1)
-    assert result["labelled_area_km2"] == pytest.approx(3.62, abs=.02)
+    expected_tp = 0 if allow_empty else None if empty else 1
+    assert result["methods"][0]["overall"]["tp"] == expected_tp
+    assert result["labelled_area_km2"] == pytest.approx(0 if empty and not allow_empty else 3.62, abs=.02)
+    if allow_empty:
+        assert result["methods"][0]["overall"]["fp"] == 1
+        assert result["excluded_returns"] == []
+        assert result["allowed_empty_returns"][0]["area_id"] == "a01"
+    elif empty:
+        assert not result["scene_reports"]
+        assert all(not method["available"] for method in result["methods"])
+        assert result["excluded_returns"][0]["area_id"] == "a01"
 
 
 def test_cli_rejections_print_feature_source_reason_and_publish_nothing(tmp_path, monkeypatch, capsys):
