@@ -1,0 +1,1 @@
+{"type": "FeatureCollection", "totalFeatures": 1, "features": [{"type": "Feature", "id": "fixture.1", "geometry": {"type": "LineString", "coordinates": [[-1, 1], [0.5, 1], [1, 1]]}, "properties": {"name": "Fixture cable", "owner": "Fixture owner", "inst_year": "01/01/2008", "status": "active", "rfs_year": 2008}}]}

@@ -121,6 +121,14 @@ def normalise(feature, layer, filename):
     }
     if layer in ("cables", "pipelines"):
         result["owner"] = properties.get("owner") or None
+        if not placeholder and properties.get("source_id"):
+            result["source"] = required(properties, "source")
+        for key in ("owners", "rfs_year", "is_planned", "operator", "substance", "osm_ids",
+                    "source_url", "metadata_url", "source_id", "fetched_at", "raw_sha256",
+                    "licence", "licence_url", "attribution", "clip_bbox", "simplify_m",
+                    "source_tags", "fallback_reason", "aliases", "route_kind"):
+            if key in properties:
+                result[key] = properties[key]
     elif layer in ("ports", "eez"):
         country = required(properties, "country").upper()
         if len(country) != 3 or not country.isascii() or not country.isalpha():
@@ -308,6 +316,327 @@ def load_config(path):
             raise ValueError(f"invalid context.{key}")
     settings["placeholder_dir"] = str((path.parent / settings["placeholder_dir"]).resolve())
     return config
+
+
+def route_geometry(value, config):
+    """Clip in WGS84 and simplify in a local metric projection, then re-clip."""
+    from pyproj import CRS, Transformer
+    from shapely.geometry import box, mapping, shape
+    from shapely.ops import transform
+
+    tolerance = config["context"]["routes_simplify_m"]
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("routes_simplify_m must be positive and finite")
+    geom = shape(geometry(value))
+    if geom.geom_type not in GEOMETRIES["cables"] or not geom.is_valid:
+        raise ValueError("route must be a valid line geometry")
+    west, south, east, north = config["aoi"]["bbox"]
+    extent = box(west, south, east, north)
+    geom = geom.intersection(extent)
+    if geom.is_empty or geom.length == 0:
+        return None
+    crs = CRS.from_proj4(f"+proj=aeqd +lat_0={(south+north)/2} "
+                        f"+lon_0={(west+east)/2} +datum=WGS84 +units=m")
+    forward = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform
+    inverse = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform
+    geom = transform(inverse, transform(forward, geom).simplify(tolerance)).intersection(extent)
+
+    def lines(item):
+        if item.geom_type == "LineString" and item.length > 0:
+            return [item]
+        return [line for part in getattr(item, "geoms", []) for line in lines(part)]
+
+    parts = lines(geom)
+    if not parts:
+        return None
+    from shapely.geometry import MultiLineString
+    return mapping(parts[0] if len(parts) == 1 else MultiLineString(parts))
+
+
+def routes_settings(config):
+    settings = config["context"]
+    endpoints = settings["routes_overpass_url"]
+    if isinstance(endpoints, str):
+        endpoints = [endpoints]
+    if not isinstance(endpoints, list) or not endpoints or any(
+            not isinstance(url, str) or not url.strip() for url in endpoints):
+        raise ValueError("routes_overpass_url must be a nonempty endpoint list or URL")
+    for key in ("routes_simplify_m", "routes_dedup_m", "routes_max_features", "routes_max_bytes",
+                "routes_timeout_seconds", "routes_max_response_bytes"):
+        value = settings[key]
+        if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"context.{key} must be positive and finite")
+        if key not in {"routes_simplify_m", "routes_dedup_m"} and type(value) is not int:
+            raise ValueError(f"context.{key} must be an integer")
+    if set(settings["routes_wfs_layers"]) != {"cables", "pipelines"} or any(
+            not isinstance(names, list) or not names for names in settings["routes_wfs_layers"].values()):
+        raise ValueError("routes_wfs_layers must define nonempty cables and pipelines layer lists")
+    return settings
+
+
+def routes_requests(config):
+    """Two WFS layer groups and one Overpass query with ordered endpoints."""
+    settings = routes_settings(config)
+    west, south, east, north = config["aoi"]["bbox"]
+    requests = {}
+    for layer, names in settings["routes_wfs_layers"].items():
+        requests[layer] = (settings["routes_wfs_url"] + "?" + urlencode({
+            "service": "WFS", "version": "1.0.0", "request": "GetFeature",
+            "typeName": ",".join(names), "outputFormat": "application/json", "srsName": "EPSG:4326",
+            "bbox": f"{west},{south},{east},{north},EPSG:4326",
+            "maxFeatures": settings["routes_max_features"],
+        }), None)
+    selectors = ('["seamark:type"=cable_submarine]', '[power=cable][location=underwater]',
+                 '[power=cable][submarine=yes]', '[communication=cable][location=underwater]',
+                 '[communication=cable][submarine=yes]', '["seamark:type"=pipeline_submarine]',
+                 '[man_made=pipeline][location=underwater]')
+    extent = f"({south},{west},{north},{east})"
+    query = (f'[out:json][timeout:{settings["routes_timeout_seconds"]}];('
+             + "".join(f"wr{selector}{extent};" for selector in selectors) + ");out tags geom;")
+    requests["osm"] = (settings["routes_overpass_url"], urlencode({"data": query}).encode())
+    return requests
+
+
+def routes_bytes(documents, config):
+    result = {layer: (json.dumps(doc, separators=(",", ":"), ensure_ascii=False,
+                                allow_nan=False) + "\n").encode()
+              for layer, doc in documents.items()}
+    if sum(map(len, result.values())) > routes_settings(config)["routes_max_bytes"]:
+        raise ValueError("prepared routes exceed combined byte limit")
+    return result
+
+
+def refresh_routes(data_root, config):
+    """Archive every reply, validate both layers, and refuse to replace curated inputs."""
+    settings = routes_settings(config)
+    requests = routes_requests(config)
+    cache_root = Path(data_root) / "raw" / "context" / "routes"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    cache = Path(tempfile.mkdtemp(prefix="fetch-", dir=cache_root))
+    raw, urls = {}, {}
+    for source, (endpoints, body) in requests.items():
+        if isinstance(endpoints, str):
+            endpoints = [endpoints]
+        for index, url in enumerate(endpoints):
+            request_text = url + "\n" + (body.decode() if body else "") + "\n"
+            (cache / f"{source}.{index}.request.txt").write_text(request_text)
+            request = Request(url, data=body, headers={"User-Agent": "Maris/043-real-routes"})
+            try:
+                with urlopen(request, timeout=settings["routes_timeout_seconds"]) as response:
+                    content = response.read(settings["routes_max_response_bytes"] + 1)
+            except OSError as error:
+                (cache / f"{source}.{index}.error.txt").write_text(f"{type(error).__name__}: {error}\n")
+                if index == len(endpoints) - 1:
+                    raise
+                continue
+            break
+        urls[source] = url
+        requests[source] = (url, body)  # Provenance names the endpoint that actually answered.
+        (cache / f"{source}.request.txt").write_text(request_text)
+        (cache / f"{source}.json").write_bytes(content)
+        if len(content) > settings["routes_max_response_bytes"]:
+            raise ValueError(f"route response exceeds byte limit; partial response archived at {cache}")
+        raw[source] = content
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    fallback_dir = Path(settings["placeholder_dir"])
+    fallbacks = {layer: json.loads((fallback_dir / f"{layer}-placeholders.geojson").read_bytes())["features"]
+                 for layer in ("cables", "pipelines")}
+    documents = prepare_routes({layer: raw[layer] for layer in ("cables", "pipelines")},
+                               raw["osm"], config, fetched_at, urls, fallbacks)
+    for layer, document in documents.items():
+        document.update(fetched_at=fetched_at, source_requests={
+            key: {"url": url, "body": body.decode() if body else None}
+            for key, (url, body) in requests.items()},
+            raw_sha256={key: hashlib.sha256(value).hexdigest() for key, value in raw.items()},
+            coverage=routes_report(document["features"], layer, config))
+    contents = routes_bytes(documents, config)
+    outputs = {}
+    for layer, content in contents.items():
+        (cache / f"{layer}.prepared.geojson").write_bytes(content)
+        outputs[layer] = Path(data_root) / "context" / "incoming" / layer / "sources.geojson"
+    # Check both outputs before publishing either one.
+    for layer, output in outputs.items():
+        if output.exists() and output.read_bytes() != contents[layer]:
+            raise ValueError(f"refusing to overwrite {output}; fresh routes cached at {cache}")
+        incoming = output.parent
+        if incoming.exists() and any(p.is_file() and p != output and not p.name.startswith(".")
+                                     for p in incoming.iterdir()):
+            raise ValueError(f"existing researcher inputs in {incoming}; fresh routes cached at {cache}")
+    for layer, output in outputs.items():
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if not output.exists():
+            with output.open("xb") as stream:
+                stream.write(contents[layer])
+    print(json.dumps({layer: documents[layer]["coverage"] for layer in documents}, ensure_ascii=False))
+    return outputs
+
+
+def route_key(name, config):
+    """Canonical identity for coverage only; original source names remain untouched."""
+    def folded(value):
+        return "".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                       if c.isalnum() and not unicodedata.combining(c))
+
+    key = folded(name)
+    for canonical, aliases in config["context"]["routes_aliases"].items():
+        if key in {folded(item) for item in [canonical, *aliases]}:
+            return folded(canonical)
+    return key
+
+
+def route_osm_layer(tags):
+    underwater = tags.get("location") == "underwater" or tags.get("submarine") == "yes"
+    if tags.get("seamark:type") == "cable_submarine" or (underwater and (
+            tags.get("power") == "cable" or tags.get("communication") == "cable")):
+        return "cables"
+    if (tags.get("seamark:type") == "pipeline_submarine" or (
+            tags.get("man_made") == "pipeline" and tags.get("location") == "underwater")):
+        if tags.get("substance") in {"gas", "oil"}:
+            return "pipelines"
+    return None
+
+
+def prepare_routes(emodnet_raw, osm_raw, config, fetched_at, urls, fallbacks=None):
+    """Admit source linework only; prefer EMODnet and retain OSM coverage gaps."""
+    from pyproj import CRS, Transformer
+    from shapely.geometry import mapping, shape
+    from shapely.ops import transform, unary_union
+
+    settings = routes_settings(config)
+    result = {layer: [] for layer in ("cables", "pipelines")}
+    excluded = {layer: [] for layer in result}
+    skipped = {layer: [] for layer in result}
+
+    def add(layer, value, tags, source_id, provider):
+        status = str(tags.get("status", "")).casefold()
+        if tags.get("construction") not in (None, "no") or tags.get("proposed") not in (None, "no"):
+            status = "planned"
+        if any(word in status for word in ("planned", "proposed", "construction", "abandoned",
+                                           "disused", "not in use", "application")):
+            excluded[layer].append(source_id)
+            return
+        geom = route_geometry(value, config)
+        if geom is None:
+            return
+        osm = provider == "osm"
+        name = tags.get("name:en") or tags.get("name") or f"{provider}:{source_id}"
+        owner = tags.get("owner") or tags.get("owners")
+        year = tags.get("rfs_year")  # Installation/start dates do not establish ready-for-service year.
+        year_match = re.search(r"(?<![0-9])([12][0-9]{3})(?![0-9])", str(year or ""))
+        raw = osm_raw if osm else emodnet_raw[layer]
+        result[layer].append({"type": "Feature", "geometry": geom, "properties": {
+            "name": name, "owner": owner, "owners": owner, "operator": tags.get("operator"),
+            "rfs_year": int(year_match[1]) if year_match else None,
+            "substance": tags.get("substance") or tags.get("medium"),
+            "source": "OpenStreetMap" if osm else "EMODnet Human Activities",
+            "source_id": source_id, "source_url": urls["osm" if osm else layer],
+            "osm_ids": [source_id] if osm else [], "fetched_at": fetched_at,
+            "raw_sha256": hashlib.sha256(raw).hexdigest(),
+            "licence": "ODbL 1.0" if osm else "CC BY 4.0",
+            "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/" if osm else
+                           "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": "© OpenStreetMap contributors" if osm else "EMODnet Human Activities",
+            "placeholder": False, "approximate": True, "source_tags": tags,
+            "route_kind": "source alignment; positional accuracy unspecified",
+            "clip_bbox": config["aoi"]["bbox"], "simplify_m": settings["routes_simplify_m"],
+        }})
+
+    for layer, raw in emodnet_raw.items():
+        doc = json.loads(raw)
+        if doc.get("type") != "FeatureCollection":
+            raise ValueError("expected EMODnet route FeatureCollection")
+        features = doc["features"]
+        if len(features) >= settings["routes_max_features"] or any(
+                key in doc and int(doc[key]) != len(features)
+                for key in ("numberMatched", "totalFeatures")):
+            raise ValueError("incomplete EMODnet routes response")
+        for feature in features:
+            tags = fields(feature["properties"])
+            if layer == "pipelines" and tags.get("medium", tags.get("substance")) not in {"gas", "oil"}:
+                continue
+            add(layer, feature["geometry"], tags, required(feature, "id"), "emodnet")
+    osm = json.loads(osm_raw)
+    if osm.get("remark") or not isinstance(osm.get("elements"), list):
+        raise ValueError("incomplete Overpass routes response")
+    if len(osm["elements"]) >= settings["routes_max_features"]:
+        raise ValueError("Overpass routes feature limit reached")
+    # Relation geometry retains disconnected member lines. Never join endpoints.
+    relations = [item for item in osm["elements"] if item.get("type") == "relation"
+                 and route_osm_layer(item.get("tags", {}))]
+    members = {m["ref"] for item in relations for m in item.get("members", [])
+               if m.get("type") == "way" and m.get("geometry")}
+    for item in osm["elements"]:
+        tags = item.get("tags", {})
+        layer = route_osm_layer(tags)
+        if not layer or item.get("type") not in {"way", "relation"}:
+            continue
+        if item["type"] == "way" and item["id"] in members:
+            continue
+        if item["type"] == "relation" and not item.get("members"):
+            skipped[layer].append(f"relation/{item['id']}")
+            continue
+        if item["type"] == "relation" and any(
+                member.get("type") == "way" and not member.get("geometry")
+                for member in item.get("members", [])):
+            raise ValueError("missing OSM relation member geometry")
+        lines = [item["geometry"]] if item["type"] == "way" else [
+            member["geometry"] for member in item.get("members", []) if member.get("type") == "way"
+            and member.get("geometry")]
+        if not lines:
+            raise ValueError("missing OSM route geometry")
+        coords = [[[point["lon"], point["lat"]] for point in line] for line in lines]
+        add(layer, {"type": "MultiLineString", "coordinates": coords}, tags,
+            f"{item['type']}/{item['id']}", "osm")
+
+    west, south, east, north = config["aoi"]["bbox"]
+    crs = CRS.from_proj4(f"+proj=aeqd +lat_0={(south+north)/2} "
+                        f"+lon_0={(west+east)/2} +datum=WGS84 +units=m")
+    forward = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform
+    inverse = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform
+    for layer, features in result.items():
+        preferred = {}
+        for feature in features:
+            p = feature["properties"]
+            if p["source"] == "EMODnet Human Activities":
+                preferred.setdefault(route_key(p["name"], config), []).append(shape(feature["geometry"]))
+        kept = []
+        for feature in features:
+            p = feature["properties"]
+            other = preferred.get(route_key(p["name"], config), [])
+            if p["source"] == "OpenStreetMap" and other:
+                mask = transform(forward, unary_union(other)).buffer(settings["routes_dedup_m"])
+                geom = transform(forward, shape(feature["geometry"])).difference(mask)
+                if geom.is_empty:
+                    continue
+                feature["geometry"] = route_geometry(mapping(transform(inverse, geom)), config)
+                if feature["geometry"] is None:
+                    continue
+            kept.append(feature)
+        present = {route_key(f["properties"]["name"], config) for f in kept}
+        for feature in (fallbacks or {}).get(layer, []):
+            if route_key(feature["properties"]["name"], config) not in present:
+                geom = route_geometry(feature["geometry"], config)
+                if geom:
+                    props = dict(feature["properties"], source="placeholder", placeholder=True,
+                                 approximate=True, fallback_reason="No named route in complete EMODnet/OSM AOI responses")
+                    kept.append(dict(feature, geometry=geom, properties=props))
+        result[layer] = collection(sorted(kept, key=lambda f: (
+            f["properties"]["name"], f["properties"].get("source_id", ""))))
+        result[layer]["excluded_source_ids"] = sorted(set(excluded[layer]))
+        result[layer]["skipped_source_ids"] = sorted(set(skipped[layer]))
+    return result
+
+
+def routes_report(features, layer, config):
+    real = [f["properties"] for f in features if not f["properties"].get("placeholder")]
+    names = sorted({p["name"] for p in real})
+    keys = {route_key(name, config) for name in names}
+    return {"names": names, "counts_by_source": {source: sum(p["source"] == source for p in real)
+                for source in sorted({p["source"] for p in real})},
+            "missing_expected_names": [name for name in config["context"]["routes_expected_names"][layer]
+                                       if route_key(name, config) not in keys],
+            "placeholder_names": sorted({f["properties"]["name"] for f in features
+                                         if f["properties"].get("placeholder")})}
 
 
 def eez_request_url(config):
@@ -714,6 +1043,13 @@ def build(data_root, config):
         if not files:
             files = [placeholders / f"{layer}.geojson"]
         features = [feature for path in files for feature in load_layer(path, layer)]
+        if layer in ("cables", "pipelines"):
+            clipped = []
+            for feature in features:
+                geom = route_geometry(feature["geometry"], config)
+                if geom:
+                    clipped.append(dict(feature, geometry=geom))
+            features = clipped
         if layer == "ignore":
             # A smaller configured AOI also applies to the offline bundled dataset.
             west, south, east, north = config["aoi"]["bbox"]
@@ -726,8 +1062,10 @@ def build(data_root, config):
                     clipped.append(dict(feature, geometry={"type": geom["type"], "coordinates":
                                                            points[0] if geom["type"] == "Point" else points}))
             features = clipped
-        if mode == "placeholder" and features and not any(f["properties"]["placeholder"] for f in features):
-            mode = "bundled"
+        if mode == "placeholder" and features:
+            flags = [f["properties"]["placeholder"] for f in features]
+            if not any(flags) or (layer in ("cables", "pipelines") and not all(flags)):
+                mode = "bundled"
         layers[layer] = features
         inputs.extend(str(path) for path in files)
         summaries[layer] = {
@@ -738,6 +1076,9 @@ def build(data_root, config):
             "placeholder_count": sum(f["properties"]["placeholder"] for f in features),
             "approximate_count": sum(f["properties"]["approximate"] for f in features),
         }
+        if layer in ("cables", "pipelines"):
+            summaries[layer].update(routes_report(features, layer, config))
+            summaries[layer]["simplify_m"] = config["context"]["routes_simplify_m"]
         if layer == "ignore":
             summaries[layer].update(ignore_report(features, config))
             summaries[layer]["dedup_m"] = config["context"]["ignore_dedup_m"]
@@ -772,9 +1113,11 @@ def main():
                         help="cache one AOI WFS response and stage EEZs in context/incoming/eez")
     parser.add_argument("--refresh-ignore", action="store_true",
                         help="fetch EMODnet and Overpass and stage context/incoming/ignore/sources.geojson")
+    parser.add_argument("--refresh-routes", action="store_true",
+                        help="fetch EMODnet/OSM and stage cables and pipelines without overwriting inputs")
     args = parser.parse_args()
-    if not (args.build or args.download_eez or args.refresh_ignore):
-        parser.error("choose --build, --download-eez or --refresh-ignore")
+    if not (args.build or args.download_eez or args.refresh_ignore or args.refresh_routes):
+        parser.error("choose --build, --download-eez, --refresh-ignore or --refresh-routes")
     data = data_root()
     try:
         config = load_config(args.config)
@@ -782,9 +1125,16 @@ def main():
             print(download_eez(data, config))
         if args.refresh_ignore:
             print(refresh_ignore(data, config))
+        if args.refresh_routes:
+            print(refresh_routes(data, config))
         if args.build:
             summary = build(data, config)
             print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))
+            for layer in ("cables", "pipelines"):
+                if layer in summary["layers"]:
+                    print(json.dumps({layer: {key: summary["layers"][layer][key] for key in
+                        ("names", "counts_by_source", "missing_expected_names", "placeholder_names")}},
+                        ensure_ascii=False))
             if "ignore" in summary["layers"]:
                 print(json.dumps({key: summary["layers"]["ignore"][key] for key in
                                   ("counts_by_kind", "names", "missing_expected_names")}, ensure_ascii=False))

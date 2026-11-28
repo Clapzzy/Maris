@@ -12,6 +12,133 @@ from maris import context
 FIXTURES = Path(__file__).parent / "fixtures" / "context"
 
 
+def route_fixture(config):
+    config["aoi"]["bbox"] = [0, 0, 2, 2]
+    return ({"cables": (FIXTURES / "routes-emodnet.geojson").read_bytes(),
+             "pipelines": b'{"type":"FeatureCollection","features":[]}'},
+            (FIXTURES / "routes-osm.json").read_bytes(),
+            {"cables": "https://ows.emodnet-humanactivities.eu/cables",
+             "pipelines": "https://ows.emodnet-humanactivities.eu/pipelines",
+             "osm": "https://overpass.kumi.systems/api/interpreter"})
+
+
+def test_route_sources_fixture_metadata_clipping_preference_and_fallback(config, tmp_path):
+    from shapely.geometry import shape, box
+
+    emodnet, osm, urls = route_fixture(config)
+    # Hand-defined fallback lines; Turkish Stream aliases TurkStream, Blue Stream absent.
+    fallbacks = {"pipelines": [{"type": "Feature", "geometry": {
+        "type": "LineString", "coordinates": [[0, 0.2], [2, 0.2]]},
+        "properties": {"name": name, "source": "placeholder", "placeholder": True}}
+        for name in ("TurkStream", "Blue Stream")]}
+    docs = context.prepare_routes(emodnet, osm, config, "2026-11-28T00:00:00Z", urls, fallbacks)
+    cables = docs["cables"]["features"]
+    emodnet_feature, = [f for f in cables if f["properties"]["source"] == "EMODnet Human Activities"]
+    osm_feature, = [f for f in cables if f["properties"]["source_id"] == "way/1"]
+    # Source EMODnet ends at x=1. OSM fills x>1 without duplicating x<1.
+    assert shape(emodnet_feature["geometry"]).bounds == pytest.approx([0, 1, 1, 1])
+    assert shape(osm_feature["geometry"]).bounds[0] > 1
+    assert shape(osm_feature["geometry"]).bounds[2] == pytest.approx(2)
+    for feature in cables:
+        assert box(0, 0, 2, 2).covers(shape(feature["geometry"]))
+    props = emodnet_feature["properties"]
+    assert props["owner"] == "Fixture owner" and props["rfs_year"] == 2008
+    assert props["licence"] == "CC BY 4.0" and not props["placeholder"]
+    assert {f["properties"]["name"] for f in cables} == {"Fixture cable", "Power cable"}
+    assert docs["cables"]["excluded_source_ids"] == ["way/5"]
+    pipes = docs["pipelines"]["features"]
+    assert {f["properties"]["name"] for f in pipes} == {"Turkish Stream", "Blue Stream"}
+    fallback, = [f for f in pipes if f["properties"]["placeholder"]]
+    assert fallback["properties"]["name"] == "Blue Stream"
+    assert "complete" in fallback["properties"]["fallback_reason"]
+    real, = [f for f in pipes if not f["properties"]["placeholder"]]
+    assert real["properties"]["osm_ids"] == ["way/2"]
+    assert real["properties"]["operator"] == "Fixture operator"
+    assert real["properties"]["licence"] == "ODbL 1.0"
+    path = tmp_path / "cables.geojson"
+    path.write_text(json.dumps(docs["cables"]))
+    loaded = context.load_layer(path, "cables")
+    assert loaded[0]["properties"]["source"] == "EMODnet Human Activities"
+    assert loaded[0]["properties"]["raw_sha256"] == props["raw_sha256"]
+    assert loaded[0]["properties"]["source_tags"] == props["source_tags"]
+    report = context.routes_report(pipes, "pipelines", config)
+    assert report["missing_expected_names"] == ["Blue Stream"]
+    assert report["placeholder_names"] == ["Blue Stream"]
+
+
+@pytest.mark.parametrize("failure", ["truncated", "limit", "remark", "missing_geometry"])
+def test_route_rejects_incomplete_sources(config, failure):
+    emodnet, osm, urls = route_fixture(config)
+    if failure == "truncated":
+        doc = json.loads(emodnet["cables"])
+        doc["totalFeatures"] = 2
+        emodnet["cables"] = json.dumps(doc).encode()
+    elif failure == "limit":
+        config["context"]["routes_max_features"] = 1
+    elif failure == "remark":
+        osm = b'{"elements":[],"remark":"runtime error: timeout"}'
+    else:
+        doc = json.loads(osm)
+        del doc["elements"][0]["geometry"]
+        osm = json.dumps(doc).encode()
+    with pytest.raises((ValueError, KeyError)):
+        context.prepare_routes(emodnet, osm, config, "now", urls)
+
+
+def test_route_relations_keep_disconnected_lines_without_duplicate_members(config):
+    from shapely.geometry import shape
+
+    emodnet, osm, urls = route_fixture(config)
+    member = json.loads(osm)["elements"][0]
+    doc = {"elements": [member, {"type": "relation", "id": 10,
+        "tags": member["tags"], "members": [
+            {"type": "way", "ref": 1, "geometry": member["geometry"]},
+            {"type": "way", "ref": 20, "geometry": [{"lon": 0, "lat": 0.2}, {"lon": 2, "lat": 0.2}]}]}]}
+    emodnet["cables"] = b'{"type":"FeatureCollection","features":[]}'
+    result = context.prepare_routes(emodnet, json.dumps(doc).encode(), config, "now", urls)
+    cable, = result["cables"]["features"]
+    assert cable["properties"]["osm_ids"] == ["relation/10"]
+    assert shape(cable["geometry"]).geom_type == "MultiLineString"
+    assert len(shape(cable["geometry"]).geoms) == 2
+
+
+@pytest.mark.parametrize('members', [None, [], [{'type': 'way', 'ref': 101}]])
+def test_route_memberless_relation_skipped_without_losing_valid_way(config, members):
+    from shapely.geometry import shape
+
+    emodnet, _, urls = route_fixture(config)
+    doc = json.loads((FIXTURES / 'routes-memberless-osm.json').read_bytes())
+    if members is not None:
+        doc['elements'][1]['members'] = members
+    if members:
+        # A populated relation missing member geometry remains an incomplete response.
+        with pytest.raises(ValueError, match='missing OSM relation member geometry'):
+            context.prepare_routes(emodnet, json.dumps(doc).encode(), config, 'now', urls)
+        return
+    result = context.prepare_routes(emodnet, json.dumps(doc).encode(), config, 'now', urls)
+    pipeline, = result['pipelines']['features']
+    assert pipeline['properties']['source_id'] == 'way/101'
+    assert not pipeline['properties']['placeholder']
+    coords = list(shape(pipeline['geometry']).coords)
+    assert len(coords) == 3
+    for actual, expected in zip(coords, [(0, 0.5), (1, 1), (2, 0.5)]):
+        assert actual == pytest.approx(expected)
+    assert result['pipelines']['skipped_source_ids'] == ['relation/8214463']
+    assert result['cables']['skipped_source_ids'] == []
+
+
+def test_route_metric_simplification_keeps_large_bend(config):
+    from shapely.geometry import shape
+
+    config["aoi"]["bbox"] = [0, 0, 2, 2]
+    geom = context.route_geometry({"type": "LineString", "coordinates": [
+        [0.2, 1], [0.4, 1.0001], [0.6, 1], [1, 1.01], [1.8, 1]]}, config)
+    # 0.0001 degrees latitude is ~11 m; 0.01 degrees is ~1.1 km.
+    coords = list(shape(geom).coords)
+    assert len(coords) == 4
+    assert coords[2] == pytest.approx([1, 1.01])
+
+
 @pytest.mark.parametrize("suffix", ["geojson", "kml", "kmz", "gpx", "csv"])
 def test_five_formats_have_identical_schema(suffix):
     filename = f"cable.{suffix}"
@@ -129,7 +256,7 @@ def test_build_cli_bundled_ignore_placeholders_summary_and_map(tmp_path, config,
     context.main()
     output = tmp_path / "context"
     summary = json.loads((output / "context.summary.json").read_text())
-    expected = {"cables": 1, "pipelines": 2, "eez": 6, "ports": 8, "zones": 0, "ignore": 23}
+    expected = {"cables": 1, "pipelines": 15, "eez": 6, "ports": 8, "zones": 0, "ignore": 23}
     assert {layer: item["feature_count"] for layer, item in summary["layers"].items()} == expected
     for layer, count in expected.items():
         data = json.loads((output / f"{layer}.geojson").read_text())
@@ -145,6 +272,12 @@ def test_build_cli_bundled_ignore_placeholders_summary_and_map(tmp_path, config,
             assert summary["layers"][layer]["placeholder_count"] == 0
             assert summary["layers"][layer]["sources"] == ["eez.geojson"]
             assert summary["layers"][layer]["input_mode"] == "bundled"
+        elif layer == "pipelines":
+            assert all(f['properties']['source'] == 'OpenStreetMap'
+                       and not f['properties']['placeholder'] for f in data['features'])
+            assert summary['layers'][layer]['placeholder_count'] == 0
+            assert summary['layers'][layer]['missing_expected_names'] == []
+            assert summary['layers'][layer]['counts_by_source'] == {'OpenStreetMap': 15}
         elif layer == "ignore":
             assert all(not f["properties"]["placeholder"] and f["properties"]["source_id"]
                        and f["properties"]["fetched_at"] for f in data["features"])
@@ -509,3 +642,217 @@ def test_bundled_eez_is_real_valid_clipped_and_under_one_mb(config):
         assert "Flanders Marine Institute" in props["attribution"]
     ukraine, = [f for f in features if f["properties"]["country"] == "UKR"]
     assert ukraine["properties"]["sovereign_claims"] == ["RUS", "UKR"]
+
+
+@pytest.mark.parametrize('failure', [None, 'refused', 'http', 'timeout', 'exhausted'])
+def test_refresh_routes_ordered_endpoints_and_answered_provenance(tmp_path, config, monkeypatch, failure):
+    from io import BytesIO
+    from urllib.error import HTTPError, URLError
+
+    emodnet, osm, _ = route_fixture(config)
+    primary = 'https://overpass-api.de/api/interpreter'
+    mirror = 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    config['context']['routes_overpass_url'] = [primary, mirror]
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request.full_url)
+        if request.data:
+            if failure == 'exhausted' or (failure and request.full_url == primary):
+                if failure == 'http':
+                    raise HTTPError(primary, 502, 'Bad Gateway', {}, None)
+                if failure == 'timeout':
+                    raise TimeoutError('timed out')
+                raise URLError('connection refused')
+            return BytesIO(osm)
+        return BytesIO(emodnet['pipelines' if 'pipelines' in request.full_url else 'cables'])
+
+    monkeypatch.setattr(context, 'urlopen', fetch)
+    if failure == 'exhausted':
+        with pytest.raises(URLError):
+            context.refresh_routes(tmp_path, config)
+        assert not (tmp_path / 'context' / 'incoming').exists()
+    else:
+        outputs = context.refresh_routes(tmp_path, config)
+        answered = mirror if failure else primary
+        for output in outputs.values():
+            doc = json.loads(output.read_bytes())
+            assert doc['source_requests']['osm']['url'] == answered
+            assert all(f['properties']['source_url'] == answered for f in doc['features']
+                       if f['properties']['source'] == 'OpenStreetMap')
+    assert calls[2:] == ([primary, mirror] if failure else [primary])
+    cache, = (tmp_path / 'raw' / 'context' / 'routes').iterdir()
+    if failure:
+        assert (cache / 'osm.0.request.txt').read_text().startswith(primary + '\n')
+        assert (cache / 'osm.0.error.txt').read_text()
+    if failure != 'exhausted':
+        assert (cache / 'osm.request.txt').read_text().startswith(answered + '\n')
+
+
+def test_refresh_routes_archives_three_requests_and_builds_offline(tmp_path, config, monkeypatch):
+    from io import BytesIO
+    from urllib.parse import parse_qs, urlsplit
+    from shapely.geometry import shape, box
+
+    emodnet, osm, urls = route_fixture(config)
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request)
+        assert timeout == config['context']['routes_timeout_seconds']
+        if request.data:
+            query = parse_qs(request.data.decode())['data'][0]
+            assert 'wr' in query and 'out tags geom' in query
+            assert '(0,0,2,2)' in query
+            assert 'submarine=yes' in query
+            return BytesIO(osm)
+        params = parse_qs(urlsplit(request.full_url).query)
+        assert params['bbox'] == ['0,0,2,2,EPSG:4326']
+        assert params['srsName'] == ['EPSG:4326']
+        return BytesIO(emodnet['pipelines' if 'pipelines' in params['typeName'][0] else 'cables'])
+
+    monkeypatch.setattr(context, 'urlopen', fetch)
+    outputs = context.refresh_routes(tmp_path, config)
+    assert len(calls) == 3
+    cache, = (tmp_path / 'raw' / 'context' / 'routes').iterdir()
+    assert (cache / 'cables.json').read_bytes() == emodnet['cables']
+    assert (cache / 'osm.json').read_bytes() == osm
+    prepared = json.loads(outputs['cables'].read_bytes())
+    assert len(prepared['source_requests']) == 3
+    assert prepared['raw_sha256']['osm']
+    assert prepared['coverage']['missing_expected_names'] == [
+        'KAFOS', 'Caucasus Cable System', 'Georgia-Russia']
+    monkeypatch.setattr(context, 'urlopen', lambda *a, **kw: pytest.fail('offline network'))
+    summary = context.build(tmp_path, config)
+    assert summary['layers']['cables']['input_mode'] == 'incoming'
+    assert summary['layers']['cables']['feature_count'] == 3
+    assert summary['layers']['cables']['counts_by_source'] == {
+        'EMODnet Human Activities': 1, 'OpenStreetMap': 2}
+    assert summary['layers']['pipelines']['missing_expected_names'] == ['Blue Stream']
+    for layer in ('cables', 'pipelines'):
+        for f in json.loads((tmp_path / 'context' / (layer + '.geojson')).read_bytes())['features']:
+            assert box(0, 0, 2, 2).covers(shape(f['geometry']))
+            assert f['properties']['source'] in {'EMODnet Human Activities', 'OpenStreetMap'}
+
+
+@pytest.mark.parametrize('failure', ['existing', 'researcher', 'remark', 'byte_limit', 'response_limit'])
+def test_refresh_routes_failure_does_not_publish_either_layer(tmp_path, config, monkeypatch, failure):
+    from io import BytesIO
+
+    emodnet, osm, urls = route_fixture(config)
+    if failure == 'remark':
+        osm = b'{"elements":[],"remark":"timeout"}'
+    if failure == 'byte_limit':
+        config['context']['routes_max_bytes'] = 20
+    if failure == 'response_limit':
+        config['context']['routes_max_response_bytes'] = 20
+    output = tmp_path / 'context' / 'incoming' / 'pipelines'
+    if failure in {'existing', 'researcher'}:
+        output.mkdir(parents=True)
+        (output / ('sources.geojson' if failure == 'existing' else 'research.geojson')).write_text('curated')
+    responses = iter([emodnet['cables'], emodnet['pipelines'], osm])
+    monkeypatch.setattr(context, 'urlopen', lambda *a, **kw: BytesIO(next(responses)))
+    with pytest.raises(ValueError):
+        context.refresh_routes(tmp_path, config)
+    assert not (tmp_path / 'context' / 'incoming' / 'cables' / 'sources.geojson').exists()
+    if failure in {'existing', 'researcher'}:
+        path, = output.iterdir()
+        assert path.read_text() == 'curated'
+    else:
+        assert not output.exists()
+    cache, = (tmp_path / 'raw' / 'context' / 'routes').iterdir()
+    assert (cache / 'cables.request.txt').exists()
+
+
+def test_refresh_routes_cli_and_bundled_coverage_reports(tmp_path, config, monkeypatch, capsys):
+    monkeypatch.setenv('MARIS_DATA', str(tmp_path))
+    calls = []
+    monkeypatch.setattr(context, 'refresh_routes', lambda data, cfg: calls.append(data) or {})
+    monkeypatch.setattr('sys.argv', ['context', '--refresh-routes', '--build'])
+    context.main()
+    assert calls == [tmp_path]
+    summary = json.loads((tmp_path / 'context' / 'context.summary.json').read_bytes())
+    assert summary['layers']['cables']['placeholder_names'] == ['Balchik–Poti']
+    assert summary['layers']['pipelines']['missing_expected_names'] == []
+    assert summary['layers']['pipelines']['placeholder_count'] == 0
+    assert 'Blue Stream' in capsys.readouterr().out
+    # No named telecom cable was found; the illustrative cable remains labelled.
+    cables = json.loads((tmp_path / 'context' / 'cables.geojson').read_bytes())
+    assert all(f['properties']['placeholder'] and 'No named' in f['properties']['fallback_reason']
+               for f in cables['features'])
+
+
+def test_bundled_pipeline_routes_cached_source_geometry_and_provenance(config):
+    from shapely.geometry import box, shape
+
+    root = context.ROOT / config['context']['placeholder_dir']
+    doc = json.loads((root / 'pipelines.geojson').read_bytes())
+    # IDs and endpoints read directly from command center's complete raw OSM reply.
+    expected_ids = {174153770, 174153771, 650756465, 653266283, 802869198, 802869199,
+                    802869200, 853859602, 853882120, 853882121, 853882122, 853882123,
+                    853882124, 853942519, 853942520}
+    by_id = {f['properties'].get('source_id'): f for f in doc['features']}
+    assert set(by_id) == {f'way/{value}' for value in expected_ids}
+    assert doc['skipped_source_ids'] == ['relation/8214463']
+    assert doc['raw_sha256']['osm'] == '4fc3d113763d28fff429a64ff3f829eb1a0fe32396df7d5ce5bc7a532c8b1db8'
+    assert doc['source_requests']['osm']['url'] == 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    assert doc['coverage']['missing_expected_names'] == []
+    assert doc['coverage']['placeholder_names'] == []
+    for feature in doc['features']:
+        props = feature['properties']
+        assert props['source'] == 'OpenStreetMap' and props['placeholder'] is False
+        assert props['source_url'] == doc['source_requests']['osm']['url']
+        assert props['raw_sha256'] == doc['raw_sha256']['osm']
+        assert props['licence'] == 'ODbL 1.0' and props['fetched_at'].startswith('2026-11-28T')
+        assert props['source_tags']['substance'] in {'oil', 'gas'}
+        assert box(*config['aoi']['bbox']).covers(shape(feature['geometry']))
+    blue = by_id['way/174153770']
+    coords = list(shape(blue['geometry']).coords)
+    assert len(coords) > 3  # The source's curved alignment replaces a two-point placeholder.
+    assert coords[0] == pytest.approx((38.6025019, 44.3520513))
+    assert coords[-1] == pytest.approx((36.7106367, 41.3605113))
+    assert blue['properties']['operator'] == 'Gazprom'
+    cable = json.loads((root / 'cables.geojson').read_bytes())
+    original = json.loads((root / 'cables-placeholders.geojson').read_bytes())
+    assert [f['geometry'] for f in cable['features']] == [f['geometry'] for f in original['features']]
+    assert all(f['properties']['placeholder'] for f in cable['features'])
+    assert sum(p.stat().st_size for p in root.glob('cables*.geojson')) + sum(
+        p.stat().st_size for p in root.glob('pipelines*.geojson')) < 2_000_000
+
+
+def test_route_cached_preparation_without_telecom_cables_retains_named_fallbacks(config):
+    config['aoi']['bbox'] = [0, 0, 2, 2]
+    empty = b'{"type":"FeatureCollection","features":[]}'
+    # Tiny cached-response equivalent: one curved way plus one member-less relation.
+    osm = (FIXTURES / 'routes-memberless-osm.json').read_bytes()
+    fallback = {'type': 'Feature', 'geometry': {'type': 'LineString',
+                'coordinates': [[0, 0.2], [2, 0.2]]},
+                'properties': {'name': 'Balchik–Poti', 'placeholder': True}}
+    result = context.prepare_routes({'cables': empty, 'pipelines': empty}, osm, config,
+                                    'cached-time', {'osm': 'https://fixture/answered'}, {'cables': [fallback]})
+    cable, = result['cables']['features']
+    assert cable['properties']['source'] == 'placeholder'
+    assert cable['properties']['name'] == 'Balchik–Poti'
+    assert 'No named route' in cable['properties']['fallback_reason']
+    pipe, = result['pipelines']['features']
+    assert pipe['properties']['source_id'] == 'way/101'
+    assert pipe['properties']['fetched_at'] == 'cached-time'
+
+
+def test_offline_mixed_route_bundle_reports_real_and_placeholder_counts(tmp_path, config, monkeypatch):
+    emodnet, osm, urls = route_fixture(config)
+    fallback = {'type': 'Feature', 'geometry': {'type': 'LineString',
+                'coordinates': [[0, 0.1], [2, 0.1]]},
+                'properties': {'name': 'Missing cable', 'placeholder': True}}
+    documents = context.prepare_routes(emodnet, osm, config, 'now', urls, {'cables': [fallback]})
+    bundles = tmp_path / 'bundles'
+    shutil.copytree(config['context']['placeholder_dir'], bundles)
+    (bundles / 'cables.geojson').write_bytes(context.routes_bytes(documents, config)['cables'])
+    config['context']['placeholder_dir'] = str(bundles)
+    monkeypatch.setattr(context, 'urlopen', lambda *a, **kw: pytest.fail('offline build used network'))
+    summary = context.build(tmp_path / 'data', config)['layers']['cables']
+    assert summary['input_mode'] == 'bundled'
+    assert summary['feature_count'] == 4
+    assert summary['placeholder_count'] == 1
+    assert summary['placeholder_names'] == ['Missing cable']
+    assert summary['counts_by_source'] == {'EMODnet Human Activities': 1, 'OpenStreetMap': 2}

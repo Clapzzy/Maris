@@ -1,0 +1,1 @@
+{"elements":[{"type":"way","id":101,"tags":{"name":"Blue Stream","man_made":"pipeline","location":"underwater","substance":"gas"},"geometry":[{"lon":0,"lat":0.5},{"lon":1,"lat":1},{"lon":2,"lat":0.5}]},{"type":"relation","id":8214463,"tags":{"name":"Blue Stream","seamark:type":"pipeline_submarine","substance":"gas"}}]}

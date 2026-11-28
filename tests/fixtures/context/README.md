@@ -20,3 +20,15 @@ Increment 3 adds OSM mobile units: node/13 explicitly says MODU in name:en;
 node/14 is 0.0001 degree (~8 m) from EMODnet MODU FIXTURE at (29,43);
 node/15 explicitly says jack-up. All three must be excluded, leaving the
 same seven fixed fixture features.
+
+`routes-emodnet.geojson` and `routes-osm.json` are invented route fixtures.
+With bbox [0,0,2,2], the EMODnet horizontal line clips to [0,1]–[1,1]; OSM
+extends it to x=2 after removing its 100 m overlap. No geographic evidence is implied by these synthetic points.
+Turkish Stream is an alias of TurkStream; Blue Stream requires a labelled fallback.
+Inland/water pipelines, a planned cable and an out-of-AOI cable are excluded.
+The fixture explicitly supplies rfs_year=2008; installation or start dates alone do not establish an RFS year.
+
+`routes-memberless-osm.json` is synthetic: Blue Stream way/101 has exactly three
+vertices (0,0.5), (1,1), (2,0.5), and relation/8214463 has no members key, matching
+the structure of the command-center failure. The way must survive unchanged;
+the relation must be recorded as skipped. Empty members is equivalent to absent.

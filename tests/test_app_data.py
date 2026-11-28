@@ -243,7 +243,7 @@ def test_headless_import_and_offline_map_layers(run, monkeypatch):
     view = data.load_view(root, SCENE)
     chart = app.build_map(view)
     groups = {child.layer_name: child for child in chart._children.values() if hasattr(child, "layer_name")}
-    assert set(groups) == {"Radar quicklook", "Cables [placeholder]", "Pipelines [placeholder]",
+    assert set(groups) == {"Radar quicklook", "Cables [placeholder]", "Pipelines",
                            "EEZs", "Ships by risk", "AIS positions at scene time", "Unmatched AIS (hollow)"}
     assert len(groups["Ships by risk"]._children) == 3
     assert len(groups["AIS positions at scene time"]._children) == 1

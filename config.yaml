@@ -53,6 +53,27 @@ context:
   map_width_inches: 12
   map_height_inches: 6
   map_dpi: 100
+  routes_wfs_url: https://ows.emodnet-humanactivities.eu/wfs
+  routes_wfs_layers:
+    cables: [emodnet:shomcables, emodnet:sigcables]
+    pipelines: [emodnet:pipelines]
+  routes_overpass_url:  # Try each endpoint once, in order, on transport/HTTP failure.
+    - https://overpass-api.de/api/interpreter
+    - https://maps.mail.ru/osm/tools/overpass/api/interpreter
+  routes_simplify_m: 50
+  routes_dedup_m: 100
+  routes_max_features: 10000
+  routes_max_bytes: 1999999  # Combined prepared cable/pipeline bundles, <2 MB.
+  routes_timeout_seconds: 45
+  routes_max_response_bytes: 20000000
+  routes_expected_names:
+    cables: [KAFOS, Caucasus Cable System, Georgia-Russia]
+    pipelines: [TurkStream, Blue Stream]
+  routes_aliases:
+    Caucasus Cable System: [Balchik–Poti, Caucasus Cable, Кавказский кабель]
+    Georgia-Russia: [Georgia Russia, Russia Georgia, Georgia-Russia cable]
+    TurkStream: [Turkish Stream, Turk Stream, TürkAkım, Турецкий поток]
+    Blue Stream: [BlueStream, Голубой поток, Mavi Akım]
   eez_wfs_url: https://geo.vliz.be/geoserver/MarineRegions/wfs
   eez_wfs_layer: MarineRegions:eez
   eez_countries: [BGR, ROU, UKR, RUS, GEO, TUR]

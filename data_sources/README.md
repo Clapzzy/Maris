@@ -34,19 +34,118 @@ Each feature needs `name`, plus these fields:
 Every normalised feature also has `source`, `input_file`, `placeholder` and
 `approximate`. `source` is the input basename, except that a supplied
 `source: placeholder` or `placeholder: true` is preserved as `source: placeholder`.
-For ignore features with a `source_id`, `source` retains the upstream provider;
+For routes and ignore features with a `source_id`, `source` retains the upstream provider;
 `source_id`, `operator`, licences, attribution, `fetched_at`, aliases and all
 merged `source_records` survive normalisation. `input_file` always retains the
 basename. Placeholder implies approximate;
 researcher data can also set `approximate: true`. Summaries retain full input paths.
 
-The committed routes are illustrative straight lines, not surveyed alignments.
-Balchik–Poti connects approximate endpoints; TurkStream and Blue Stream are
-approximate lines. All eight port locations are approximate. The ignore layer
+Route source coverage and any remaining named illustrative fallbacks are documented
+below. All eight port locations are approximate. The ignore layer
 contains real source positions as described below; the old illustrative Galata
 position has been removed. The zones placeholder is empty. EEZs contain
 real source boundaries as described below. The PNG labels placeholder features explicitly;
 EEZs and zones, when supplied, are drawn as outlines (including holes).
+
+## Open subsea routes (043)
+
+Task 043 uses **EMODnet Human Activities** WFS and **© OpenStreetMap
+contributors** via Overpass. TeleGeography data is not used. EMODnet cable layers
+are `emodnet:shomcables` and `emodnet:sigcables` (the other telecommunication
+layers' published extents do not intersect the Black Sea AOI); pipelines use
+`emodnet:pipelines`. These are actual-route layers, with unspecified positional
+accuracy. WFS capabilities and exact raw requests are archived in shared data
+under `raw/context/routes-open-discovery/`. EMODnet records carry CC BY 4.0 and
+EMODnet Human Activities attribution; retain any originator fields in `source_tags`.
+
+OSM cables require `seamark:type=cable_submarine`, or `power=cable` /
+`communication=cable` with `location=underwater` or `submarine=yes`. Pipelines
+require `seamark:type=pipeline_submarine` or `man_made=pipeline` with
+`location=underwater`, and `substance=gas|oil`. Inland/water pipelines and explicitly
+planned or abandoned routes are excluded. Original names, tags, operators, source
+IDs, fetch time, request URL and raw SHA256 are retained on each feature. Unknown
+owners and service years remain null. Relations keep their member lines as separate
+parts; no endpoints are connected by invented lines. For the same named route,
+EMODnet takes precedence within 100 m; OSM retains uncovered segments.
+Relations with absent or empty members are skipped and listed in the prepared
+collection's `skipped_source_ids`; standalone ways are still processed. Populated
+way members without geometry remain a validation error.
+
+Redistribution: EMODnet records use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+OSM uses [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); retain
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+The combined route database is distributed under ODbL, retaining the separate
+EMODnet attribution and CC BY terms for its records. **App follow-up outside this
+area:** add “EMODnet Human Activities (CC BY 4.0); © OpenStreetMap contributors
+(ODbL)” with these links to the source line when displaying these layers.
+
+**Current retrieval result (2026-11-28):** command center obtained a complete OSM
+response from the mail.ru Overpass mirror: 26 ways plus relation/8214463 without
+members. Offline preparation skips that relation and retains **15 real pipeline
+features**: Blue Stream (1), TurkStream (9), CPC (3), Краснодарский край — Крым
+(Kuban–Crimea, 1), and unnamed `osm:way/174153771` (1). Neither expected pipeline
+name is missing, and no pipeline placeholders remain in `pipelines.geojson`.
+OSM's original tags remain intact, including CPC's `fixme=route`; source geometry
+is approximate reference linework, not a surveyed alignment. Some ways are sparse
+or overlap; they are not joined or counted as distinct named pipelines.
+
+EMODnet returned five cable candidates that clip to no AOI linework and zero
+pipeline records. No named telecom cables were found in the complete OSM reply.
+**KAFOS, Caucasus Cable System and Georgia–Russia remain missing by name.**
+`cables.geojson` keeps the original illustrative Balchik–Poti geometry explicitly
+labelled `placeholder`, with a source-coverage reason. One OSM underwater **power**
+cable (way/385221167, Kuban–Crimea crossing) was prepared for review but omitted
+from this named telecom bundle, as recorded in `omitted_source_ids`. Missing names
+do not establish absence from the sea. No TeleGeography data is used.
+
+Bundles retain the actual mirror request (including its 180 s query timeout), raw
+SHA256s, source IDs/tags, licences, OSM base timestamp and fetch times derived from
+the original cached response file mtimes in UTC. Replay preparation time is separate.
+The original cache is unchanged at
+`/home/jorobg/Coding/Maris/.hk/scratch/043-real-routes/review-data/raw/context/routes/fetch-f3ada7af/`.
+The offline replay and reviewed quicklook are recorded in task 043's receipts.
+
+`--build` remains offline and reports real names/source counts, missing expected
+names, and separate placeholder names in `context.summary.json` and CLI output.
+Every route is clipped to the current AOI and simplified in a local metric
+projection at 50 m (a processing tolerance, not an accuracy guarantee). Original
+illustrative lines live separately in `cables-placeholders.geojson` and
+`pipelines-placeholders.geojson` for future **named** fallback selection. A named
+fallback is retained only after complete responses contain no corresponding named
+route. Missing source names do not establish complete geographic absence.
+
+To retrieve in a clean review directory (no existing context/risk outputs replaced):
+
+```sh
+MARIS_DATA=/home/jorobg/Coding/Maris/.hk/scratch/043-real-routes/review-fixed-live python -m maris.context --refresh-routes --build
+```
+
+Each refresh makes two WFS GETs and tries the configured `routes_overpass_url`
+endpoints in order: `https://overpass-api.de/api/interpreter`, then
+`https://maps.mail.ru/osm/tools/overpass/api/interpreter` on transport/HTTP failure.
+With this configuration there are at most **four requests**, with 45 s timeout per
+request, no retries of an endpoint or pagination, and at most 20 MB per response.
+The answered endpoint is retained in feature `source_url`, collection
+`source_requests`, and `osm.request.txt`. Numbered request/error files preserve
+failed attempts. An invalid successful response still fails validation.
+Exact queries and responses are archived in a new immutable
+`$MARIS_DATA/raw/context/routes/fetch-*/` directory. Both prepared GeoJSON files
+must total <2 MB. Truncation, error remarks, missing geometry and size-limit errors
+publish neither layer. Prepared files remain cached for review; conflicting existing
+inputs in either incoming layer prevent publishing both. Output staging uses
+`context/incoming/{cables,pipelines}/sources.geojson`. Review coverage before copying
+these prepared files to the committed bundles; incoming files take precedence over
+bundles, so preserve/remove obsolete researcher inputs deliberately. A second
+refresh uses a clean review directory. Longer downloads belong in command-center jobs.
+
+After the bundled route changes are integrated, command center can rebuild
+shared static context and regenerate risk plus downstream outputs on both scenes:
+
+```sh
+MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.context --build
+MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --force risk
+MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --force risk
+```
 
 ## Marine Regions EEZs
 
