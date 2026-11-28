@@ -61,6 +61,11 @@ def load_config(path=ROOT / "config.yaml"):
     contrast = settings["min_peak_contrast_db"]
     if type(contrast) not in (int, float) or not math.isfinite(contrast) or contrast < 0:
         raise ValueError("invalid detect.min_peak_contrast_db")
+    floor = settings["min_peak_vv_db"]
+    if floor is not None and (type(floor) not in (int, float) or not math.isfinite(floor)):
+        raise ValueError("invalid detect.min_peak_vv_db")
+    if type(settings["require_vh_cfar"]) is not bool:
+        raise ValueError("invalid detect.require_vh_cfar")
     limits = settings["quicklook_db_range"]
     if (not isinstance(limits, list) or len(limits) != 2
             or any(type(v) not in (int, float) or not math.isfinite(v) for v in limits)
@@ -197,11 +202,14 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                 transform=list(power.transform)[:6], width=power.width, height=power.height,
                 **pixel_counts,
                 power_source="sigma0.tif band 1: native linear VV; no inversion of clipped RGB",
+                vh_power_source=("sigma0.tif band 2: native linear VH"
+                                 if settings["require_vh_cfar"] else None),
                 background_rule="valid positive finite sea samples in square ring; clipped at image edges",
                 threshold_rule="VV > Gamma survival quantile at pfa; shape=clipped(mean^2/variance), scale=mean/shape",
                 pfa_interpretation="per-pixel plug-in Gamma model; fitted moments and spatial correlation can change empirical false-alarm probability",
                 connectivity=8, position_rule="single blob: pixel-footprint centroid; merged blobs: brightest VV pixel (ties: first row/column); row/col index centres start at zero",
                 cluster_rule="8-connected Gamma exceedances; minimum blob pixels and minimum peak contrast in dB after tile merging; transitive clustering of accepted blobs",
+                candidate_guard_rule="after complete VV components pass area/contrast, before spatial clustering: peak VV sigma0 strictly above min_peak_vv_db (null disables), then if require_vh_cfar at least one VV component pixel must independently exceed VH Gamma CFAR using the same pfa/ring/look settings; disabled guards remove zero; counts are sequential, before/after count unmerged blobs",
                 merge_rule="original blob centres within max(merge_distance_m, merge_length_factor * larger length_m) OR actual footprints dilated by merge_blob_dilation_m touch; distances use nominal pixel_size_m",
                 length_rule="longest side of minimum rotated rectangle of the union of original pixel footprints * nominal pixel_size_m; dilation excluded",
                 confidence_rule="peak 10*log10(VV / local ring mean) over blob, in dB",

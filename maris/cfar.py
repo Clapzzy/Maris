@@ -125,18 +125,35 @@ def merge_candidates(items, settings):
     return sorted(result, key=lambda v: (v["pixel_row"], v["pixel_col"]))
 
 
-def candidates(power, sea, settings):
+def vh_exceedances(vh, sea, settings):
+    """Independent VH Gamma CFAR, using finite positive VH sea background."""
+    if vh is None or np.shape(vh) != sea.shape:
+        raise ValueError("VH and sea mask must be matching two-dimensional arrays")
+    vh = np.asarray(vh, dtype="float64")
+    valid = sea & np.isfinite(vh) & (vh > 0)
+    return threshold_pixels(vh, valid, settings)[0]
+
+
+def passes_peak_floor(peak, settings):
+    """Test native linear peak in dB without exponent overflow at extreme floors."""
+    floor = settings["min_peak_vv_db"]
+    return floor is None or 10 * np.log10(peak) > floor
+
+
+def candidates(power, sea, settings, vh=None):
     """Return positions, union lengths and peak contrast for clustered sea blobs.
 
     Length is the longest side of the minimum rotated rectangle around the
     pixel footprints (including their extent), rather than centre-to-centre
     distance. Candidate loops operate on blobs; thresholding has no pixel loops.
+    If VH agreement is enabled, supply matching native linear VH samples.
     """
     power, sea = np.asarray(power, dtype="float64"), np.asarray(sea, dtype=bool)
     if power.ndim != 2 or power.shape != sea.shape:
         raise ValueError("VV and sea mask must be matching two-dimensional arrays")
     valid = sea & np.isfinite(power) & (power > 0)
     bright, mean = threshold_pixels(power, valid, settings)
+    vh_bright = vh_exceedances(vh, sea, settings) if settings["require_vh_cfar"] else None
     result = []
     for geometry, _ in shapes(bright.astype("uint8"), mask=bright, connectivity=8):
         polygon = shape(geometry)
@@ -150,6 +167,10 @@ def candidates(power, sea, settings):
         ratios = power[region][local] / mean[region][local]
         confidence = float(10 * np.log10(ratios.max()))
         if confidence < settings["min_peak_contrast_db"]:
+            continue
+        if not passes_peak_floor(power[region][local].max(), settings):
+            continue
+        if vh_bright is not None and not vh_bright[region][local].any():
             continue
         corners = np.asarray(polygon.convex_hull.minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
@@ -171,11 +192,14 @@ def tiled_candidates(power, mask, settings):
     survive for connectivity and spatial merging. A component stores area,
     centroid sums, peak SNR, brightest pixel and its actual footprint.
     Small fragments must survive until their entire component is complete.
+    Absolute VV and optional coincident VH guards run before spatial clustering.
     """
     size, halo = settings["tile_size_px"], settings["background_radius_px"]
     height, width = power.height, power.width
     components, frontier, result = {}, {}, []
     counts = dict(sea_pixels=0, valid_sea_pixels=0)
+    guards = dict(before=0, removed_by_vv_peak_floor=0, removed_by_vh_cfar=0, after=0)
+    counts["candidate_guards"] = guards
     next_id = 0
 
     def finish(item):
@@ -184,6 +208,14 @@ def tiled_candidates(power, mask, settings):
         confidence = float(10 * np.log10(item["peak"]))
         if confidence < settings["min_peak_contrast_db"]:
             return
+        guards["before"] += 1
+        if not passes_peak_floor(item["brightest"][0], settings):
+            guards["removed_by_vv_peak_floor"] += 1
+            return
+        if settings["require_vh_cfar"] and not item["vh_agreement"]:
+            guards["removed_by_vh_cfar"] += 1
+            return
+        guards["after"] += 1
         corners = np.asarray(item["geometry"].convex_hull.minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
         result.append(dict(_geometry=item["geometry"], _brightest=item["brightest"],
@@ -205,6 +237,8 @@ def tiled_candidates(power, mask, settings):
                 raise ValueError("mask.tif must use 1=valid sea and 0=excluded")
             valid = sea.astype(bool) & np.isfinite(vv) & (vv > 0)
             bright, mean = threshold_pixels(vv, valid, settings)
+            vh_bright = (vh_exceedances(power.read(2, window=window), sea.astype(bool), settings)
+                         if settings["require_vh_cfar"] else None)
             core = np.s_[y-top:y-top+h, x-left:x-left+w]
             counts["sea_pixels"] += int(np.count_nonzero(sea[core]))
             counts["valid_sea_pixels"] += int(np.count_nonzero(valid[core]))
@@ -226,6 +260,8 @@ def tiled_candidates(power, mask, settings):
                 py, px = np.unravel_index(np.argmax(values), values.shape)
                 components[next_id] = dict(count=area, row_sum=polygon.centroid.y * area,
                     col_sum=polygon.centroid.x * area, geometry=polygon,
+                    vh_agreement=(vh_bright is None or
+                                  bool(vh_bright[core][region][labels[region] == label].any())),
                     peak=float(peaks[label-1]),
                     brightest=(float(values[py, px]), -float(by0+py), -float(bx0+px)))
 
@@ -249,6 +285,7 @@ def tiled_candidates(power, mask, settings):
                     first[key] += second[key]
                 first["peak"] = max(first["peak"], second["peak"])
                 first["brightest"] = max(first["brightest"], second["brightest"])
+                first["vh_agreement"] |= second["vh_agreement"]
                 first["geometry"] = first["geometry"].union(second["geometry"])
                 parents[b] = a
 

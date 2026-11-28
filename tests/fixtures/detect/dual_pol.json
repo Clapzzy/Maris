@@ -1,0 +1,17 @@
+{
+  "shape": [96, 192],
+  "vv_background": 0.00001,
+  "vh_background": 0.000001,
+  "targets": [
+    {"row": 32, "col": 31, "vv_power": 0.002, "vh_peak_row": 32, "vh_peak_col": 32},
+    {"row": 32, "col": 79, "vv_power": 0.1, "vh_peak_row": null, "vh_peak_col": null},
+    {"row": 32, "col": 127, "vv_power": 0.1, "vh_peak_row": 32, "vh_peak_col": 128},
+    {"row": 32, "col": 175, "vv_power": 0.1, "vh_peak_row": 33, "vh_peak_col": 175}
+  ],
+  "vh_peak_power": 0.01,
+  "expected_before_guards": 4,
+  "expected_vv_removed": 1,
+  "expected_vh_removed": 2,
+  "expected_count": 1,
+  "note": "Constant rings make all four VV triplets Gamma/contrast exceedances. VV floor removes col31; absent VH removes col79; coincident VH at col128 confirms col127 across the tile seam; off-footprint VH cannot rescue col175."
+}

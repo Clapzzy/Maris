@@ -2,7 +2,7 @@
 
 **Title.** CFAR ship detector with length estimate and quicklook
 **Size.** S
-**Status.** merged d36fa5b6
+**Status.** merged 7a8bc8fe
 **Area.** maris/detect.py, maris/cfar.py, config.yaml (detect keys), tests/test_detect.py, tests/fixtures/detect/
 **Secrets.** none
 
@@ -19,13 +19,23 @@ The detector the demo is built on (decision D1): classic CFAR, no training, expl
 
 ## Approach
 
-1. Add a hand-specified split-target fixture; regress whole-array and tiled clustering, transitive groups, peak position and union length. Implement centre-distance/length and dilated-blob merging; run `make check`.
-2. Regress configuration validation and published CLI count/chips/positions/summary for split ships. Expose merge distance, length factor and dilation in detect config and describe output rules; run `make check`.
-3. Regress the observed eight-response geometry on a bounded real-data-derived test case with independent grouping expectations. Verify isolated real-scene outputs give five ships and preserve all four eligible AIS contacts; run `make check` and record receipts.
+1. Add synthetic noise-floor/strong-target fixtures and an absolute VV peak floor, applied after complete tile components; demonstrate failing regressions, then `make check`.
+2. Add configurable VH CFAR agreement if real candidate checks show the VV floor alone is insufficient; validate config and publish per-guard removal counts with CLI tests; `make check`.
+3. Check bounded native windows on both cached scenes against unchanged baseline detections/xView3; retain A1F4's five ships, quantify 0FF7 CFAR-only reduction, add independent guard/seam regressions; `make check`.
 
-The newest finding is the user's 11:50 split-response instruction, supplemented by the re-inspection in `006-cfar.inspect.md`. Earlier speckle, quicklook and memory fixes remain covered. Preserve all existing real outputs; use a new isolated root for validation. Long full-scene processing belongs to command center; bounded scene windows can validate the changed clustering here.
+Resume completed: increments 1–2 were green in WIP e2533da. Increment 3 tests and bounded-scene evidence existed, but its check log ended mid-run without an exit; the resumed check now passes against the merged branch and scene evidence is reverified. No additional increment or full-scene job.
+
+Read WIP e2533da and this task first on resume, then `006-cfar.inspect.md` newest first (14:05 YOLO/calibration follow-up, 13:25 0FF7 noise-floor finding); no review file exists. Preserve all existing outputs. Full-scene replay belongs to command center; bounded native windows and isolated crop artifacts validate this fix here. No external calls needed.
 
 ## Receipts
+
+- Noise-floor increment 3 completed on resume: `make check` **exit 0, 1105 passed in 84.22 s** on the merged branch; log `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/guards-increment3-resumed.check.log`. This supersedes the interrupted `guards-increment3.check.log`, which has no final exit. Strict absolute-boundary/disabled/extreme-floor, either-side VH seam confirmation, invalid/independent VH background and default-config regressions pass. `git diff --check` exit 0. Fixtures total **138,242 bytes**. No further code changes, dependencies, network calls, jobs, commits, pushes or servers during resume.
+
+- Resumed increment 3: bounded native-window comparison exit 0 (`guards-window-resumed.log`) reproduces **A1F4 5 → 5**, **0FF7 169 → 10**, and all **10/10** original xView3 coincidences. Guard counts are unchanged: 0FF7 **5 VV-floor + 154 VH removals**; A1F4 **0 + 2**, before spatial merging. Existing isolated crop summary/GeoJSON/chips agree at five; 770×540 quicklook visually checked. Regression replay against actual `e2533da^:maris/cfar.py` independently fails the absolute-floor, dual-pol/counts and strict-boundary tests as expected (`guards-before-resumed.json`, wrapper exit 0). Existing artifacts were inspected without republishing.
+
+- Noise-floor increment 2: dual-pol regression first failed (3 candidates instead of 1, with VH ignored). Added independent VH Gamma exceedance at a VV footprint pixel, finite config validation and sequential pre-clustering guard counts. `make check` exit 0: **1086 passed**; log `guards-increment2.check.log`. Synthetic CLI publishes 4 before → 1 VV-floor removal → 2 VH removals → 1 accepted. The 35-window memory probe now reads both bands (70 bounded power reads) under its original address-space cap.
+
+- Noise-floor increment 1: new synthetic regression first failed (2 blobs instead of 1). Absolute VV floor now rejects the low-power blob after complete tile merging while preserving all three pixels of the strong target. `make check` exit 0: **1076 passed in 85.21 s**; see `guards-increment1.check.log` in assigned scratch.
 
 - Split fix increment 3: the actual before-fix module returns two responses for the A1F4 north-pair reconstruction instead of the required one ship. Added independent metre/sampling, inclusive distance/dilation, length-factor, permutation and concavity regressions. Final `make check` exit 0: **901 passed in 54.57 s**. Log: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-increment3.check.log`. `git diff --check` exit 0.
 - Bounded native-scene validation: the 770×540 crop reproduces all eight original component centroids/counts/lengths before merging, then the real detector CLI writes **5 points / 5 chips** in **0.329 s**, process peak **244.152 MiB**. Quicklook visually checked. **4/4 AIS within configured pipeline gate 2,000 m; 3/4 within historical YOLO comparison gate 150 m**. Nearest distances are 115.946, 187.875, 73.344, 147.735 m; IDs and source filenames are in `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-window-comparison.json`. Initial `validate_split_window.py` exit 1 honestly records the failed 150 m preservation assertion; `report_split_window.py` exit 0 records both gates without changing either config. This is a crop verification, not a full-scene rerun or held-out recall estimate.
@@ -52,6 +62,16 @@ The newest finding is the user's 11:50 split-response instruction, supplemented 
 - Final `git diff --check` exit 0. Only upstream rasterio/affine/NumPy deprecation warnings remain. No dependencies added, network calls, real-data runs, jobs, commits or pushes. Fixtures remain well below 1 MB; containers are generated only in pytest temporary directories.
 
 ## Deviations
+
+### 28 Nov 13:25 noise-floor finding (latest; supplied in fixer prompt)
+
+- **Fixed — CFAR-only noise-floor speckle on 0FF7.** Added `detect.min_peak_vv_db: -15` (null disables) and `detect.require_vh_cfar: true` (false disables). A complete size/contrast-qualified VV component must have its native sigma0 peak strictly above the absolute floor, then at least one pixel in its original footprint must independently exceed VH Gamma CFAR. VH uses its own positive finite sea background with the existing configured ring/PFA/look bounds. Agreement survives either side of tile seams; guards run before spatial clustering and preserve all pixels of accepted components. The initial bounded probe showed the floor alone keeps 164/169; dual polarization is needed on this scene.
+- **Fixed — missing guard diagnostics.** `detect.summary.json.candidate_guards` reports `before`, `removed_by_vv_peak_floor`, `removed_by_vh_cfar`, `after`; counts are sequential, complete unmerged components after area/contrast, before spatial clustering. Disabled guards remove zero. Summary explains the rule and identifies native VH band 2 when enabled. Config rejects nonfinite/nonnumeric floors and nonboolean agreement switches. Synthetic CLI has independently specified counts 4 → 1 floor removal → 2 VH removals → 1 survivor.
+- **Fixed / checked on bounded native windows — both requested scene targets.** Reconstructed all cached baseline detections exactly (positions, areas, lengths, confidence), then replayed both guards on the same source windows. A1F4 retains **5/5 ships**, all five agreeing with xView3 at its unchanged 150 m gate; raw blobs 8 → 6 (0 floor, 2 VH removals). 0FF7 is **169 → 10 detections**, retaining all 10 xView3 coincidences, with **CFAR-only 159 → 0**; raw counts 169 → 5 floor removals → 154 VH removals → 10 survivors. Source crops are at most 119 px (A1F4) / 97 px (0FF7) per axis. Receipt: assigned scratch `guards-window-comparison.json`; reproducible code `validate_guards.py`. These are same-scene diagnostic comparisons to another detector, not labelled precision/recall or a full-scene replay.
+- **Preserved — windowed memory and output safety.** Both polarization reads use the existing bounded halo window, at most 542 px per axis by default; mask/cache/quicklook limits remain. The procedural memory fixture now exercises both bands under the unchanged 2 GiB address-space limit, with the same three hand-planted ships and 35 windows (70 power-band reads). Existing VV-only unit fixtures explicitly disable VH to isolate their original mathematical contracts; new independent dual-pol tests and the default-config memory probe cover the enabled guard. No dependencies, network calls, out-of-area code edits, jobs, commits, pushes or servers. Fixtures total 138,242 bytes.
+- **Not fixed here — full-scene publication and independent small-ship recall.** Rule 14 reserves long full-scene jobs for command center. All original scene artifacts remain untouched; final cropped CLI artifacts are isolated under `data/cfar-guards-006-20261128-window-final/runs/<A1F4>/`. No human-labelled held-out set was supplied to establish recall effects of VH. Full replay commands and review are under Next; downstream files must be regenerated together before adoption. Historical false-spoofing/port observability remains assigned to fix 008 and outside this area.
+- **Not fixed here — 14:05 calibration/YOLO follow-up.** The latest inspection assigns suspected VV calibration problems to fix 004 and requests detector re-testing afterward. Native VV=0/VH-valid xView3-only targets and YOLO fine-tuning are outside the detector guard area; this fix neither restores invalid VV nor establishes recall on those targets. Command center should re-test both detectors after fix 004. No additional code change was needed to resume the already implemented guards.
+
 
 ### 28 Nov 11:50 split-response finding and latest inspection
 
@@ -82,11 +102,13 @@ The newest finding is the user's 11:50 split-response instruction, supplemented 
 
 ## Questions
 
+- No new questions from the 13:25 finding. The following AIS gate question is historical; the guard fix leaves the position and comparison rules unchanged.
+
 - Which gate defines “4/4 AIS ships kept”: the pipeline's configured 2,000 m, or the historical YOLO comparison's 150 m? **Recommended:** retain the requested brightest-pixel position and use the unchanged pipeline gate for pipeline retention; explicitly report 3/4 at 150 m. If 150 m is mandatory, clarify whether extent-aware comparison is allowed; do not silently move the point or loosen that threshold. Evidence: `split-window-comparison.json`, MMSI 630001052 at 187.875 m.
 
 ## Next
 
-Stop after the third green increment. Command center reviews the AIS gate question and isolated cropped artifacts before publication. Main-scene outputs have eight candidates, and all downstream products must be recomputed together when the corrected full-scene set is adopted.
+All three increments are green; review the guard fix and bounded evidence. No full-scene job has been started. Adopt refreshed detect/match/risk/alerts together after command-center replay; existing main artifacts use the earlier detector. Re-test after fix 004's calibration change before claiming recall on VV-invalid targets.
 
 Exact next command:
 
@@ -94,18 +116,17 @@ Exact next command:
 scripts/hk spawn review 006-cfar
 ```
 
-Review inputs:
-- Cropped five-ship quicklook and chips: `/home/jorobg/Coding/Maris/data/cfar-split-006-20261128-window/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/`.
-- Reproducible distance/count receipt: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/split-window-comparison.json`.
-
-Read-only receipt command (already run, exit 0):
+Read-only reproducible candidate-window comparison (already run successfully):
 
 ```bash
-env PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/report_split_window.py
+env PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/validate_guards.py
 ```
 
-Exact full-scene replay command for command center, **not run in this session**; launcher is fixture-tested and refuses an existing output directory:
+Review receipts: assigned scratch `guards-window-comparison.json`, `guards-window-resumed.log`, `guards-before-resumed.json`, `guards-final-cli.summary.json`, `guards-increment1.check.log`, `guards-increment2.check.log`, and `guards-increment3-resumed.check.log` (the original increment-3 log is interrupted). Final cropped preview/chips/summary: `/home/jorobg/Coding/Maris/data/cfar-guards-006-20261128-window-final/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/`. Crop provenance is stored in input VRT tags. `validate_guards_cli.py` refuses an existing output directory.
+
+Full-scene replay commands for command center, **not run here**. The existing fixture-tested launcher links immutable inputs and refuses an existing output directory; both use the new guard config:
 
 ```bash
-scripts/hk job start cfar-a1f4-split --mem 3G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/run_split_scene.py --source-root /home/jorobg/Coding/Maris/data --output-root /home/jorobg/Coding/Maris/data/cfar-split-006-20261128-full --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml
+scripts/hk job start cfar-a1f4-guards --mem 3G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/run_split_scene.py --source-root /home/jorobg/Coding/Maris/data --output-root /home/jorobg/Coding/Maris/data/cfar-guards-006-20261128-full --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml
+scripts/hk job start cfar-0ff7-guards --mem 3G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/run_split_scene.py --source-root /home/jorobg/Coding/Maris/data --output-root /home/jorobg/Coding/Maris/data/cfar-guards-006-20261128-full --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml
 ```

@@ -36,6 +36,8 @@ detect:
   min_background_pixels: 32
   min_blob_pixels: 3
   min_peak_contrast_db: 12 # Blob peak / local VV ring mean; reject weak speckle clusters.
+  min_peak_vv_db: -15      # Absolute blob-peak sigma0 floor in dB; null disables.
+  require_vh_cfar: true    # At least one VV blob pixel also passes independent VH Gamma CFAR.
   merge_distance_m: 150    # Merge centres within max(this distance, factor * larger length).
   merge_length_factor: 0.75
   merge_blob_dilation_m: 75 # Dilate each footprint by this radius; merge if they touch.

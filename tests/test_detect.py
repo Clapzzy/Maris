@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def config():
-    return yaml.safe_load((ROOT / "config.yaml").read_text())
+    settings = yaml.safe_load((ROOT / "config.yaml").read_text())
+    # Existing VV-only fixtures isolate VV math; dual-pol fixtures test agreement.
+    settings["detect"]["require_vh_cfar"] = False
+    return settings
 
 
 @pytest.fixture
@@ -341,7 +344,9 @@ def test_tiled_cfar_equals_whole_array(planted_scene, config, tile_size):
     assert len(actual) == len(expected)
     for got, want in zip(actual, expected):
         assert got == pytest.approx(want, abs=1e-8)
-    assert counts == dict(sea_pixels=int(sea.sum()), valid_sea_pixels=int(sea.sum()))
+    assert counts == dict(sea_pixels=int(sea.sum()), valid_sea_pixels=int(sea.sum()),
+                          candidate_guards=dict(before=4, removed_by_vv_peak_floor=0,
+                                                removed_by_vh_cfar=0, after=4))
 
 
 @pytest.mark.parametrize("tile_size", [16, 32])
@@ -718,3 +723,178 @@ def test_dilation_uses_true_footprint_not_convex_hull(config):
     settings = dict(config["detect"], merge_distance_m=0, merge_length_factor=0,
                     merge_blob_dilation_m=75)
     assert len(cfar.merge_candidates(items, settings)) == 2
+
+
+@pytest.mark.parametrize("tile_size", [16, 32, 64])
+def test_absolute_vv_floor_rejects_noise_after_complete_blob(config, tile_size):
+    fixture = json.loads((FIXTURES / "noise_floor.json").read_text())
+    power = np.full(fixture["shape"], fixture["background_power"])
+    for target in fixture["targets"]:
+        power[target["row"], target["col"]-1:target["col"]+2] = target["powers"]
+    sea = np.ones_like(power, dtype=bool)
+    settings = dict(config["detect"], tile_size_px=tile_size,
+                    min_peak_vv_db=fixture["floor_db"])
+    expected = [t for t in fixture["targets"] if t["keep"]]
+    for result in (cfar.candidates(power, sea, settings),
+                   cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)[0]):
+        assert len(result) == fixture["expected_count"]
+        assert result[0]["pixel_row"] == expected[0]["row"]
+        assert result[0]["pixel_col"] == expected[0]["col"]
+        assert result[0]["pixel_count"] == 3
+        assert result[0]["length_m"] == pytest.approx(30)
+    # Disabling the absolute guard restores both contrast-qualified candidates.
+    assert len(cfar.candidates(power, sea, dict(settings, min_peak_vv_db=None))) == 2
+
+
+@pytest.fixture
+def dual_pol_scene():
+    fixture = json.loads((FIXTURES / "dual_pol.json").read_text())
+    vv = np.full(fixture["shape"], fixture["vv_background"])
+    vh = np.full(fixture["shape"], fixture["vh_background"])
+    for target in fixture["targets"]:
+        row, col = target["row"], target["col"]
+        vv[row, col-1:col+2] = target["vv_power"]
+        if target["vh_peak_row"] is not None:
+            vh[target["vh_peak_row"], target["vh_peak_col"]] = fixture["vh_peak_power"]
+    return vv, vh, fixture
+
+
+@pytest.mark.parametrize("tile_size", [16, 32, 64])
+def test_vh_agreement_and_sequential_guard_counts(config, dual_pol_scene, tile_size):
+    vv, vh, fixture = dual_pol_scene
+    settings = dict(config["detect"], require_vh_cfar=True, tile_size_px=tile_size)
+    sea = np.ones_like(vv, dtype=bool)
+
+    class DualRaster(ArrayRaster):
+        def read(self, band, *, window):
+            assert band in (1, 2)
+            assert window.width <= tile_size + 30 and window.height <= tile_size + 30
+            self.reads.append((band, window))
+            return (vv if band == 1 else vh)[window.toslices()]
+
+    power = DualRaster(vv)
+    result, counts = cfar.tiled_candidates(power, ArrayRaster(sea), settings)
+    assert len(result) == fixture["expected_count"]
+    assert (result[0]["pixel_row"], result[0]["pixel_col"]) == (32, 127)
+    assert result[0]["pixel_count"] == 3
+    assert counts["candidate_guards"] == dict(before=4, removed_by_vv_peak_floor=1,
+                                               removed_by_vh_cfar=2, after=1)
+    assert {band for band, _ in power.reads} == {1, 2}
+    reference = cfar.candidates(vv, sea, settings, vh=vh)
+    assert len(reference) == 1
+    assert result[0] == pytest.approx(reference[0], abs=1e-8)
+    assert result[0]["confidence"] == pytest.approx(40, abs=1e-8)
+    disabled = dict(settings, require_vh_cfar=False)
+    assert len(cfar.candidates(vv, sea, disabled)) == 3
+
+
+@pytest.mark.parametrize("field,value", [("require_vh_cfar", 1), ("require_vh_cfar", "yes"),
+    ("min_peak_vv_db", True), ("min_peak_vv_db", "-15"),
+    ("min_peak_vv_db", float("nan")), ("min_peak_vv_db", float("inf"))])
+def test_absolute_guard_config_validation(config, tmp_path, field, value):
+    config["detect"][field] = value
+    path = tmp_path / "bad-guard.yaml"
+    path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match=field):
+        detect.load_config(path)
+
+
+def test_cli_reports_guard_counts(scene_files, dual_pol_scene):
+    import rasterio
+
+    data, run, config_path, fixture, _ = scene_files
+    vv, vh, expected = dual_pol_scene
+    config = yaml.safe_load(config_path.read_text())
+    config["detect"]["require_vh_cfar"] = True
+    config_path.write_text(yaml.safe_dump(config))
+    with rasterio.open(run / "sigma0.tif", "r+") as target:
+        values = np.stack([np.full(target.shape, expected["vv_background"]),
+                           np.full(target.shape, expected["vh_background"])])
+        values[:, :vv.shape[0], :vv.shape[1]] = [vv, vh]
+        target.write(values.astype("float32"))
+    with rasterio.open(run / "mask.tif", "r+") as target:
+        target.write(np.ones((1, *target.shape), dtype="uint8"))
+    summary = detect.detect(fixture["scene_id"], data, config_path)
+    assert summary["count"] == 1
+    assert summary["candidate_guards"] == dict(before=4, removed_by_vv_peak_floor=1,
+                                               removed_by_vh_cfar=2, after=1)
+    assert "before spatial clustering" in summary["candidate_guard_rule"]
+    assert "VH" in summary["candidate_guard_rule"]
+    assert json.loads((run / "detect.summary.json").read_text()) == summary
+    assert len(list((run / "chips").glob("*.png"))) == 1
+
+
+def test_cli_names_native_vh_source(scene_files):
+    data, _, config_path, fixture, _ = scene_files
+    config = yaml.safe_load(config_path.read_text())
+    config["detect"]["require_vh_cfar"] = True
+    config_path.write_text(yaml.safe_dump(config))
+    summary = detect.detect(fixture["scene_id"], data, config_path)
+    assert summary["vh_power_source"] == "sigma0.tif band 2: native linear VH"
+    assert summary["thresholds"]["require_vh_cfar"] is True
+    assert summary["count"] == fixture["expected_count"]
+
+
+@pytest.mark.parametrize("floor,expected_cols", [(-20, [127]), (None, [31, 79, 127]),
+                                                 (-1e300, [31, 79, 127]), (1e300, [])])
+def test_vv_floor_strict_boundary_and_disabled(config, floor, expected_cols):
+    # Hand values: 0.01 = -20 dB, with one triplet below and one above it.
+    vv = np.full((64, 160), 0.00001)
+    for col, power in [(31, 0.009), (79, 0.01), (127, 0.011)]:
+        vv[32, col-1:col+2] = power
+    sea = np.ones_like(vv, dtype=bool)
+    settings = dict(config["detect"], min_peak_vv_db=floor, tile_size_px=32)
+    for result in (cfar.candidates(vv, sea, settings),
+                   cfar.tiled_candidates(ArrayRaster(vv), ArrayRaster(sea), settings)[0]):
+        assert [p["pixel_col"] for p in result] == expected_cols
+
+
+@pytest.mark.parametrize("confirmation_col", [126, 128])
+@pytest.mark.parametrize("tile_size", [16, 32, 64])
+def test_vh_confirmation_survives_either_side_of_tile_seam(config, confirmation_col, tile_size):
+    vv = np.full((64, 160), 0.00001)
+    vh = np.full_like(vv, 0.000001)
+    vv[32, 126:129] = 0.1
+    vh[32, confirmation_col] = 0.01
+    sea = np.ones_like(vv, dtype=bool)
+    settings = dict(config["detect"], require_vh_cfar=True, tile_size_px=tile_size)
+
+    class DualRaster(ArrayRaster):
+        def read(self, band, *, window):
+            return (vv if band == 1 else vh)[window.toslices()]
+
+    result, counts = cfar.tiled_candidates(DualRaster(vv), ArrayRaster(sea), settings)
+    assert len(result) == 1
+    assert result[0]["pixel_count"] == 3
+    assert (result[0]["pixel_row"], result[0]["pixel_col"]) == (32, 127)
+    assert counts["candidate_guards"] == dict(before=1, removed_by_vv_peak_floor=0,
+                                               removed_by_vh_cfar=0, after=1)
+
+
+@pytest.mark.parametrize("vh_value", [0, -1, float("nan"), float("inf"), 0.01])
+def test_vh_uses_own_valid_positive_background(config, dual_pol_scene, vh_value):
+    vv, _, _ = dual_pol_scene
+    vh = np.full_like(vv, vh_value)
+    sea = np.ones_like(vv, dtype=bool)
+    settings = dict(config["detect"], require_vh_cfar=True)
+    # Invalid VH cannot confirm; constant positive VH has no Gamma exceedance,
+    # even though 0.01 would strongly exceed the VV-background threshold.
+    assert cfar.candidates(vv, sea, settings, vh=vh) == []
+
+
+@pytest.mark.parametrize("vh", [None, np.ones((2, 3))])
+def test_enabled_vh_requires_matching_samples(config, vh):
+    vv = np.ones((32, 32))
+    settings = dict(config["detect"], require_vh_cfar=True)
+    with pytest.raises(ValueError, match="VH"):
+        cfar.candidates(vv, np.ones_like(vv, dtype=bool), settings, vh=vh)
+
+
+def test_guard_defaults_and_nullable_floor(config, tmp_path):
+    defaults = detect.load_config()["detect"]
+    assert defaults["min_peak_vv_db"] == -15
+    assert defaults["require_vh_cfar"] is True
+    config["detect"].update(min_peak_vv_db=None, require_vh_cfar=False)
+    path = tmp_path / "disabled-guards.yaml"
+    path.write_text(yaml.safe_dump(config))
+    assert detect.load_config(path)["detect"]["min_peak_vv_db"] is None

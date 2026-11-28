@@ -1,0 +1,11 @@
+{
+  "shape": [96, 160],
+  "background_power": 0.00001,
+  "floor_db": -15,
+  "targets": [
+    {"row": 32, "col": 31, "powers": [0.001, 0.002, 0.001], "keep": false},
+    {"row": 64, "col": 111, "powers": [0.002, 0.1, 0.002], "keep": true}
+  ],
+  "expected_count": 1,
+  "note": "Both three-pixel blobs exceed constant-ring Gamma and 12 dB relative contrast. Only the second has peak sigma0 above 10^(-15/10). Keep its entire footprint, including its sub-floor edge pixels."
+}

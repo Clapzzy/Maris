@@ -22,7 +22,7 @@ class ProceduralRaster:
         self.largest = 0
 
     def read(self, band, *, window):
-        assert band == 1
+        assert band in ((1,) if self.sea else (1, 2))
         self.reads += 1
         self.largest = max(self.largest, window.width, window.height)
         y = np.arange(window.row_off, window.row_off + window.height)[:, None]
@@ -35,7 +35,7 @@ class ProceduralRaster:
                     | ((x == 1535) & (y >= 508) & (y <= 1030))
                     | ((x-y == 512) & (y >= 1534) & (y <= 1538)))
             values[ship] = 100
-        return values
+        return values / 10 if band == 2 else values
 
 
 settings = load_config()["detect"]
@@ -46,11 +46,14 @@ assert [item["pixel_count"] for item in detections] == [523, 523, 5]
 assert [(item["pixel_row"], item["pixel_col"]) for item in detections] == [
     (511, 769), (769, 1535), (1536, 2048)]
 assert counts == dict(sea_pixels=power.width*power.height,
-                      valid_sea_pixels=power.width*power.height)
-assert power.reads == mask.reads == 35
+                      valid_sea_pixels=power.width*power.height,
+                      candidate_guards=dict(before=3, removed_by_vv_peak_floor=0,
+                                            removed_by_vh_cfar=0, after=3))
+assert power.reads == 70 and mask.reads == 35
 assert power.largest <= settings["tile_size_px"] + 2*settings["background_radius_px"]
 peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 peak_mib = peak / (1024**2 if sys.platform == "darwin" else 1024)
 assert peak_mib < 3 * 1024
 print(json.dumps(dict(peak_memory_mib=peak_mib, count=len(detections),
-                      windows=power.reads, largest_read_px=power.largest)))
+                      windows=mask.reads, power_band_reads=power.reads,
+                      largest_read_px=power.largest)))
