@@ -1,0 +1,23 @@
+{
+  "derivation": "For shape 1: P(X>t)=exp(-t/mean). For shape 2, scale=mean/2: P(X>t)=exp(-2*t/mean)*(1+2*t/mean). Chosen integer scaled thresholds give exact hand-derived survival probabilities.",
+  "cases": [
+    {
+      "mean": 2,
+      "std": 2,
+      "pfa": 6.14421235332821e-06,
+      "threshold": 24
+    },
+    {
+      "mean": 2,
+      "std": 1.4142135623730951,
+      "pfa": 7.987476059326673e-05,
+      "threshold": 12
+    },
+    {
+      "mean": 4,
+      "std": 2,
+      "pfa": 0.0004742485461287348,
+      "threshold": 14
+    }
+  ]
+}

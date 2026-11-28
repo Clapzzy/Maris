@@ -46,10 +46,22 @@ def load_config(path=ROOT / "config.yaml"):
                  - (2 * settings["guard_radius_px"] + 1) ** 2)
     if settings["min_background_pixels"] > ring_area:
         raise ValueError("minimum background count exceeds ring area")
-    for key in ("k", "pixel_size_m"):
+    for key in ("min_looks", "max_looks", "pfa", "pixel_size_m"):
         if (type(settings[key]) not in (int, float) or not math.isfinite(settings[key])
                 or settings[key] <= 0):
             raise ValueError(f"invalid detect.{key}")
+    if settings["pfa"] >= 1:
+        raise ValueError("detect.pfa must be between zero and one")
+    if settings["min_looks"] > settings["max_looks"]:
+        raise ValueError("detect.min_looks must not exceed max_looks")
+    contrast = settings["min_peak_contrast_db"]
+    if type(contrast) not in (int, float) or not math.isfinite(contrast) or contrast < 0:
+        raise ValueError("invalid detect.min_peak_contrast_db")
+    limits = settings["quicklook_db_range"]
+    if (not isinstance(limits, list) or len(limits) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in limits)
+            or limits[0] >= limits[1]):
+        raise ValueError("invalid detect.quicklook_db_range")
     edges = settings["length_histogram_edges_m"]
     if (not isinstance(edges, list) or len(edges) < 2
             or any(type(value) not in (int, float) or not math.isfinite(value) or value < 0
@@ -88,21 +100,27 @@ def write_chips(stage, prepared, detections, settings, metadata):
         Image.fromarray(rgb).save(stage / detection["chip_path"], pnginfo=png_metadata(tags))
 
 
-def write_quicklook(stage, prepared, detections, settings, metadata):
-    scale = min(1, settings["quicklook_max_px"] / max(prepared.width, prepared.height))
-    width, height = max(1, round(prepared.width * scale)), max(1, round(prepared.height * scale))
-    rgb = prepared.read(out_shape=(3, height, width),
-                        resampling=Resampling.nearest).transpose(1, 2, 0)
-    image = Image.fromarray(rgb)
+def write_quicklook(stage, power, detections, settings, metadata):
+    scale = min(1, settings["quicklook_max_px"] / max(power.width, power.height))
+    width, height = max(1, round(power.width * scale)), max(1, round(power.height * scale))
+    vv = power.read(1, out_shape=(height, width), resampling=Resampling.average)
+    valid = np.isfinite(vv) & (vv > 0)
+    low, high = settings["quicklook_db_range"]
+    db = np.full(vv.shape, low, dtype="float64")
+    db[valid] = 10 * np.log10(vv[valid])
+    grey = np.rint(np.clip((db-low) / (high-low), 0, 1) * 255).astype("uint8")
+    image = Image.fromarray(grey).convert("RGB")
     draw = ImageDraw.Draw(image)
     radius = settings["circle_radius_px"]
     for detection in detections:
         # Map pixel centres, including the half-pixel offset during downsampling.
-        x = (detection["pixel_col"] + .5) * width / prepared.width - .5
-        y = (detection["pixel_row"] + .5) * height / prepared.height - .5
+        x = (detection["pixel_col"] + .5) * width / power.width - .5
+        y = (detection["pixel_row"] + .5) * height / power.height - .5
         draw.ellipse((x-radius, y-radius, x+radius, y+radius), outline="red", width=1)
     image.save(stage / "detect.png", pnginfo=png_metadata(dict(metadata, method="cfar",
-               count=len(detections), legend="red circles: CFAR candidates")))
+               count=len(detections), legend="red circles: CFAR candidates",
+               display_source="sigma0.tif band 1: VV dB", db_range=[low, high],
+               resampling="area average in linear power, then 10*log10; invalid black")))
 
 
 def publish(stage, run):
@@ -159,7 +177,7 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                                      geometry=dict(type="Point", coordinates=[lon, lat])))
             collection = dict(type="FeatureCollection", **metadata, features=features)
             (stage / "detect.geojson").write_text(json.dumps(collection, indent=2, allow_nan=False) + "\n")
-            write_quicklook(stage, prepared, detections, settings, metadata)
+            write_quicklook(stage, power, detections, settings, metadata)
             lengths = [item["length_m"] for item in detections]
             edges = settings["length_histogram_edges_m"]
             counts, _ = np.histogram(lengths, bins=edges)
@@ -176,11 +194,14 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                 **pixel_counts,
                 power_source="sigma0.tif band 1: native linear VV; no inversion of clipped RGB",
                 background_rule="valid positive finite sea samples in square ring; clipped at image edges",
-                threshold_rule="VV > ring mean + k * population standard deviation",
+                threshold_rule="VV > Gamma survival quantile at pfa; shape=clipped(mean^2/variance), scale=mean/shape",
+                pfa_interpretation="per-pixel plug-in Gamma model; fitted moments and spatial correlation can change empirical false-alarm probability",
                 connectivity=8, position_rule="pixel-footprint centroid; row/col index centres start at zero",
+                cluster_rule="8-connected Gamma exceedances; minimum blob pixels and minimum peak contrast in dB, applied after tile merging",
                 length_rule="longest side of minimum rotated pixel-footprint rectangle * nominal pixel_size_m",
                 confidence_rule="peak 10*log10(VV / local ring mean) over blob, in dB",
                 chip_rule="native RGB; nearest centroid pixel at size//2; zero-pad outside image",
+                quicklook_rule="bounded area-average of linear VV, then dB grayscale in quicklook_db_range; invalid black; red circles",
                 memory_mode="halo windows; live boundary components; bounded GDAL cache",
                 tile_halo_px=settings["background_radius_px"],
                 peak_memory_mib=round(peak_mib, 3),

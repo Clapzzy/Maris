@@ -2,7 +2,7 @@
 
 **Title.** CFAR ship detector with length estimate and quicklook
 **Size.** S
-**Status.** merged 3d9015fe
+**Status.** merged 92174785
 **Area.** maris/detect.py, maris/cfar.py, config.yaml (detect keys), tests/test_detect.py, tests/fixtures/detect/
 **Secrets.** none
 
@@ -19,12 +19,19 @@ The detector the demo is built on (decision D1): classic CFAR, no training, expl
 
 ## Approach
 
-1. Add halo-window CFAR with streaming boundary-component merging in `maris/cfar.py`; preserve whole-array statistics, centroids, lengths and confidence. Tiny seeded/hand-planted fixtures compare tiled and untiled results, including seam/corner and long blobs. Run `make check`.
-2. Switch `maris/detect.py` to windowed reads and accumulated counts; configure tile size and a bounded GDAL cache. Regress with a large window-recording fake, CLI seam fixture and mask validation beyond the first tile. Audit preprocessing reads and test its bounded quicklook. Run `make check`.
-3. Verify bounded memory with a synthetic raster subprocess under an address-space limit, document measured RSS and a full-GRD job command; run `make check`. No real-data long jobs here.
-No 006-cfar review/inspection file exists; the supplied live OOM report is the finding of record.
+1. Replace Gaussian mean+k*std with a moment-fitted Gamma intensity tail at configurable PFA; keep bounded halo reads and 10 m guard/ring geometry. Add hand-derived exponential/two-look tail tests and seeded clutter regressions; run `make check`.
+2. Add configurable blob peak-contrast rejection, retain minimum cluster area, and inspect bounded real-scene VV/VH samples to select settings that preserve known contacts. Regress weak clusters, strong ships and tile seams; run `make check`.
+3. Render a bounded linear-power-to-dB quicklook with visible dynamic range and red detections; regress against black prep RGB. Validate the Burgas Bay scene in an isolated output root if short enough, otherwise leave the exact command-center job; record before/after counts and limits; run `make check`.
+
+No review/inspect files exist; the supplied 28 Nov 11:35 inspection is the finding of record. Existing real-scene outputs must remain intact.
 
 ## Receipts
+
+- 28 Nov quality fix increment 3: black-prep quicklook regression first failed at median=0; corrected dB preview and hand-calculated averaging tests pass. Final `make check` exit 0: **718 passed in 36.01 s**; full log `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/quality-increment3.check.log`. The actual before-fix CFAR module also fails the new alternating 2/6 intensity regression (two blobs instead of one), while the corrected whole-array and tiled paths pass. Isolated real-scene CLI exit 0: **144 → 8**, **4/4 eligible AIS preserved**, **0/8 pure-speckle chips** by complete visual inspection, 156.467 s runtime and 322.129 MiB peak RSS. Comparison script exit 0. Final `git diff --check` exit 0; all fixtures total 98,013 bytes. No remaining supplied blocker/major findings.
+
+- 28 Nov quality fix increment 2: weak-cluster regression first failed (two blobs returned instead of the sole three-pixel strong ship). Added a 12 dB minimum peak/ring-mean contrast after complete tile-component merging. `make check` exit 0: 710 passed in 40.34 s. Bounded real checks cover all 144 old detection neighborhoods and all four AIS positions inside mask=1; the strong contacts survive. An 11.1 dB shoreline response motivated 12 dB rather than the initial 10 dB trial.
+
+- 28 Nov quality fix increment 1: Gamma-tail regression first failed (missing `gamma_threshold`). After replacing mean+k*std, `make check` exit 0: 706 passed in 38.14 s. Hand-derived exponential and two-look Gamma tails, probability/scale behavior, constant rings, existing synthetic ships, seam equivalence and the bounded-memory subprocess pass. Default PFA is 1e-6 per eligible pixel; ring remains 50 m guard / 150 m outer radius at 10 m sampling.
 
 - Fix increment 3: summary regression first failed on missing `peak_memory_mib`; after instrumentation and the memory probe, `make check` exit 0, 554 passed in 23.14 s. A fresh single-threaded subprocess processes 3,073 × 2,049 procedural pixels across 35 windows under a 2 GiB address-space limit, preserves the three independently specified ships (523/523/5 px), and records 152.371 MiB peak RSS in the standalone receipt. Largest read is 542 px per axis. Final `git diff --check` exit 0; all fixtures total 79,034 bytes.
 
@@ -37,6 +44,17 @@ No 006-cfar review/inspection file exists; the supplied live OOM report is the f
 - Final `git diff --check` exit 0. Only upstream rasterio/affine/NumPy deprecation warnings remain. No dependencies added, network calls, real-data runs, jobs, commits or pushes. Fixtures remain well below 1 MB; containers are generated only in pytest temporary directories.
 
 ## Deviations
+
+### 28 Nov 11:35 inspection findings
+
+- **Fixed — excessive speckle / incorrect probability model.** Replaced `mean + 5*std` with a Gamma intensity survival quantile at configurable `pfa=1e-6`, with local moment fit `L=mean²/variance`, scale `mean/L`, and explicit shape bounds. Uses `gammainccinv(L,pfa)` directly, avoiding `1-pfa` cancellation. Hand-derived one-, two- and four-look fixtures verify the mathematics. For four looks, the old five-sigma rule has PFA 0.0004742485461287348 (474× the new setting). A separate hand-set alternating 2/6 clutter regression returns two blobs with the actual before-fix module and only the power-100 ship after this fix. Summary explicitly distinguishes plug-in model PFA from empirical scene false alarms.
+- **Fixed — ring scale and weak tiny clusters.** Retained a 5 px / 50 m guard radius and 15 px / 150 m outer background radius (840 pixels before masking), appropriate to the configured nominal 10 m sampling. Retained the 3 px area cutoff to preserve the original required small strong ship, and added a configurable 12 dB peak/ring-mean floor after complete component merging. Tests cover a five-pixel weak blob, three-pixel strong ship across seams, and two-pixel strong rejection. No per-pixel Python loops or whole-band detection allocations added.
+- **Fixed — real-scene quality target, inspected rather than inferred from counts.** On `S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4`, **144 before → 8 after**, over the same 1,392,787 valid sea pixels (~139 km² nominal). All eight resulting chips were visually inspected: **0/8 pure-speckle chips (0%, below 10%)**, each contains a visible ship response. All **4/4 AIS positions inside mask=1** retain a contact; nearest distances are 115.946, 39.839, 73.344 and 77.361 m for MMSIs 538011104, 630001052, 636023370 and 636023373, respectively. Several responses split the same vessel, so eight candidates must not be presented as eight distinct ships. This is same-scene tuning/inspection, not a held-out precision/recall estimate. Labels remain separate at `/home/jorobg/Coding/Maris/data/labels/cfar-a1f4-quality-20261128.json`; code-computed counts and AIS distances are in `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/quality-comparison.json`.
+- **Fixed — all-black `detect.png`.** Quicklook reads bounded native linear VV with area-average resampling, converts to dB, maps configured `[-25,0]` dB to grayscale and overlays red circles. It no longer depends on masked/clipped prepared RGB. Tests fail on the old black RGB path, check hand-calculated linear averages → dB → grayscale, enforce bounded reads and invalid-black behavior. The real preview is 1000×729, 69.103% nonblack, median channel 157; visually checked. PNG metadata and summary state source, scaling and resampling. Native prepared RGB chips retain their contract.
+- **Addressed — consider VH or VV/VH.** Read bounded samples of both native bands: VH sea is markedly darker (~0.0005–0.0006 median versus ~0.02–0.04 VV in the inspected windows). Retained VV for the smallest change because Gamma plus peak contrast meets the scene target and preserves all four eligible AIS contacts. A second polarization threshold/fusion would add another fitted model without evidence that it is needed here.
+- **No source-data overwrites or out-of-area code edits.** Original real-scene detector/match/risk artifacts remain intact. Isolated results live under `/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128/runs/<scene>/`, using symlinks to the three original immutable inputs. Read-only comparison code and complete chip contact sheet are under the assigned scratch directory. No dependencies, network calls, jobs, commits, pushes or servers. No review/inspect files existed. The brief Burgas Bay scene validation finished in 156.467 s at 322.129 MiB RSS; no whole-Black-Sea work was launched.
+
+### Earlier memory fixes (historical; preceding this quality pass)
 
 - **Fixed — live blocker: full-band VV/mask allocations caused 11 GB RSS and OOM.** Detector now reads 512 × 512 cores with 15 px background halos (at most 542 × 542 samples per band), validates each mask window, and accumulates core-only counts. GDAL cache is capped at configurable 128 MB. Live boundary components retain only area, centroid sums, peak ratio and convex hull; completed fragments are merged before applying the area cutoff. No whole-scene pixel arrays or label rasters are allocated.
 - **Fixed — boundary correctness required by the memory fix.** Seeded and hand-specified fixtures compare tiled/untiled centroids, lengths, pixel counts and confidence to 1e-8, including both diagonal corner directions, partial edge tiles, fragments individually below minimum area and blobs spanning several tiles. Floating-point ring sums can differ at roundoff level because integral images restart per tile.
@@ -51,10 +69,23 @@ None.
 
 ## Next
 
-Stop after the third green fix increment. Command center starts the full-GRD memory verification from this worktree (not run in this session):
+After the third green quality increment, stop. Command center reviews the isolated corrected artifacts and then publishes/recomputes downstream outputs through its normal workflow; the original scene still has its original 144-detection match/risk artifacts and must not be mixed with the corrected eight-candidate set.
+
+Exact next command from this worktree:
 
 ```bash
-scripts/hk job start cfar-detect-windowed -- env MARIS_DATA=/home/jorobg/Coding/Maris/data PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 /usr/bin/prlimit --as=3000000000 -- /home/jorobg/Coding/Maris/.venv/bin/python -B -m maris.detect --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --method cfar --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml
+scripts/hk spawn review 006-cfar
 ```
 
-Accept the real-data memory check only when the job exits 0 and its `detect.summary.json` reports `peak_memory_mib` below 2861.023 (3 GB decimal), with expected scene provenance. Inspect `detect.png`/chips separately for real-data quality. Existing outputs remain refused; do not delete or overwrite another run's artifacts.
+Inspection inputs:
+- Corrected quicklook: `/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/detect.png`.
+- All eight chips: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/after-all-chips.png`.
+- Counts / AIS / separate-label receipt: `/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/quality-comparison.json`.
+
+Exact read-only comparison command (already run, exit 0):
+
+```bash
+env PYTHONPATH=/home/jorobg/Coding/Maris-wt/006-cfar /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/006-cfar/evaluate_quality.py
+```
+
+The real detection CLI was run successfully with `MARIS_DATA=/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128`, `--scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --method cfar --config /home/jorobg/Coding/Maris-wt/006-cfar/config.yaml`. Reruns correctly refuse those existing outputs; preserve them for review. Full-Black-Sea or long production work remains a command-center job, not a session action.

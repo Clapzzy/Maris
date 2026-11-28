@@ -27,14 +27,18 @@ preprocess:
 detect:
   tile_size_px: 512        # Core tile; reads add background-radius halos on all sides.
   gdal_cache_mb: 128       # Bound GDAL's process-wide raster block cache.
-  guard_radius_px: 5       # Exclude the centred 11 x 11 square.
-  background_radius_px: 15  # Ring extends to the centred 31 x 31 square.
-  k: 5
+  guard_radius_px: 5       # 50 m radius at 10 m sampling; exclude 11 x 11 square.
+  background_radius_px: 15  # 150 m radius; 840 samples in an unmasked ring.
+  pfa: 0.000001            # Per-pixel Gamma intensity survival probability.
+  min_looks: 1            # Single-look floor of the homogeneous Gamma clutter model.
+  max_looks: 100          # Finite quantile for nearly constant rings.
   min_background_pixels: 32
   min_blob_pixels: 3
+  min_peak_contrast_db: 12 # Blob peak / local VV ring mean; reject weak speckle clusters.
   pixel_size_m: 10         # Nominal native sampling; no geographic-degree conversion.
   chip_size_px: 64
   quicklook_max_px: 1000
+  quicklook_db_range: [-25, 0] # Area-average native VV before dB display; invalid black.
   circle_radius_px: 6
   length_histogram_edges_m: [0, 25, 50, 100, 200, 400, 1000]
 

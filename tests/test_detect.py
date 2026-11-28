@@ -126,10 +126,14 @@ def scene_files(tmp_path, planted_scene, config):
 
 @pytest.mark.parametrize("field,value", [("tile_size_px", 0), ("tile_size_px", 1.5),
     ("gdal_cache_mb", 0), ("gdal_cache_mb", True), ("guard_radius_px", -1),
-    ("background_radius_px", 5), ("k", 0), ("k", float("inf")),
+    ("background_radius_px", 5), ("pfa", 0), ("pfa", 1), ("pfa", float("nan")),
+    ("min_looks", 0), ("max_looks", float("inf")), ("min_looks", 101),
+    ("min_peak_contrast_db", -1), ("min_peak_contrast_db", float("nan")),
     ("min_blob_pixels", 0), ("min_background_pixels", 10000),
     ("pixel_size_m", -10), ("chip_size_px", 0), ("chip_size_px", 2.5),
     ("quicklook_max_px", 0), ("circle_radius_px", 0),
+    ("quicklook_db_range", [0, -25]), ("quicklook_db_range", [0, float("inf")]),
+    ("quicklook_db_range", [-25]),
     ("length_histogram_edges_m", [0, 50, 50])])
 def test_detect_config_validation(tmp_path, config, field, value):
     config["detect"][field] = value
@@ -351,7 +355,7 @@ def test_tiled_blobs_merge_across_edges_corners_and_many_tiles(config, tile_size
     sea[80:, 100:] = 0
     power[90, 2:6] = [np.nan, np.inf, 0, -1]
     settings = dict(config["detect"], tile_size_px=tile_size, guard_radius_px=2,
-                    background_radius_px=6, k=2)
+                    background_radius_px=6)
     expected = cfar.candidates(power, sea, settings)
     assert [v["pixel_count"] for v in expected] == fixture["expected_counts"]
     np.testing.assert_allclose([[v["pixel_row"], v["pixel_col"]] for v in expected],
@@ -482,3 +486,120 @@ def test_tiled_memory_in_fresh_process():
     assert report["windows"] == 35
     assert report["largest_read_px"] == 542
     assert 0 < report["peak_memory_mib"] < 3 * 1024
+
+
+def test_gamma_threshold_matches_hand_derived_intensity_tails(config):
+    fixture = json.loads((FIXTURES / "gamma_tail.json").read_text())
+    for case in fixture["cases"]:
+        settings = dict(config["detect"], pfa=case["pfa"])
+        threshold = cfar.gamma_threshold(np.array([case["mean"]]),
+                                         np.array([case["std"]]), settings)
+        assert threshold[0] == pytest.approx(case["threshold"], rel=1e-12)
+
+
+def test_gamma_threshold_obeys_probability_and_intensity_scale(config):
+    settings = dict(config["detect"], pfa=1e-6)
+    mean, std = np.array([1., 10.]), np.array([1., 10.])
+    threshold = cfar.gamma_threshold(mean, std, settings)
+    np.testing.assert_allclose(threshold, -np.log(settings["pfa"]) * mean)
+    stricter = cfar.gamma_threshold(mean, std, dict(settings, pfa=1e-9))
+    assert np.all(stricter > threshold)
+    # Constant rings still need finite, conservative thresholds, not mean+0.
+    assert np.isfinite(cfar.gamma_threshold(mean, np.zeros(2), settings)).all()
+    assert np.all(cfar.gamma_threshold(mean, np.zeros(2), settings) > mean)
+
+
+@pytest.mark.parametrize("tiled", [False, True])
+def test_peak_contrast_rejects_weak_clusters_without_losing_small_strong_ship(config, tiled):
+    # Hand-set sea=1. At max_looks=100, a power-3 cluster passes Gamma PFA=1e-6,
+    # but its 4.77 dB peak must fail the separate 12 dB blob requirement.
+    power = np.ones((96, 96))
+    power[20, 20:25] = 3
+    power[63, 62:65] = 100  # Three-pixel strong ship across tile row/column seams.
+    power[40, 40:42] = 100  # Strong but only two pixels.
+    sea = np.ones_like(power, dtype=bool)
+    settings = dict(config["detect"], tile_size_px=32)
+    if tiled:
+        result, _ = cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)
+    else:
+        result = cfar.candidates(power, sea, settings)
+    assert len(result) == 1
+    assert result[0]["pixel_row"] == 63
+    assert result[0]["pixel_col"] == 63
+    assert result[0]["pixel_count"] == 3
+    assert result[0]["confidence"] == pytest.approx(20)
+
+
+def test_db_quicklook_remains_visible_when_prep_is_black(scene_files):
+    import rasterio
+    from PIL import Image
+    data, run, config_path, fixture, _ = scene_files
+    with rasterio.open(run / "prep.tif", "r+") as prep:
+        prep.write(np.zeros((3, 192, 192), dtype="uint8"))
+    detect.detect(fixture["scene_id"], data, config_path)
+    with Image.open(run / "detect.png") as image:
+        # Gamma sea has mean 0.01 (-20 dB): visible on the [-25,0] dB scale.
+        values = np.array(image)[20:40, 20:40]
+        assert np.median(values) > 30
+        assert image.info["display_source"] == "sigma0.tif band 1: VV dB"
+
+
+def test_db_quicklook_averages_linear_power_before_log(tmp_path, config):
+    import rasterio
+    from rasterio.transform import from_origin
+    from PIL import Image
+    # Two-by-two box averages are exactly .01 and .1, i.e. -20 and -10 dB.
+    values = np.array([[.005, .015, .05, .15], [.005, .015, .05, .15]], dtype="float32")
+    path = tmp_path / "power.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=4, height=2, count=1,
+                       dtype="float32", transform=from_origin(28, 44, .0001, .0001)) as dst:
+        dst.write(values, 1)
+    settings = dict(config["detect"], quicklook_max_px=2, quicklook_db_range=[-30, 0])
+    with rasterio.open(path) as src:
+        detect.write_quicklook(tmp_path, src, [], settings, {})
+    with Image.open(tmp_path / "detect.png") as image:
+        assert image.size == (2, 1)
+        np.testing.assert_allclose(np.array(image)[0, :, 0], [85, 170], atol=1)
+
+
+def test_db_quicklook_reads_only_bounded_preview_and_handles_invalid(tmp_path, config):
+    from PIL import Image
+    from rasterio.enums import Resampling
+
+    class LargePower:
+        width, height = 40000, 20000
+
+        def read(self, band, *, out_shape, resampling):
+            assert band == 1
+            assert out_shape == (8, 16)
+            assert resampling == Resampling.average
+            values = np.full(out_shape, .01)
+            values[0, :4] = [np.nan, np.inf, 0, -1]
+            return values
+
+    settings = dict(config["detect"], quicklook_max_px=16)
+    detect.write_quicklook(tmp_path, LargePower(), [], settings, {})
+    with Image.open(tmp_path / "detect.png") as image:
+        assert image.size == (16, 8)
+        values = np.array(image)
+        np.testing.assert_array_equal(values[0, :4], np.zeros((4, 3)))
+        np.testing.assert_array_equal(values[1, :], np.full((16, 3), 51))
+
+
+@pytest.mark.parametrize("tiled", [False, True])
+def test_gamma_pfa_rejects_blob_that_passed_five_sigma(config, tiled):
+    # Alternating 2/6 background gives exact mean=4, std=2 in each full ring.
+    # Old threshold=4+5*2=14; a power-16 blob passed it. Gamma(shape=4,
+    # scale=1) at PFA=1e-6 exceeds 16 (its survival there is ~9.31e-5).
+    rows, cols = np.indices((96, 96))
+    power = np.where((rows+cols) % 2, 2., 6.)
+    power[32, 31:34] = 16
+    power[72, 71:74] = 100
+    sea = np.ones_like(power, dtype=bool)
+    settings = dict(config["detect"], min_peak_contrast_db=0, tile_size_px=32)
+    if tiled:
+        result, _ = cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)
+    else:
+        result = cfar.candidates(power, sea, settings)
+    assert len(result) == 1
+    assert (result[0]["pixel_row"], result[0]["pixel_col"]) == (72, 72)

@@ -7,6 +7,7 @@ from rasterio.features import geometry_mask, shapes
 from rasterio.transform import Affine
 from rasterio.windows import Window
 from scipy import ndimage
+from scipy.special import gammainccinv
 from shapely.geometry import shape
 
 
@@ -38,6 +39,32 @@ def ring_statistics(power, valid, guard_radius, background_radius):
     return mean, np.sqrt(np.maximum(variance, 0)), count
 
 
+def gamma_threshold(mean, std, settings):
+    """Gamma intensity quantile with moment-fitted equivalent number of looks.
+
+    Shape L = mean**2 / variance and scale = mean/L. The upper regularized
+    incomplete gamma is the survival function, so invert PFA directly (never
+    1-PFA, which loses precision). This is a plug-in clutter model: fitted
+    parameters and correlated radar pixels do not guarantee an empirical PFA.
+    Bounds keep nearly constant or heterogeneous rings numerically finite.
+    """
+    looks = np.divide(np.square(mean), np.square(std),
+                      out=np.full_like(mean, settings["max_looks"], dtype=float),
+                      where=std > 0)
+    looks = np.clip(looks, settings["min_looks"], settings["max_looks"])
+    return mean * gammainccinv(looks, settings["pfa"]) / looks
+
+
+def threshold_pixels(power, valid, settings):
+    mean, std, count = ring_statistics(power, valid, settings["guard_radius_px"],
+                                       settings["background_radius_px"])
+    eligible = valid & (count >= settings["min_background_pixels"]) & (mean > 0)
+    bright = np.zeros(valid.shape, dtype=bool)
+    # Quantiles only for eligible sea samples; land does not cost a Gamma solve.
+    bright[eligible] = power[eligible] > gamma_threshold(mean[eligible], std[eligible], settings)
+    return bright, mean
+
+
 def candidates(power, sea, settings):
     """Return centroids, lengths and peak signal/background ratios for sea blobs.
 
@@ -49,10 +76,7 @@ def candidates(power, sea, settings):
     if power.ndim != 2 or power.shape != sea.shape:
         raise ValueError("VV and sea mask must be matching two-dimensional arrays")
     valid = sea & np.isfinite(power) & (power > 0)
-    mean, std, count = ring_statistics(power, valid, settings["guard_radius_px"],
-                                       settings["background_radius_px"])
-    bright = (valid & (count >= settings["min_background_pixels"]) & (mean > 0)
-              & (power > mean + settings["k"] * std))
+    bright, mean = threshold_pixels(power, valid, settings)
     result = []
     for geometry, _ in shapes(bright.astype("uint8"), mask=bright, connectivity=8):
         polygon = shape(geometry)
@@ -64,12 +88,15 @@ def candidates(power, sea, settings):
                               transform=Affine.translation(left, top), invert=True)
         region = np.s_[top:bottom, left:right]
         ratios = power[region][local] / mean[region][local]
+        confidence = float(10 * np.log10(ratios.max()))
+        if confidence < settings["min_peak_contrast_db"]:
+            continue
         corners = np.asarray(polygon.convex_hull.minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
         result.append(dict(pixel_row=float(polygon.centroid.y - .5),
                            pixel_col=float(polygon.centroid.x - .5), pixel_count=pixels,
                            length_px=length, length_m=length * settings["pixel_size_m"],
-                           confidence=float(10 * np.log10(ratios.max()))))
+                           confidence=confidence))
     return sorted(result, key=lambda item: (item["pixel_row"], item["pixel_col"]))
 
 
@@ -90,13 +117,16 @@ def tiled_candidates(power, mask, settings):
     def finish(item):
         if item["count"] < settings["min_blob_pixels"]:
             return
+        confidence = float(10 * np.log10(item["peak"]))
+        if confidence < settings["min_peak_contrast_db"]:
+            return
         corners = np.asarray(item["hull"].minimum_rotated_rectangle.exterior.coords)
         length = float(np.linalg.norm(np.diff(corners, axis=0), axis=1).max())
         result.append(dict(pixel_row=item["row_sum"] / item["count"] - .5,
                            pixel_col=item["col_sum"] / item["count"] - .5,
                            pixel_count=item["count"], length_px=length,
                            length_m=length * settings["pixel_size_m"],
-                           confidence=float(10 * np.log10(item["peak"]))))
+                           confidence=confidence))
 
     for y in range(0, height, size):
         for x in range(0, width, size):
@@ -109,12 +139,11 @@ def tiled_candidates(power, mask, settings):
             if not ((sea == 0) | (sea == 1)).all():
                 raise ValueError("mask.tif must use 1=valid sea and 0=excluded")
             valid = sea.astype(bool) & np.isfinite(vv) & (vv > 0)
-            mean, std, count = ring_statistics(vv, valid, settings["guard_radius_px"], halo)
+            bright, mean = threshold_pixels(vv, valid, settings)
             core = np.s_[y-top:y-top+h, x-left:x-left+w]
             counts["sea_pixels"] += int(np.count_nonzero(sea[core]))
             counts["valid_sea_pixels"] += int(np.count_nonzero(valid[core]))
-            bright = (valid[core] & (count[core] >= settings["min_background_pixels"])
-                      & (mean[core] > 0) & (vv[core] > mean[core] + settings["k"] * std[core]))
+            bright = bright[core]
             labels, n = ndimage.label(bright, structure=np.ones((3, 3)))
             ratios = np.divide(vv[core], mean[core], out=np.zeros((h, w)), where=bright)
             peaks = ndimage.maximum(ratios, labels, np.arange(1, n+1)) if n else []
