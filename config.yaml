@@ -160,6 +160,24 @@ scenes:
   display_timezone: Europe/Sofia
 
 demo:
+  focus_padding_m: 5000  # Shared detection / observable AIS view.
+  palette:
+    ink: '#302d28'
+    muted: '#827c72'
+    paper: '#faf9f6'
+    land: '#e1ddd5'
+    low: '#57534e'
+    medium: '#bb815d'
+    high: '#a34d2c'
+    matched: '#302d28'
+    dark: '#a34d2c'
+    suspected_spoofing: '#a34d2c'
+    unmatched_radar: '#827c72'
+    ais_only: '#a8a196'
+    ais_only_small: '#a8a196'
+    ignored: '#bcb6ac'
+    port: '#827c72'
+    not_observable: '#bcb6ac'
   land_simplify_degrees: 0.002  # Display only; never used by detection or risk.
   captions:
     scene: "A Copernicus radar pass gives the analyst a dated view of the Black Sea, even through cloud and darkness."

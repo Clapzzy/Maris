@@ -226,16 +226,23 @@ def overlay_signature(source, max_pixels):
     return {"source_size": info.st_size, "source_mtime_ns": info.st_mtime_ns, "max_pixels": max_pixels}
 
 
-def load_overlay(data_dir, scene, settings=None):
+def demo_overlay_signature(run, settings):
+    limit = settings["preprocess"]["quicklook_max_px"]
+    return {"prep": overlay_signature(run / "prep.tif", limit),
+            "mask": overlay_signature(run / "mask.tif", limit),
+            "vv_db_range": settings["preprocess"]["vv_db_range"]}
+
+
+def load_overlay(data_dir, scene, settings=None, *, demo=False):
     settings = settings or load_settings()
     run = run_path(data_dir, scene)
-    manifest = run / "app.summary.json"
+    manifest = run / ("demo-radar.summary.json" if demo else "app.summary.json")
     if not manifest.is_file():
         return None
     document = read_json(manifest)
     check_provenance(document, scene, manifest)
     source = run / "prep.tif"
-    if not source.is_file() or document["signature"] != overlay_signature(source, settings["preprocess"]["quicklook_max_px"]):
+    if not source.is_file() or document["signature"] != (demo_overlay_signature(run, settings) if demo else overlay_signature(source, settings["preprocess"]["quicklook_max_px"])):
         raise ValueError("Radar overlay cache is stale; prepare a fresh run before the pitch")
     image = safe_asset(run, document["image"])
     if image is None:
@@ -243,7 +250,7 @@ def load_overlay(data_dir, scene, settings=None):
     return {"image": image.read_bytes(), "bounds": document["bounds"]}
 
 
-def prepare_overlay(data_dir, scene, settings=None):
+def prepare_overlay(data_dir, scene, settings=None, *, demo=False):
     """Offline only: downsample prep.tif; never called by the Streamlit app."""
     import tempfile
     import time
@@ -255,10 +262,12 @@ def prepare_overlay(data_dir, scene, settings=None):
 
     settings = settings or load_settings()
     run = run_path(data_dir, scene)
-    if (run / "app.summary.json").is_file():
-        load_overlay(data_dir, scene, settings)
-        return read_json(run / "app.summary.json")
-    for name in ("app.png", "app.summary.json"):
+    image_name = "demo-radar.png" if demo else "app.png"
+    summary_name = "demo-radar.summary.json" if demo else "app.summary.json"
+    if (run / summary_name).is_file():
+        load_overlay(data_dir, scene, settings, demo=demo)
+        return read_json(run / summary_name)
+    for name in (image_name, summary_name):
         if (run / name).exists():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     source = run / "prep.tif"
@@ -266,7 +275,7 @@ def prepare_overlay(data_dir, scene, settings=None):
     if type(limit) is not int or limit < 1:
         raise ValueError("preprocess.quicklook_max_px must be positive")
     started = time.perf_counter()
-    signature = overlay_signature(source, limit)
+    signature = demo_overlay_signature(run, settings) if demo else overlay_signature(source, limit)
     with rasterio.open(source) as raster:
         check_provenance(raster.tags(), scene, source)
         if raster.crs != rasterio.crs.CRS.from_epsg(4326) or raster.count != 3 or raster.dtypes != ("uint8",) * 3:
@@ -277,25 +286,40 @@ def prepare_overlay(data_dir, scene, settings=None):
         width, height = max(1, round(raster.width * scale)), max(1, round(raster.height * scale))
         rgb = raster.read(out_shape=(3, height, width), resampling=Resampling.nearest).transpose(1, 2, 0)
         alpha = raster.dataset_mask(out_shape=(height, width), resampling=Resampling.nearest)
+        if demo:
+            with rasterio.open(run / "mask.tif") as mask:
+                check_provenance(mask.tags(), scene, run / "mask.tif")
+                if (mask.crs, mask.transform, mask.width, mask.height, mask.count) != (
+                        raster.crs, raster.transform, raster.width, raster.height, 1):
+                    raise ValueError("mask.tif must share the prep.tif grid")
+                keep = mask.read(1, out_shape=(height, width), resampling=Resampling.nearest) == 1
+            alpha = np.where(keep & (alpha > 0), 255, 0).astype("uint8")
+            # Preprocess band 1 already encodes the configured fixed VV dB range.
+            rgb = np.repeat(rgb[:, :, :1], 3, axis=2)
         rgba = np.dstack((rgb, alpha))
         bounds = [[raster.bounds.bottom, raster.bounds.left], [raster.bounds.top, raster.bounds.right]]
     document = {"scene_id": scene, "acquisition_time": scene_time(scene).isoformat(),
-                "step": "app", "image": "app.png", "bounds": bounds,
+                "step": "demo-radar" if demo else "app", "image": image_name, "bounds": bounds,
                 "signature": signature, "width": width, "height": height,
                 "input_files": [str(source)], "thresholds": {"quicklook_max_px": limit}}
+    if demo:
+        document["display_source"] = "prep.tif band 1: VV dB"
+        document["input_files"].append(str(run / "mask.tif"))
+        document["thresholds"]["vv_db_range"] = settings["preprocess"]["vv_db_range"]
+        document["mask_rule"] = "mask.tif=1 and valid prep pixels; excluded pixels transparent"
     with tempfile.TemporaryDirectory(prefix=".app-", dir=run) as temporary:
         stage = Path(temporary)
         tags = PngImagePlugin.PngInfo()
         for key in ("scene_id", "acquisition_time"):
             tags.add_text(key, document[key])
-        Image.fromarray(rgba).save(stage / "app.png", pnginfo=tags)
+        Image.fromarray(rgba).save(stage / image_name, pnginfo=tags)
         document["runtime_seconds"] = round(time.perf_counter() - started, 4)
-        (stage / "app.summary.json").write_text(json.dumps(document, indent=2) + "\n")
-        os.link(stage / "app.png", run / "app.png")
+        (stage / summary_name).write_text(json.dumps(document, indent=2) + "\n")
+        os.link(stage / image_name, run / image_name)
         try:
-            os.link(stage / "app.summary.json", run / "app.summary.json")
+            os.link(stage / summary_name, run / summary_name)
         except OSError:
-            (run / "app.png").unlink()
+            (run / image_name).unlink()
             raise
     return document
 
@@ -312,6 +336,7 @@ def main(argv=None):
     try:
         settings = load_settings(args.config)
         summary = dict(prepare_overlay(root, args.scene, settings),
+                       radar=prepare_overlay(root, args.scene, settings, demo=True),
                        basemap=prepare_demo_basemap(root, args.scene, settings))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"app preparation: {error}\n")
@@ -437,12 +462,31 @@ def load_view(data_dir, scene, settings=None, *, include_details=True):
     return loaded
 
 
+def display_measurements(value):
+    """Round cached prose for display; preserve the underlying evidence and scores."""
+    if isinstance(value, list):
+        return [display_measurements(item) for item in value]
+
+    def rounded(match):
+        prefix = match["prefix"] or ""
+        number = float(match["number"])
+        if prefix and match["unit"].lower() == "m":
+            return f"{prefix}{number:.0f} m"
+        distance_km = number if match["unit"].lower() == "km" else number / 1000
+        return f"{prefix}{distance_km:.1f} km"
+
+    return re.sub(r"(?P<prefix>\blength\s*:?\s*|~)?(?P<number>\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(?P<unit>km|m)\b",
+                  rounded, str(value), flags=re.IGNORECASE)
+
+
 def demo_metrics(summary, source, key):
     """Display recorded counts only, never infer a count from a plotted layer."""
     counts = summary_counts(summary) if key == "categories" else summary.get(key, {})
     if not isinstance(counts, dict):
         counts = {"Radar detections": counts} if key == "count" and counts is not None else {}
-    return [{"label": str(label).replace("_", " "), "value": value, "source": source}
+    labels = {"suspected_spoofing": "AIS mismatch", "unmatched_radar": "Radar only",
+              "ais_only_small": "AIS small", "ais_only": "AIS only", "not_observable": "Outside radar"}
+    return [{"label": labels.get(label, str(label).replace("_", " ")), "value": value, "source": source}
             for label, value in counts.items()
             if type(value) in (int, float)]
 
@@ -474,8 +518,56 @@ def demo_footprint(data_dir, scene, view):
     return None
 
 
-def demo_alert(data_dir, scene):
+def demo_focus_bounds(detections, ais, fallback, padding_m):
+    """One stable view for radar, AIS and risk; excluded AIS never expands it."""
+    from pyproj import Geod
+
+    points = [f["geometry"]["coordinates"][:2] for f in detections
+              if f.get("geometry", {}).get("type") == "Point"]
+    points.extend((row["lon"], row["lat"]) for row in ais)
+    if not points:
+        return fallback
+    west, east = min(p[0] for p in points), max(p[0] for p in points)
+    south, north = min(p[1] for p in points), max(p[1] for p in points)
+    geod = Geod(ellps="WGS84")
+    # Use the northern edge for conservative east/west padding in the Black Sea.
+    return [[geod.fwd(west, south, 180, padding_m)[1], geod.fwd(west, north, 270, padding_m)[0]],
+            [geod.fwd(east, north, 0, padding_m)[1], geod.fwd(east, north, 90, padding_m)[0]]]
+
+
+def chip_display_metadata(content, scale_bar_m):
+    """Use recorded chip scale only; never infer it from the displayed image size."""
+    import io
+    from PIL import Image
+
+    if not content:
+        return None
+    with Image.open(io.BytesIO(content)) as image:
+        details = json.loads(image.info.get("chip", "{}"))
+        if details.get("scale_bar_m") == scale_bar_m:
+            return {"scale_bar_m": scale_bar_m, "scale_fraction": None, "embedded_scale": True}
+        pixel_size = float(image.info.get("pixel_size_m", 0))
+        fraction = scale_bar_m / (image.width * pixel_size) if pixel_size > 0 else None
+        if fraction and 0 < fraction < 1:
+            return {"scale_bar_m": scale_bar_m, "scale_fraction": fraction, "embedded_scale": False}
+    return None
+
+
+def alert_evidence(scene, alert, record, settings):
+    """Attach cached position/time and native chip scale to either review-card path."""
+    props = record.get("properties", record)
+    geometry = record.get("geometry") or {}
+    alert["position"] = (geometry.get("coordinates", [])[:2] if geometry.get("type") == "Point"
+                         else [props["lon"], props["lat"]] if props.get("lon") is not None and props.get("lat") is not None else None)
+    alert["position_source"] = props.get("position_source", props.get("source", "radar"))
+    alert["acquisition_time"] = props.get("acquisition_time", scene_time(scene).isoformat())
+    alert["chip_display"] = chip_display_metadata(alert["chip"], settings["alerts"]["scale_bar_m"])
+    return alert
+
+
+def demo_alert(data_dir, scene, settings=None):
     """Use the first ranked draft, or the highest-scored cached risk ship."""
+    settings = settings or load_settings()
     run = run_path(data_dir, scene)
     path = safe_asset(run, "alerts/alerts.json")
     if path:
@@ -493,11 +585,12 @@ def demo_alert(data_dir, scene):
             if chip_name:
                 chip = safe_asset(run, chip_name) or safe_asset(run, f"alerts/{chip_name}")
             draft = safe_asset(run, "alerts/alert_1.md")
-            return {"id": ident, "fallback": False, "source": "alerts/alerts.json",
+            alert = {"id": ident, "fallback": False, "source": "alerts/alerts.json",
                     "text": draft.read_text() if draft else record.get("text", record.get("draft", record.get("reasons", "Draft text unavailable"))),
                     "text_source": "alerts/alert_1.md" if draft else "alerts/alerts.json",
                     "chip": chip.read_bytes() if chip else None,
                     "chip_source": str(chip.relative_to(run)) if chip else None}
+            return alert_evidence(scene, alert, record, settings)
     path = safe_asset(run, "risk.geojson")
     features = load_collection(path, scene)["features"] if path else []
     if not features:
@@ -510,14 +603,20 @@ def demo_alert(data_dir, scene):
 
     feature = min(features, key=ranking)
     detail = ship_details(data_dir, scene, feature)
-    return {"id": detail["id"], "fallback": True, "source": "risk.geojson",
+    alert = {"id": detail["id"], "fallback": True, "source": "risk.geojson",
             "text": detail["reasons"], "text_source": "risk.geojson", "chip": detail["chip"],
             "chip_source": "risk.geojson · chip_path" if detail["chip"] else None}
+    return alert_evidence(scene, alert, feature, settings)
 
 
 def load_demo_view(data_dir, scene, settings=None):
     """Read a complete five-step story; rendering never prepares or fetches anything."""
     view = load_view(data_dir, scene, settings, include_details=False)
+    try:
+        view["overlay"] = load_overlay(data_dir, scene, view["settings"], demo=True)
+    except (OSError, ValueError, KeyError) as error:
+        view["warnings"].append(f"demo radar: {error}")
+        view["overlay"] = None
     captions = view["settings"].get("demo", {}).get("captions", {})
     if any(not isinstance(captions.get(key), str) or not captions[key].strip() for key, _ in DEMO_STEPS):
         raise ValueError("demo.captions must contain a sentence for each demo step")
@@ -536,6 +635,14 @@ def load_demo_view(data_dir, scene, settings=None):
     except (OSError, ValueError, KeyError) as error:
         view["warnings"].append(f"ais: {error}")
         view["ais"] = []
+    excluded = {str(f["properties"].get("mmsi")) for f in collections["match"]["features"]
+                if f["properties"].get("category") == "not_observable"}
+    view["ais"] = [row for row in view["ais"] if str(row.get("mmsi")) not in excluded]
+    west, south, east, north = view["settings"]["aoi"]["bbox"]
+    view["focus_bounds"] = demo_focus_bounds(
+        collections["detect"]["features"], view["ais"],
+        view["overlay"]["bounds"] if view["overlay"] else [[south, west], [north, east]],
+        view["settings"]["demo"]["focus_padding_m"])
     view["footprint"] = demo_footprint(data_dir, scene, view)
     try:
         view["land"] = load_demo_basemap(data_dir, scene, view["settings"])
@@ -549,13 +656,13 @@ def load_demo_view(data_dir, scene, settings=None):
     platform = "Sentinel-1" + scene[2]
     view["scene_label"] = f"{platform}, {local.strftime('%d %b %H:%M')} Sofia, Copernicus" if view["timezone"] == "Europe/Sofia" else f"{platform}, {view['local']}, Copernicus"
     view["metadata_source"] = metadata_source
-    alert = demo_alert(data_dir, scene)
+    alert = demo_alert(data_dir, scene, view["settings"])
     metrics = {
         "scene": [],
         "detections": demo_metrics(summaries.get("detect", {}), "detect.summary.json", "count"),
         "ais": demo_metrics(summaries.get("match", {}), "match.summary.json", "categories"),
         "risk": demo_metrics(summaries.get("risk", {}), "risk.summary.json", "counts_by_level"),
-        "alert": demo_metrics(summaries.get("alerts", {}), "alerts/alerts.summary.json", "counts_by_level"),
+        "alert": demo_metrics(summaries.get("risk", {}), "risk.summary.json", "counts_by_level"),
     }
     stages = {"scene": empty, "detections": collections["detect"],
               "ais": collections["match"], "risk": collections["risk"], "alert": empty}

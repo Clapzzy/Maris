@@ -38,8 +38,8 @@ def detail_html(detail):
     def text(value):
         return escape(str(value))
 
-    length = f"{detail['length_m']} m" if detail["length_m"] is not None else "unknown"
-    reasons = detail["reasons"]
+    length = f"{detail['length_m']:.0f} m" if detail["length_m"] is not None else "unknown"
+    reasons = app_data.display_measurements(detail["reasons"])
     if isinstance(reasons, list):
         reasons = "; ".join(map(str, reasons))
     html = (f"<b>{text(detail['id'])}</b><br>Category: {text(detail['category'])}"
@@ -47,7 +47,7 @@ def detail_html(detail):
             f"<p>{text(reasons)}</p>")
     html += (f'<img alt="Radar chip" width="160" src="{image_uri(detail["chip"])}">'
              if detail["chip"] else "<p>Radar chip unavailable</p>")
-    html += "<h4>Draft alerts</h4>" + ("".join(f"<p>{text(alert)}</p>" for alert in detail["alerts"])
+    html += "<h4>Draft alerts</h4>" + ("".join(f"<p>{text(app_data.display_measurements(alert))}</p>" for alert in detail["alerts"])
                                          if detail["alerts"] else "<p>No cached draft for this ship</p>")
     return html
 
@@ -103,31 +103,32 @@ def build_map(view):
 
 def build_demo_map(view, step):
     """Local Leaflet assets and only the evidence introduced at this step."""
+    palette = view["settings"]["demo"]["palette"]
     west, south, east, north = view["settings"]["aoi"]["bbox"]
     bounds = [[south, west], [north, east]]
-    if step["key"] != "scene" and view["overlay"]:
-        bounds = view["overlay"]["bounds"]
+    if step["key"] != "scene":
+        bounds = view["focus_bounds"]
     chart = folium.Map(location=[(south + north) / 2, (west + east) / 2],
-                       tiles=None, crs="EPSG4326")
+                       tiles=None, crs="EPSG4326", attribution_control=False)
     chart.default_js, chart.default_css = view["assets"]["js"], view["assets"]["css"]
     chart.fit_bounds(bounds)
     if view["land"]:
         folium.GeoJson(view["land"]["collection"], name="Cached land",
-                       style_function=lambda _: {"color": "#a6aca3", "weight": 1,
-                                                 "fillColor": "#d9dfd4", "fillOpacity": 1}).add_to(chart)
+                       style_function=lambda _: {"color": palette["muted"], "weight": 1,
+                                                 "fillColor": palette["land"], "fillOpacity": 1}).add_to(chart)
     folium.Marker([(south + north) / 2, (west + east) / 2],
-                  icon=folium.DivIcon(html='<span style="white-space:nowrap;color:#386078">Black Sea</span>')).add_to(chart)
+                  icon=folium.DivIcon(html=f'<span style="white-space:nowrap;color:{palette["muted"]}">Black Sea</span>')).add_to(chart)
     if view["footprint"] and step["key"] == "scene":
         footprint = view["footprint"]
         folium.GeoJson(footprint["geometry"], name=footprint["label"],
-                       style_function=lambda _: {"color": "#167d9a", "weight": 3, "fillOpacity": 0.12},
+                       style_function=lambda _: {"color": palette["ink"], "weight": 2, "fillOpacity": 0.08},
                        tooltip=escape(f"{footprint['label']} · {footprint['source']}")).add_to(chart)
     if step["radar"] and view["overlay"]:
         folium.raster_layers.ImageOverlay(image=image_uri(view["overlay"]["image"]),
                                          bounds=view["overlay"]["bounds"], name="Radar quicklook",
                                          opacity=0.8).add_to(chart)
     if step["infrastructure"]:
-        for name, color in (("cables", "#167d9a"), ("pipelines", "#855925")):
+        for name, color in (("cables", palette["ink"]), ("pipelines", palette["muted"])):
             collection = view["context"][name]
             if collection["features"]:
                 folium.GeoJson(collection, name=name.title(),
@@ -141,18 +142,59 @@ def build_demo_map(view, step):
         props = feature.get("properties") or {}
         lon, lat = feature["geometry"]["coordinates"][:2]
         category = props.get("category", "vessel candidate")
-        color = (app_data.ship_color(props, True) if step["key"] == "risk" else
-                 view["settings"]["match"]["colours"].get(category, "#e7b340") if step["key"] == "ais" else "#e7b340")
+        color = (palette.get(str(props.get("level", "")).lower(), palette["muted"]) if step["key"] == "risk" else
+                 palette.get(category, palette["ink"]) if step["key"] == "ais" else palette["ink"])
         tooltip = f"{category} · {step['ship_source']}"
         folium.CircleMarker([lat, lon], radius=7, color=color, fill=True, fill_opacity=0.9,
                             tooltip=escape(tooltip)).add_to(chart)
     if step["show_ais"]:
         for row in view["ais"]:
             label = "Matched AIS" if row["matched"] else "Unmatched AIS" if row["matched"] is False else "Matching unavailable"
-            folium.CircleMarker([row["lat"], row["lon"]], radius=5, color="#325cbd",
+            folium.CircleMarker([row["lat"], row["lon"]], radius=5, color=palette["muted"],
                                 fill=row["matched"] is not False, fill_opacity=0.6,
                                 tooltip=f"{label} · ais_at_scene.parquet").add_to(chart)
     return chart
+
+
+def radar_chip_html(alert, width=320):
+    """Explicit dimensions override the browser's native-size image styling."""
+    markup = (f'<div style="width:{width}px;max-width:100%">'
+              f'<img alt="Radar chip" title="{escape(alert["chip_source"] or "Cached radar chip")}" '
+              f'width="{width}" height="{width}" '
+              f'style="display:block;width:{width}px!important;height:{width}px!important;'
+              'image-rendering:crisp-edges;image-rendering:pixelated" '
+              f'src="{image_uri(alert["chip"])}">')
+    scale = alert["chip_display"]
+    if scale and not scale["embedded_scale"]:
+        markup += (f'<div style="width:{scale["scale_fraction"] * 100:g}%;border-bottom:3px solid;'
+                   'border-left:1px solid;border-right:1px solid;margin-top:8px;white-space:nowrap">'
+                   f'{scale["scale_bar_m"]:g} m</div>')
+    elif scale:
+        markup += f'<small>{scale["scale_bar_m"]:g} m scale embedded in chip</small>'
+    else:
+        markup += '<small>Scale unavailable in cached chip metadata</small>'
+    return markup + '</div>'
+
+
+def alert_position_text(alert):
+    position = alert["position"]
+    location = (f"{position[1]:.5f}° latitude, {position[0]:.5f}° longitude"
+                if position else "Position unavailable in cached record")
+    return f"{alert['id']} · {alert['position_source']} · {location} · {alert['acquisition_time']}"
+
+
+def demo_style(palette):
+    st.html(f"""<style>
+    [data-testid="stAppViewContainer"], [data-testid="stHeader"] {{background:{palette['paper']};color:{palette['ink']};}}
+    .block-container {{max-width:1200px;padding-top:2.5rem;padding-bottom:2rem;}}
+    h1,h2,h3 {{font-family:Georgia,'Times New Roman',serif;font-weight:500;letter-spacing:-.025em;}}
+    h1 {{border-top:3px solid {palette['ink']};padding-top:1rem;}}
+    [data-testid="stMetric"] {{border-top:1px solid {palette['land']};padding-top:.5rem;}}
+    [data-testid="stMetricLabel"] p {{white-space:normal;overflow:visible;text-overflow:clip;}}
+    [data-testid="stCaptionContainer"] {{color:{palette['muted']};}}
+    .stButton button {{border-radius:2px;border-color:{palette['muted']};color:{palette['ink']};}}
+    .stButton button:hover {{border-color:{palette['high']};color:{palette['high']};}}
+    </style>""")
 
 
 def set_demo_step(index):
@@ -181,6 +223,7 @@ def demo_main(options):
     if st.session_state.get("demo_scene") != scene:
         st.session_state.demo_scene = scene
         st.session_state.demo_step = 0
+    demo_style(view["settings"]["demo"]["palette"])
     index = st.session_state.demo_step
     step = view["steps"][index]
     st.subheader(f"{index + 1} / {len(view['steps'])} · {step['title']}")
@@ -189,9 +232,10 @@ def demo_main(options):
         st.markdown(f'<span title="{escape(view["metadata_source"])}">{escape(view["scene_label"])}</span>', unsafe_allow_html=True)
     else:
         st.info("Scene time and source summary unavailable.")
-    columns = st.columns(len(step["metrics"])) if step["metrics"] else []
-    for column, metric in zip(columns, step["metrics"]):
-        column.metric(metric["label"], metric["value"], help=metric["source"])
+    for offset in range(0, len(step["metrics"]), 3):
+        metrics = step["metrics"][offset:offset + 3]
+        for column, metric in zip(st.columns(len(metrics)), metrics):
+            column.metric(metric["label"], metric["value"], help=metric["source"])
     if step["key"] != "scene" and not step["metrics"]:
         st.info("Summary counts unavailable for this step.")
     if not step["available"]:
@@ -201,11 +245,11 @@ def demo_main(options):
     if step["radar"] and view["overlay"] is None:
         st.info("Radar quicklook unavailable; run the preparation command before the pitch.")
     if step["key"] == "ais":
-        st.caption("Radar categories use the matching colours; blue circles show received AIS, hollow when unmatched.")
+        st.caption("Radar categories use the matching colours; grey circles show received AIS, hollow when unmatched.")
         if not view["ais"]:
             st.info("No cached AIS positions available.")
     if step["infrastructure"]:
-        st.caption("Ships: green low · amber medium · red high · grey unscored. Routes labelled placeholder are illustrative.")
+        st.caption("Ships: charcoal low · warm medium · rust high · grey unscored. Routes labelled placeholder are illustrative.")
         for name in ("cables", "pipelines"):
             if not view["context"][name]["features"]:
                 st.info(f"No cached {name} features.")
@@ -215,12 +259,13 @@ def demo_main(options):
         alert = step["alert"]
         if alert:
             st.markdown("**Top risk candidate · reasons fallback**" if alert["fallback"] else "**Top drafted review alert**")
-            text = alert["text"]
+            st.caption(alert_position_text(alert))
+            text = app_data.display_measurements(alert["text"])
             if isinstance(text, list):
                 text = "; ".join(map(str, text))
             st.markdown(f'<div title="{escape(alert["text_source"])}" style="white-space:pre-wrap">{escape(str(text))}</div>', unsafe_allow_html=True)
             if alert["chip"]:
-                st.markdown(f'<img alt="Radar chip" title="{escape(alert["chip_source"])}" style="width:256px;image-rendering:pixelated" src="{image_uri(alert["chip"])}">', unsafe_allow_html=True)
+                st.markdown(radar_chip_html(alert), unsafe_allow_html=True)
             else:
                 st.info("Radar chip unavailable in the cached alert.")
             st.caption(f"Evidence: {alert['source']} · Candidate for human review.")

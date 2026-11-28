@@ -38,6 +38,7 @@ def demo_run(tmp_path):
     pq.write_table(pa.Table.from_pylist(FIXTURE["ais"]), folder / "ais_at_scene.parquet")
     make_radar(folder)
     data.prepare_overlay(tmp_path, SCENE)
+    data.prepare_overlay(tmp_path, SCENE, demo=True)
     return tmp_path, folder
 
 
@@ -62,7 +63,7 @@ def test_five_cached_steps_and_summary_sources(demo_run):
     assert alert["alert"]["text"] == DEMO["draft"]
     assert alert["alert"]["chip"].startswith(b"\x89PNG")
     assert not alert["alert"]["fallback"]
-    assert {metric["source"] for metric in alert["metrics"]} == {"alerts/alerts.summary.json"}
+    assert {metric["source"] for metric in alert["metrics"]} == {"risk.summary.json"}
 
 
 def test_captions_are_editable_and_missing_evidence_is_honest(demo_run):
@@ -140,8 +141,8 @@ def test_demo_map_layers_colours_and_offline_assets(demo_run):
     assert len(markers(charts[1])) == 3
     ais_markers = markers(charts[2])
     assert len(ais_markers) == 5 and ais_markers[-1].options["fill"] is False
-    assert [marker.options["color"] for marker in ais_markers[:3]] == ["#d62728", "#2ca02c", "#17becf"]
-    assert {marker.options["color"] for marker in markers(charts[3])} == {"red", "orange", "green"}
+    assert [marker.options["color"] for marker in ais_markers[:3]] == ["#a34d2c", "#302d28", "#a8a196"]
+    assert {marker.options["color"] for marker in markers(charts[3])} == {"#a34d2c", "#bb815d", "#57534e"}
     assert "[placeholder]" in charts[3].get_root().render()
 
 
@@ -234,6 +235,9 @@ def test_fractional_provenance_across_all_cached_artifacts(demo_run):
     (folder / "app.summary.json").unlink()
     (folder / "app.png").unlink()
     data.prepare_overlay(root, SCENE)
+    (folder / "demo-radar.summary.json").unlink()
+    (folder / "demo-radar.png").unlink()
+    data.prepare_overlay(root, SCENE, demo=True)
     make_land(root)
     data.prepare_demo_basemap(root, SCENE, data.load_settings())
     for path in folder.rglob("*"):
@@ -354,3 +358,125 @@ def test_alert_text_cannot_load_external_images(demo_run, monkeypatch):
     assert not app.exception and not app.error
     assert any("&lt;img" in element.value for element in app.markdown)
     assert not any('<img src="https:' in element.value for element in app.markdown)
+
+
+def test_demo_radar_masks_excluded_pixels_and_uses_vv_db(demo_run):
+    import io
+    import numpy as np
+    import rasterio
+    from PIL import Image
+
+    root, folder = demo_run
+    with rasterio.open(folder / "prep.tif") as source:
+        profile = dict(source.profile, count=1)
+    with rasterio.open(folder / "mask.tif", "w", **profile) as mask:
+        mask.write(np.array([[1, 0], [0, 1]], dtype="uint8"), 1)
+        mask.update_tags(scene_id=SCENE)
+    (folder / "demo-radar.summary.json").unlink()
+    (folder / "demo-radar.png").unlink()
+    original = (folder / "app.png").read_bytes()
+    summary = data.prepare_overlay(root, SCENE, demo=True)
+    image = Image.open(io.BytesIO(data.load_overlay(root, SCENE, demo=True)["image"]))
+    # Red channel is the fixed-range VV dB channel: white, black, black, white.
+    assert list(image.getdata()) == [(255, 255, 255, 255), (0, 0, 0, 0),
+                                     (0, 0, 0, 0), (255, 255, 255, 255)]
+    assert summary["display_source"] == "prep.tif band 1: VV dB"
+    assert summary["thresholds"]["vv_db_range"] == [-25, 0]
+    assert (folder / "app.png").read_bytes() == original
+    assert data.load_demo_view(root, SCENE)["overlay"]["image"] == (folder / "demo-radar.png").read_bytes()
+    (folder / "mask.tif").touch()
+    with pytest.raises(ValueError, match="stale"):
+        data.load_overlay(root, SCENE, demo=True)
+
+
+def test_demo_focus_bounds_share_detections_and_observable_ais(demo_run):
+    import app
+    import folium
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    root, folder = demo_run
+    match = data.read_json(folder / "match.geojson")
+    match["features"].append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [40, 46]},
+                              "properties": {"mmsi": 999, "category": "not_observable"}})
+    write_json(folder / "match.geojson", match)
+    pq.write_table(pa.Table.from_pylist(FIXTURE["ais"] + [{"mmsi": 999, "lon": 40, "lat": 46}]),
+                   folder / "ais_at_scene.parquet")
+    view = data.load_demo_view(root, SCENE)
+    # Hand bbox: detections 28.1..28.3 / 43.7..43.9, AIS extends east to 28.31.
+    # Five km is ~0.045 deg latitude and ~0.062 deg longitude at 44 N.
+    (south, west), (north, east) = view["focus_bounds"]
+    assert south == pytest.approx(43.655, abs=.001)
+    assert north == pytest.approx(43.945, abs=.001)
+    assert west == pytest.approx(28.038, abs=.001)
+    assert east == pytest.approx(28.372, abs=.001)
+    assert len(view["ais"]) == 2
+    for step in view["steps"][1:4]:
+        chart = app.build_demo_map(view, step)
+        fit = next(child for child in chart._children.values() if isinstance(child, folium.map.FitBounds))
+        assert fit.bounds == view["focus_bounds"]
+    # No points: use cached radar extent, then the configured AOI.
+    assert data.demo_focus_bounds([], [], [[1, 2], [3, 4]], 5000) == [[1, 2], [3, 4]]
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_review_step_repeats_risk_counts_even_without_alerts(demo_run, empty):
+    root, folder = demo_run
+    if empty:
+        write_json(folder / "alerts/alerts.json", [])
+        write_json(folder / "alerts/alerts.summary.json", {"counts_by_level": {"low": 0, "medium": 0, "high": 0}})
+    view = data.load_demo_view(root, SCENE)
+    assert view["steps"][4]["metrics"] == view["steps"][3]["metrics"]
+    assert {m["source"] for m in view["steps"][4]["metrics"]} == {"risk.summary.json"}
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Length 263.879 m +1 = 1, LOW", "Length 264 m +1 = 1, LOW"),
+    ("Dark ~99.65 m, 1.456 km from cable", "Dark ~100 m, 1.5 km from cable"),
+    ("No AIS within 300 m; another ship within 1000 m offshore", "No AIS within 0.3 km; another ship within 1.0 km offshore"),
+    ("Length: 39.2 m; AIS distance 187.8748 m", "Length: 39 m; AIS distance 0.2 km"),
+])
+def test_display_measurements_round_without_changing_risk(raw, expected):
+    assert data.display_measurements(raw) == expected
+    assert data.display_measurements([raw]) == [expected]
+
+
+def test_metric_labels_fit_three_column_rows():
+    summary = {"counts": {"suspected_spoofing": 1, "unmatched_radar": 2, "ais_only_small": 3}}
+    assert [m["label"] for m in data.demo_metrics(summary, "match.summary.json", "categories")] == [
+        "AIS mismatch", "Radar only", "AIS small"]
+
+
+def test_review_chip_has_nearest_scaling_scale_position_and_time(demo_run):
+    import app
+    from PIL import Image, PngImagePlugin
+
+    root, folder = demo_run
+    write_json(folder / "alerts/alerts.json", [])
+    tags = PngImagePlugin.PngInfo()
+    tags.add_text("pixel_size_m", "10")
+    Image.new("RGB", (64, 64), "gray").save(folder / "chips/ship-000001.png", pnginfo=tags)
+    alert = data.load_demo_view(root, SCENE)["steps"][4]["alert"]
+    assert alert["position"] == [28.1, 43.9]
+    assert alert["position_source"] == "radar"
+    assert alert["acquisition_time"] == "2026-11-27T12:00:00+00:00"
+    # Native chip: 64 pixels * 10 m = 640 m; 200 m is 31.25% of its width.
+    assert alert["chip_display"] == {"scale_bar_m": 200, "scale_fraction": .3125, "embedded_scale": False}
+    markup = app.radar_chip_html(alert)
+    assert 'width="320"' in markup and 'height="320"' in markup
+    assert "image-rendering:pixelated" in markup and "image-rendering:crisp-edges" in markup
+    assert "200 m" in markup and "width:31.25%" in markup
+    assert "43.90000" in app.alert_position_text(alert)
+    assert "28.10000" in app.alert_position_text(alert)
+    assert "2026-11-27T12:00:00+00:00" in app.alert_position_text(alert)
+
+
+def test_demo_palette_has_no_blue_or_cyan_accents(demo_run):
+    import app
+
+    root, _ = demo_run
+    view = data.load_demo_view(root, SCENE)
+    rendered = "".join(app.build_demo_map(view, step).get_root().render() for step in view["steps"][:4])
+    for old_colour in ("#167d9a", "#325cbd", "#17becf", "#386078"):
+        assert old_colour not in rendered
+    assert view["settings"]["demo"]["palette"]["ink"] in rendered

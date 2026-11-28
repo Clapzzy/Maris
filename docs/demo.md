@@ -32,7 +32,11 @@ streamlit run app.py
 ```
 
 Preparation reads only local files. It downsamples `prep.tif` into `app.png` and
-`app.summary.json`, and converts cached `context/land.gpkg`, when present, into
+`app.summary.json` for the regular replay. For the guided demo it also prepares
+`demo-radar.png` and `demo-radar.summary.json`: band 1 of `prep.tif` is the fixed
+VV dB grayscale (`preprocess.vv_db_range`); `mask.tif=0` and nodata pixels are
+transparent. The RGB cache stays intact. Run preparation once after this update,
+even for an already-prepared scene. It converts cached `context/land.gpkg`, when present, into
 `demo-land.geojson` and `demo.summary.json` under `runs/$SCENE_ID/`. Land is clipped
 to the configured AOI and simplified only for display, with attribution retained
 from `context/landmask.summary.json`. Existing valid caches are reused; conflicting
@@ -48,7 +52,11 @@ referenced by the risk file. The alert record's `chip` field controls the image;
 other cached chip names also work. A missing/empty draft collection falls back to
 the highest-points risk ship, breaking ties by nearest infrastructure distance.
 The fallback shows that ship's reasons and chip, explicitly labelled as a
-fallback. Missing files or summaries stay visibly unavailable.
+fallback. Both review-card paths show position and acquisition time. Chips render
+at 320 px with nearest-neighbour upscaling; the 200 m scale comes from the cached
+PNG's native `pixel_size_m`, or the bar embedded by the alerts pipeline. If scale
+metadata is absent, the card says so rather than inventing a scale. Missing files
+or summaries stay visibly unavailable.
 Preserve file modification times when copying the prepared data (for example,
 with `cp -a`), because the caches check source file size and modification time.
 
@@ -65,7 +73,17 @@ viewer toolbar to hide Deploy for the pitch. Start from the checkout so
 Streamlit reads that configuration. Disconnect the laptop's
 network and rehearse all five stages before the pitch.
 
-Counts are read from stage summaries, never recounted from map features. Hover
+Steps two through four share the bounding box of radar detections and observable
+AIS, padded by `demo.focus_padding_m` (5000 m). AIS labelled `not_observable` by
+`match.geojson` is excluded. With no positions, the view falls back to cached
+radar coverage, then the AOI. The demo uses neutral ink and land colours, with
+warm risk accents configured under `demo.palette`; regular replay keeps its
+existing map colours. Metric rows contain at most three short labels.
+
+Counts are read from stage summaries, never recounted from map features. The
+review step repeats the risk counts from `risk.summary.json`, including when
+there are no MEDIUM+ alerts. Displayed lengths round to whole metres and distances
+to 0.1 km; stored evidence and scores stay unchanged. Hover
 over a metric's help icon for its summary filename; hover over the scene label
 for its metadata summary. Map tooltips name the layer/evidence file. Alert text
 and chip also expose their cached file on hover. Illustrative infrastructure

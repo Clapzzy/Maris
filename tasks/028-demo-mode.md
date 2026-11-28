@@ -2,7 +2,7 @@
 
 **Title.** Demo mode: the app tells the pitch story in five clicks, offline, on cached results
 **Size.** M
-**Status.** merged 9f1da8b3
+**Status.** merged 70422358
 **Area.** app.py, maris/app_data.py, tests/test_app*.py, docs/demo.md
 **Secrets.** none
 
@@ -26,12 +26,25 @@ Build-plan task 020. The pitch (Sun 29 Nov 15:05, ~3 minutes) shows one complete
 
 ## Approach
 
-1. Fixer increment 1: reproduce the A1F4 fractional-time failure with tiny real-shape summary fixtures; reuse task 021's acquisition interval helper for all shared provenance checks. Cover UTC offsets, bounds, GeoJSON, AIS, cached manifests, alerts and both app modes; run `make check`.
-2. Fixer increment 2: prove the pitch toolbar configuration is missing, set `client.toolbarMode = 'viewer'`, and document it; run `make check`.
-3. Read-only verification on the real cached A1F4 run, record findings/receipts and exact screenshot handoff command. No server, data writes or third increment unless another blocker needs fixing.
-No review/inspect task files exist at fixer start; the user's 28 Nov 12:27 inspection is the finding of record.
+1. Presentation increment 1: regression fixtures for transparent sea-mask VV grayscale and a shared detections/observable-AIS view with 5 km padding; add a separate demo radar cache, preserving existing data; `make check`.
+2. Presentation increment 2: regress step-five risk-count provenance and rounding of lengths/distances; shorten metric labels and cap rows at three metrics; `make check`.
+3. Presentation increment 3: regress chip size/nearest scaling, 200 m scale, position/time and neutral map colours; apply editorial demo styling, document preparation and verify real cached A1F4 headlessly; `make check`.
+Finding of record: user’s 28 Nov 12:45 presentation inspection (newer than the 12:27 inspect file, whose two findings were already fixed). No review file exists.
 
 ## Receipts
+
+- Presentation final `git diff --check` — exit 0; fixtures total 131,262 bytes (below 1 MB). Three increments used.
+
+- Presentation increment 3 red — exit 1, 2 failed (chip evidence and blue/cyan palette); targeted after fix — exit 0, 49 passed. Logs: scratch `presentation-3-{red,targeted}.log`. Updated old colour assertions to the requested neutral/warm palette.
+- Presentation increment 3 `make check` — exit 0; 1012 passed (68.61 s). Log: `/home/jorobg/Coding/Maris/.hk/scratch/028-demo-mode/presentation-3-check.log`.
+- Real A1F4 preparation — exit 0, created only the additional `demo-radar.png` and `demo-radar.summary.json`; existing valid RGB/land caches reused. Log: scratch `presentation-real-prepare.log`.
+- Real A1F4 five-step replay — exit 0 with network, raster reads and preparation blocked; all cached file sizes/mtimes unchanged during replay. Steps 4/5 both LOW 5 / MEDIUM 0 / HIGH 0 from `risk.summary.json`; four observable AIS positions; excluded 59 outside-radar AIS do not expand the map. Focus bounds: latitude 42.41375..42.54294, longitude 27.43620..27.63855. RGBA overlay verified grayscale with transparent excluded pixels. Top fallback ship-000005 has position/time and 200 m bar at 31.25% of the 320 px display. Only expected placeholder-route warnings remain. Log: scratch `presentation-real-replay.log`; repeat script: scratch `verify_presentation.py`.
+
+- Presentation increment 2 red — exit 1, 7 failed (count provenance, rounding, metric labels); targeted after fix — exit 0, 47 passed. Logs: scratch `presentation-2-{red,targeted}.log`.
+- Presentation increment 2 `make check` — exit 0; 1010 passed (65.60 s). Log: scratch `presentation-2-check.log`.
+
+- Presentation increment 1 red: mask/zoom regressions — exit 1, 2 failed (unsupported demo cache and missing focus bounds). `presentation-1-red.log` in scratch.
+- Presentation increment 1 `make check` — exit 0; 1003 passed (64.85 s). Scratch: `presentation-1-check.log`. Existing fractional-artifact fixture now regenerates its separate demo cache after changing prep provenance.
 
 - Fixer increment 2: `make check` — exit 0; 989 passed (67.68 s). Log: `/home/jorobg/Coding/Maris/.hk/scratch/028-demo-mode/fixer-2-check.log`.
 - Fixer final `git diff --check` — exit 0; total fixtures 131,262 bytes (below 1 MB). Two increments used; no shared data writes, servers, commits or pushes.
@@ -49,6 +62,15 @@ No review/inspect task files exist at fixer start; the user's 28 Nov 12:27 inspe
 
 ## Deviations
 
+- FIXED — 12:45 (1), opaque rectangle: separate demo overlay uses the precomputed VV dB channel from `prep.tif` with alpha from `mask.tif` and raster validity. Cache signature includes both rasters and display range; RGB replay cache stays intact. Tiny fixture verifies grayscale, transparency, stale-mask rejection and no overwrite.
+- FIXED — 12:45 (2), whole-scene zoom: steps 2–4 share detection plus observable-AIS bounds with configured 5 km padding. `not_observable` AIS is excluded using matching output; empty evidence falls back to radar extent/AOI. Hand-calculated fixture checks bounds and all three maps.
+- FIXED — 12:45 (3), contradictory review counts: step 5 uses exactly the step-4 risk-summary counts, including empty-alert fallback. Regression covers populated and empty alert lists with conflicting alert totals.
+- FIXED — 12:45 (4), numeric noise: UI rounds lengths to whole metres and distances to 0.1 km in cached reasons, drafts and popups; stored evidence/scores unchanged. Regression checks fractional lengths, metre distances and kilometre distances.
+- FIXED — 12:45 (5), small chip/missing context: explicit 320×320 HTML dimensions plus nearest-neighbour CSS, native-metadata 200 m bar (or existing alert bar), ship ID, position source, coordinates and acquisition time. Fixture verifies the 64 px × 10 m scale calculation. Missing scale metadata is labelled honestly.
+- FIXED — 12:45 (6), truncated labels: short category labels, at most three metrics per row and wrapping metric-label CSS; summary provenance retained. Real scene's nine categories remain visible over three rows.
+- FIXED — 12:45 (7), presentation palette: demo-only serif headings, restrained spacing/rules and neutral map palette with warm risk accents; footprint/AIS/routes contain no former blue/cyan accents. Palette regression covers every map stage. Browser screenshot review remains with command center because this session must not start servers.
+- Mechanical edit outside the named area: `config.yaml` gains only `demo.focus_padding_m` and `demo.palette`, keeping display settings editable. New shared-data artifacts are derived display caches only; no existing scene files overwritten, no detections/labels edited, no servers started, no commits/pushes.
+
 - FIXED — 28 Nov 12:27 blocker: GRD acquisition `2026-11-28T04:21:15.202805Z` was rejected against the whole-second product start. Shared `check_provenance` now calls task 021's `acquisition_in_interval`; all its callers use the same UTC interval rule. Audited `app.py`: no independent provenance comparison; both app modes delegate to `app_data`. Regression coverage includes all cached artifact paths, non-demo rendering, fractional UTC/offset times, inclusive stop and invalid/outside-interval rejection.
 - FIXED — pitch toolbar finding: `.streamlit/config.toml` now sets `client.toolbarMode = "viewer"`; regression reads Streamlit's effective configuration, and `docs/demo.md` explains launch from the checkout. Mechanical edit outside the listed area, explicitly requested by the inspection.
 - Fixture addition `tests/fixtures/app/fractional_summaries.json` contains selected real cached summary fields and microsecond timestamps; tests use synthetic ships, without editing shared data.
@@ -62,10 +84,10 @@ None.
 
 ## Next
 
-Command center: from `/home/jorobg/Coding/Maris-wt/028-demo-mode` with the shared venv active, launch the inspected cached scene and screenshot all five steps (four Next clicks). No preparation is needed for this already-cached run:
+Command center: refresh/relaunch the existing `demo-app` job from this checkout and capture all five steps (four Next clicks), including checking the 320 px chip and metric rows at the pitch laptop's viewport. This session did not start, stop or change any server. The real A1F4 demo overlay is already prepared; launch command:
 
 ```bash
-MARIS_DATA=/home/jorobg/Coding/Maris/data streamlit run app.py -- --demo --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4
+MARIS_DATA=/home/jorobg/Coding/Maris/data streamlit run app.py --server.port 8599 -- --demo --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4
 ```
 
-The real cache passed both replay modes and all five steps headlessly without network access or file changes. Its alert list is empty, so step five correctly shows the top risk ship's reasons fallback. Visual screenshots and the Deploy toolbar confirmation remain with the command center; this fixer started no server. For a replacement golden scene, use the preparation/launch commands and three-minute script in `docs/demo.md`.
+For a replacement scene, prepare it before launch using the exact commands in `docs/demo.md`. Existing cached scenes also need preparation once to add the separate masked demo overlay. Rehearse offline; all seven findings are implemented and covered, with the final visual screenshot check assigned to command center.

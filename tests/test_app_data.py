@@ -178,6 +178,12 @@ def make_radar(folder):
                        transform=from_origin(radar["west"], radar["north"], .1, .1)) as target:
         target.write(np.array(radar["pixels"], dtype="uint8"))
         target.update_tags(scene_id=SCENE, acquisition_time="2026-11-27T12:00:00+00:00")
+    with rasterio.open(folder / "mask.tif", "w", driver="GTiff", width=2, height=2,
+                       count=1, dtype="uint8", crs="EPSG:4326",
+                       transform=from_origin(radar["west"], radar["north"], .1, .1)) as target:
+        target.write(np.ones((2, 2), dtype="uint8"), 1)
+        target.update_tags(scene_id=SCENE)
+
 
 
 def test_offline_overlay_bounds_pixels_and_read_only_cache(run, monkeypatch):
