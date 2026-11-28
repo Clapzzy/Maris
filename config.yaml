@@ -55,6 +55,28 @@ context:
   eez_max_bytes: 999999
   eez_timeout_seconds: 45
 
+yolo_trial:
+  tile_size_px: 640
+  tile_overlap_px: 128
+  band: 1                         # VV linear sigma0; checkpoint polarisation undocumented.
+  db_range: [-25, 0]              # Exploratory rendering; training stretch undocumented.
+  vh_db_range: [-32, -8]          # Used with band 2; exploratory VH rendering.
+  input_provenance: 'MeWan2808 SAR-Ship: 640px grayscale; source polarisation, spacing and radiometric stretch not published. Fixed per-band dB rendering is a trial assumption; see thresholds.band and thresholds.db_range.'
+  confidence: 0.25
+  nms_iou: 0.45
+  max_detections_per_tile: 1000
+  max_candidates: 200000          # Fail before unbounded cross-tile bookkeeping.
+  gdal_cache_mb: 64
+  peak_rss_limit_mb: 3800          # Abort without publication if measured RSS exceeds this.
+  match_distance_m: 150
+  offshore_distance_m: 1000
+  large_ship_length_m: 50
+  confidence_histogram_edges: [0, 0.25, 0.5, 0.75, 1]
+  crop_size_m: 1000
+  crop_grid_rows: 4
+  crop_grid_cols: 6
+  crop_display_px: 160
+
 # Distances are metres, speed is AIS knots, length is metres; endpoints are inclusive
 # except speed/length/offshore, whose rules say under/over.
 risk:

@@ -1,0 +1,7 @@
+{
+  "scene": "S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7",
+  "power": [[0.0001, 0.01, 1, 10, 0, -1]],
+  "db_range": [-40, 0],
+  "gray": [[0, 128, 255, 255, 0, 0]],
+  "valid": [[true, true, true, true, false, false]]
+}
