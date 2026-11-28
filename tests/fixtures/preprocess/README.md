@@ -19,3 +19,9 @@ of which (0,0) has no sea and is skipped. Land = 409600 pixels, valid sea =
 Sea fractions divide by 640², including zero padding. First retained tile
 has 576×640 sea pixels, hence 0.9 sea; bottom-right tile has 348²/640².
 Corners describe the source footprint, excluding PNG padding.
+
+`partial_aoi.json`: 12×8 at 0.01° per pixel, with AOI covering the eastern
+six columns: 48/96 pixels. `land.geojson` excludes columns 6..7, rows 2..5
+inside the AOI (8 pixels). Two NaNs, one outside and one inside the AOI,
+leave 48−8−1 = 39 sea pixels. Four-pixel tiles without overlap retain
+the middle and right tile columns, with fractions 4/16, 1, 4/16, 15/16.

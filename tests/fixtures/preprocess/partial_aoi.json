@@ -1,0 +1,14 @@
+{
+  "width": 12,
+  "height": 8,
+  "west": 27.92,
+  "north": 44.04,
+  "pixel_degrees": 0.01,
+  "aoi_bbox": [27.98, 43.9, 28.06, 44.1],
+  "invalid_xy": [[0, 0], [10, 6]],
+  "aoi_pixels": 48,
+  "outside_aoi_pixels": 48,
+  "land_pixels": 8,
+  "sea_pixels": 39,
+  "kept_offsets_xy": [[4, 0], [8, 0], [4, 4], [8, 4]]
+}

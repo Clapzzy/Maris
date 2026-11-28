@@ -16,7 +16,9 @@ from PIL import Image, PngImagePlugin
 import rasterio
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
+from rasterio.features import geometry_mask
 from rasterio.windows import Window, transform as window_transform
+from shapely.geometry import box, mapping
 import yaml
 
 
@@ -160,8 +162,25 @@ def write_quicklook(stage, source, mask, settings, metadata):
 
     scale = min(1, settings["quicklook_max_px"] / max(source.width, source.height))
     width, height = max(1, round(source.width * scale)), max(1, round(source.height * scale))
-    rgb = source.read(out_shape=(3, height, width), resampling=Resampling.nearest).transpose(1, 2, 0)
-    sea = mask.read(1, out_shape=(height, width), resampling=Resampling.nearest).astype(bool)
+    rgb = np.zeros((height, width, 3), dtype="uint8")
+    sea = np.zeros((height, width), dtype=bool)
+    # Select global nearest-neighbour centres, so window edges cannot shift samples.
+    rows = ((np.arange(height) + .5) * source.height / height).astype(int)
+    cols = ((np.arange(width) + .5) * source.width / width).astype(int)
+    for window in windows(source.width, source.height, settings["tile_size_px"]):
+        y, x = int(window.row_off), int(window.col_off)
+        target_y = np.flatnonzero((rows >= y) & (rows < y + window.height))
+        target_x = np.flatnonzero((cols >= x) & (cols < x + window.width))
+        if not target_y.size or not target_x.size:
+            continue
+        shape = (int(window.height), int(window.width))
+        # Read native-sized windows, then take only the preview's selected pixels.
+        pixels = source.read(window=window, out_shape=(3, *shape), resampling=Resampling.nearest)
+        keep = mask.read(1, window=window, out_shape=shape, resampling=Resampling.nearest)
+        local = np.ix_(rows[target_y] - y, cols[target_x] - x)
+        target = np.ix_(target_y, target_x)
+        rgb[target] = pixels.transpose(1, 2, 0)[local]
+        sea[target] = keep[local].astype(bool)
     outline = np.zeros(sea.shape, dtype=bool)
     outline[1:] |= sea[1:] != sea[:-1]
     outline[:, 1:] |= sea[:, 1:] != sea[:, :-1]
@@ -200,10 +219,12 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
         validate_input(source, metadata)
         bounds = source.bounds
         west, south, east, north = config["aoi"]["bbox"]
-        if not (west <= bounds.left < bounds.right <= east
-                and south <= bounds.bottom < bounds.top <= north):
-            raise ValueError("sigma0.tif must lie inside the configured AOI (land is AOI-clipped)")
-        polygons, buffer_crs = buffered_land(land_path, bounds, settings["coast_buffer_m"])
+        intersection = (max(west, bounds.left), max(south, bounds.bottom),
+                        min(east, bounds.right), min(north, bounds.top))
+        if intersection[0] >= intersection[2] or intersection[1] >= intersection[3]:
+            raise ValueError("sigma0.tif has no intersection with the configured AOI")
+        aoi_geometry = mapping(box(west, south, east, north))
+        polygons, buffer_crs = buffered_land(land_path, intersection, settings["coast_buffer_m"])
         with tempfile.TemporaryDirectory(prefix=".preprocess-", dir=run) as temporary:
             stage = Path(temporary)
             profile = source.profile.copy()
@@ -211,9 +232,11 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
                            tiled=True, blockxsize=256, blockysize=256, compress="deflate",
                            predictor=2, BIGTIFF="IF_SAFER")
             tags = dict(metadata, input_file=str(input_path), land_file=str(land_path),
-                        thresholds=json.dumps(settings), mask_semantics="1=valid sea; 0=excluded")
+                        thresholds=json.dumps(settings), aoi_bbox=json.dumps(config["aoi"]["bbox"]),
+                        mask_semantics="1=valid sea inside AOI; 0=excluded")
             counts = {"total_pixels": source.width * source.height, "valid_pixels": 0,
-                      "invalid_pixels": 0, "land_or_coast_pixels": 0, "sea_pixels": 0}
+                      "invalid_pixels": 0, "aoi_pixels": 0, "outside_aoi_pixels": 0,
+                      "land_or_coast_pixels": 0, "sea_pixels": 0}
             with rasterio.open(stage / "prep.tif", "w", **profile) as prepared, \
                     rasterio.open(stage / "mask.tif", "w", **dict(profile, count=1)) as masked:
                 prepared.update_tags(**tags)
@@ -223,14 +246,19 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
                 masked.set_band_description(1, "sea_to_keep")
                 for window in windows(source.width, source.height, settings["tile_size_px"]):
                     rgb, valid = sigma0_to_rgb(source.read(window=window), settings)
-                    geographic_sea = sea_mask(polygons, valid.shape, window_transform(window, source.transform))
-                    sea = geographic_sea & valid
+                    affine = window_transform(window, source.transform)
+                    inside_aoi = geometry_mask([aoi_geometry], valid.shape, affine,
+                                               invert=True, all_touched=False)
+                    geographic_sea = sea_mask(polygons, valid.shape, affine)
+                    sea = geographic_sea & valid & inside_aoi
                     rgb[:, sea == 0] = 0
                     prepared.write(rgb, window=window)
                     masked.write(sea.astype("uint8"), 1, window=window)
                     counts["valid_pixels"] += int(valid.sum())
                     counts["invalid_pixels"] += int((~valid).sum())
-                    counts["land_or_coast_pixels"] += int((geographic_sea == 0).sum())
+                    counts["aoi_pixels"] += int(inside_aoi.sum())
+                    counts["outside_aoi_pixels"] += int((~inside_aoi).sum())
+                    counts["land_or_coast_pixels"] += int(((geographic_sea == 0) & inside_aoi).sum())
                     counts["sea_pixels"] += int(sea.sum())
             with rasterio.open(stage / "prep.tif") as prepared, rasterio.open(stage / "mask.tif") as masked:
                 kept, skipped = write_tiles(stage, prepared, masked, settings, metadata)
@@ -240,7 +268,10 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
                 input_files=[str(input_path), str(land_path)], config_file=str(Path(config_path).resolve()),
                 output_files=list(OUTPUTS), width=source.width, height=source.height,
                 crs="EPSG:4326", transform=list(source.transform)[:6], buffer_crs=buffer_crs,
-                mask_rule="pixel centre outside buffered land AND both powers finite and >0",
+                aoi_bbox=config["aoi"]["bbox"], intersection_bbox=list(intersection),
+                aoi_covered_fraction=counts["aoi_pixels"] / counts["total_pixels"],
+                aoi_coverage_rule="pixel centres inside AOI / all scene pixels, including land and nodata",
+                mask_rule="pixel centre inside AOI AND outside buffered land AND both powers finite and >0",
                 tile_rule="regular stride; zero-pad edges; no resampling; sea fraction includes padding",
                 corner_rule="ul/ur/lr/ll are outer source-pixel corners, excluding padding",
                 provenance="acquisition times parsed from official product name",

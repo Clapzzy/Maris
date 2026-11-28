@@ -232,7 +232,9 @@ def test_scene_cli_end_to_end(synthetic_scene):
     assert summary["acquisition_time"] == "2026-11-27T12:00:00+00:00"
     assert summary["counts"] == dict(total_pixels=fixture["total_pixels"],
         valid_pixels=2249999, invalid_pixels=1, land_or_coast_pixels=fixture["land_pixels"],
+        aoi_pixels=2250000, outside_aoi_pixels=0,
         sea_pixels=fixture["sea_pixels"], tiles_kept=8, tiles_skipped=1, tiles_total=9)
+    assert summary["aoi_covered_fraction"] == 1
     assert summary["thresholds"]["vv_db_range"] == [-25, 0]
     assert summary["thresholds"]["vh_db_range"] == [-32, -5]
     assert summary["runtime_seconds"] > 0
@@ -329,3 +331,136 @@ def test_mismatched_provenance_fails_without_outputs(synthetic_scene):
     with pytest.raises(ValueError, match="disagrees"):
         prep.preprocess(SCENE, data, config_path)
     assert sorted(path.name for path in run.iterdir()) == ["sigma0.tif"]
+
+
+@pytest.fixture
+def partial_aoi_scene(tmp_path, config):
+    import yaml
+
+    fixture = json.loads((FIXTURES / "partial_aoi.json").read_text())
+    run = tmp_path / "runs" / SCENE
+    run.mkdir(parents=True)
+    power = np.empty((2, fixture["height"], fixture["width"]), dtype="float32")
+    power[:] = np.array([.01, .001])[:, None, None]
+    for x, y in fixture["invalid_xy"]:
+        power[:, y, x] = np.nan
+    with rasterio.open(run / "sigma0.tif", "w", driver="GTiff", width=fixture["width"],
+                       height=fixture["height"], count=2, dtype="float32", crs="EPSG:4326",
+                       nodata=float("nan"), transform=from_origin(fixture["west"],
+                           fixture["north"], fixture["pixel_degrees"], fixture["pixel_degrees"])) as target:
+        target.write(power)
+        target.update_tags(**prep.scene_metadata(SCENE))
+    context = tmp_path / "context"
+    context.mkdir()
+    _, _, geometry, _ = pyogrio.raw.read(FIXTURES / "land.geojson")
+    pyogrio.raw.write(str(context / "land.gpkg"), geometry, [], [], layer="land",
+                     driver="GPKG", crs="EPSG:4326", geometry_type="Polygon")
+    config["aoi"]["bbox"] = fixture["aoi_bbox"]
+    config["preprocess"].update(coast_buffer_m=0, tile_size_px=4, tile_overlap_px=0,
+                                quicklook_max_px=6)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    return tmp_path, run, config_path, fixture
+
+
+def test_partial_aoi_masks_native_grid_and_reports_coverage(partial_aoi_scene):
+    import csv
+    from PIL import Image
+
+    data, run, config_path, fixture = partial_aoi_scene
+    summary = prep.preprocess(SCENE, data, config_path)
+    assert summary["aoi_covered_fraction"] == .5
+    assert summary["aoi_bbox"] == fixture["aoi_bbox"]
+    assert summary["intersection_bbox"] == pytest.approx([27.98, 43.96, 28.04, 44.04])
+    assert summary["counts"] == dict(total_pixels=96, valid_pixels=94, invalid_pixels=2,
+        aoi_pixels=48, outside_aoi_pixels=48, land_or_coast_pixels=8, sea_pixels=39,
+        tiles_kept=4, tiles_skipped=2, tiles_total=6)
+    assert json.loads((run / "preprocess.summary.json").read_text()) == summary
+    expected = np.zeros((8, 12), dtype="uint8")
+    expected[:, 6:] = 1
+    expected[2:6, 6:8] = 0
+    expected[6, 10] = 0
+    with rasterio.open(run / "mask.tif") as mask, rasterio.open(run / "prep.tif") as image:
+        assert mask.shape == image.shape == (8, 12)
+        assert mask.transform == image.transform == from_origin(27.92, 44.04, .01, .01)
+        np.testing.assert_array_equal(mask.read(1), expected)
+        rgb = image.read()
+    assert not rgb[:, expected == 0].any()
+    np.testing.assert_array_equal(rgb[:, expected == 1], np.tile([[51], [19], [85]], (1, 39)))
+    with (run / "tiles.csv").open() as source:
+        rows = list(csv.DictReader(source))
+    assert [[int(row["x_offset"]), int(row["y_offset"])] for row in rows] == fixture["kept_offsets_xy"]
+    assert [float(row["sea_fraction"]) for row in rows] == [.25, 1, .25, 15 / 16]
+    for row in rows:
+        x, y = int(row["x_offset"]), int(row["y_offset"])
+        with Image.open(run / "tiles" / row["tile_name"]) as tile:
+            np.testing.assert_array_equal(np.array(tile), rgb[:, y:y+4, x:x+4].transpose(1, 2, 0))
+
+
+@pytest.mark.parametrize("aoi", [[30, 41, 31, 42], [27.92 + 12 * .01, 43.9, 28.1, 44.1]])
+def test_empty_aoi_intersection_refuses_without_outputs(partial_aoi_scene, aoi):
+    import yaml
+
+    data, run, config_path, _ = partial_aoi_scene
+    config = prep.load_config(config_path)
+    config["aoi"]["bbox"] = aoi
+    config_path.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="no intersection with the configured AOI"):
+        prep.preprocess(SCENE, data, config_path)
+    assert [path.name for path in run.iterdir()] == ["sigma0.tif"]
+
+
+@pytest.mark.parametrize("max_px,expected_rows", [
+    (6, ["000YSS", "000YYS", "0000YS", "000YSS"]),
+    (5, ["00YSS", "00YYS", "00YSY"]),
+    (2, ["0Y"]),
+])
+def test_all_reads_windowed_and_quicklook_samples_aligned(partial_aoi_scene, monkeypatch,
+                                                       max_px, expected_rows):
+    from matplotlib.axes import Axes
+    import yaml
+
+    data, _, config_path, _ = partial_aoi_scene
+    config = prep.load_config(config_path)
+    config["preprocess"]["quicklook_max_px"] = max_px
+    config_path.write_text(yaml.safe_dump(config))
+    original_open = rasterio.open
+    original_imshow = Axes.imshow
+    reads, previews = [], []
+
+    class WindowedRaster:
+        def __init__(self, *args, **kwargs):
+            self.source = original_open(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self.source, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.source.close()
+
+        def read(self, *args, **kwargs):
+            window = kwargs.get("window")
+            assert window is not None, "all reads, including previews, must specify a bounded window"
+            assert 0 < window.width <= 4 and 0 < window.height <= 4
+            reads.append(Path(self.source.name).name)
+            return self.source.read(*args, **kwargs)
+
+    def capture_preview(axes, pixels, *args, **kwargs):
+        previews.append(np.array(pixels))
+        return original_imshow(axes, pixels, *args, **kwargs)
+
+    monkeypatch.setattr(rasterio, "open", WindowedRaster)
+    monkeypatch.setattr(Axes, "imshow", capture_preview)
+    prep.preprocess(SCENE, data, config_path)
+    assert set(reads) == {"sigma0.tif", "prep.tif", "mask.tif"}
+    # 6x4 samples: rows 1,3,5,7; columns 1,3,5,7,9,11.
+    # 5x3 samples: rows 1,4,6; columns 1,3,6,8,10. 2x1: row 4, columns 3,9.
+    # Yellow outlines the sampled AOI/land boundaries (including vertical changes).
+    palette = {"0": [0, 0, 0], "Y": [255, 255, 0], "S": [51, 19, 85]}
+    expected = np.array([[palette[pixel] for pixel in row]
+                         for row in expected_rows], dtype="uint8")
+    assert len(previews) == 1
+    np.testing.assert_array_equal(previews[0], expected)
