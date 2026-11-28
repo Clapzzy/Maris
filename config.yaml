@@ -78,6 +78,14 @@ hotspots:
   bg_ro_coast: [27.6, 42.0, 29.9, 45.2]
   poti: [40.6, 41.7, 41.8, 42.5]
 
+alerts:
+  chip_size_m: 1000       # Ground extent, centred on the risk position.
+  chip_size_px: 384
+  scale_bar_m: 200
+  marker_box_m: 100
+  vv_db_range: [-25, 0]
+  gdal_cache_mb: 32
+
 sentinelhub:
   base_url: https://sh.dataspace.copernicus.eu
   token_url: https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token

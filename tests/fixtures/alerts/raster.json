@@ -1,0 +1,12 @@
+{
+  "centre": [28, 43],
+  "width": 160,
+  "height": 160,
+  "pixel_size_m": 10,
+  "equatorial_metres_per_degree": 111319.49079327357,
+  "latitude_metres_per_degree": 111100,
+  "vv_linear": 0.01,
+  "vh_linear": 0.0001,
+  "expected_vv_db": -20,
+  "expected_gray": 51
+}

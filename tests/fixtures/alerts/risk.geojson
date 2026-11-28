@@ -1,0 +1,33 @@
+{
+  "type": "FeatureCollection",
+  "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+  "acquisition_time": "2026-11-27T12:00:00+00:00",
+  "features": [
+    {"type":"Feature","id":"dark-1","geometry":{"type":"Point","coordinates":[28,43]},"properties":{
+      "scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD","acquisition_time":"2026-11-27T12:00:00+00:00",
+      "category":"dark","source":"radar","method":"cfar","mmsi":null,"length_m":120,
+      "points":7,"level":"high","reasons":"Dark +3, 1.4 km from cable Balchik–Poti +3, Length 120 m +1 = 7, HIGH",
+      "nearest_infrastructure_name":"Balchik–Poti","nearest_infrastructure_kind":"cable","nearest_infrastructure_distance_m":1400,
+      "nearest_infrastructure_source":"placeholder","nearest_infrastructure_placeholder":true}},
+    {"type":"Feature","id":"spoof-1","geometry":{"type":"Point","coordinates":[28.001,43]},"properties":{
+      "scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD","acquisition_time":"2026-11-27T12:00:00+00:00",
+      "category":"suspected_spoofing","source":"ais","mmsi":222222222,"length":90,
+      "points":3,"level":"medium","reasons":"Suspected spoofing +3 = 3, MEDIUM",
+      "nearest_infrastructure_name":"Test pipe","nearest_infrastructure_kind":"pipeline","nearest_infrastructure_distance_m":15000}},
+    {"type":"Feature","id":"matched-1","geometry":{"type":"Point","coordinates":[27.999,43]},"properties":{
+      "scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD","acquisition_time":"2026-11-27T12:00:00+00:00",
+      "category":"matched","source":"radar","method":"cfar","mmsi":111111111,"length_m":null,"ais":{"length":80,"sog":1.5,"ais_source":"fixture AIS"},
+      "points":7,"level":"high","reasons":"0.6 km from cable Balchik–Poti +3, AIS speed 1.5 kn near cable +2, AIS gap in last 7 days +2 = 7, HIGH",
+      "nearest_infrastructure_name":"Balchik–Poti","nearest_infrastructure_kind":"cable","nearest_infrastructure_distance_m":600}},
+    {"type":"Feature","id":"low-1","geometry":{"type":"Point","coordinates":[28,43.001]},"properties":{
+      "scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD","acquisition_time":"2026-11-27T12:00:00+00:00",
+      "category":"matched","source":"radar","method":"cfar","mmsi":333333333,"length_m":50,
+      "points":1,"level":"low","reasons":"4.0 km from cable Balchik–Poti +1 = 1, LOW",
+      "nearest_infrastructure_name":"Balchik–Poti","nearest_infrastructure_kind":"cable","nearest_infrastructure_distance_m":4000}},
+    {"type":"Feature","id":"dark-unknown","geometry":{"type":"Point","coordinates":[28,42.999]},"properties":{
+      "scene_id":"S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD","acquisition_time":"2026-11-27T12:00:00+00:00",
+      "category":"dark","source":"radar","mmsi":null,"length_m":null,
+      "points":3,"level":"medium","reasons":"Dark +3 = 3, MEDIUM",
+      "nearest_infrastructure_name":null,"nearest_infrastructure_kind":null,"nearest_infrastructure_distance_m":null}}
+  ]
+}
