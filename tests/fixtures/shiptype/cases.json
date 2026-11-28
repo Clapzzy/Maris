@@ -1,0 +1,24 @@
+{
+  "mapping": {
+    "0": "unknown", "19": "unknown", "20": "other", "29": "other",
+    "30": "fishing", "31": "tug/service", "32": "tug/service",
+    "33": "tug/service", "34": "tug/service", "35": "other",
+    "36": "pleasure", "37": "pleasure", "38": "unknown",
+    "40": "other", "50": "tug/service", "51": "tug/service",
+    "52": "tug/service", "53": "tug/service", "54": "tug/service",
+    "55": "tug/service", "56": "unknown", "58": "tug/service",
+    "59": "tug/service", "60": "passenger", "69": "passenger",
+    "70": "cargo", "79": "cargo", "80": "tanker", "89": "tanker",
+    "90": "other", "99": "other", "100": "unknown"
+  },
+  "sizes": [
+    [null, "type unknown (size only; length unavailable)"],
+    [14.9, "small: pleasure or fishing (size only)"],
+    [15, "fishing or service (size only)"],
+    [60, "fishing or service (size only)"],
+    [60.1, "type unknown (size only)"],
+    [100, "type unknown (size only)"],
+    [100.1, "large: cargo or tanker (size only)"],
+    [140, "large: cargo or tanker (size only)"]
+  ]
+}

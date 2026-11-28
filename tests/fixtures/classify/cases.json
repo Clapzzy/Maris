@@ -1,0 +1,12 @@
+{
+  "scene": "S1A_IW_GRDH_1SDV_20150902T102505_20150902T102534_007535_00A699_2D00",
+  "ais_types": [70, 79, 80, 89, 30, 52],
+  "merged": ["cargo", "cargo", "tanker", "tanker", "fishing", "other"],
+  "source_band_order": ["VH", "VV"],
+  "power_vh_vv": [[[0.001, 0.001], [0.001, 0.001]], [[0.01, 0.01], [0.01, 0.01]]],
+  "expected_rgb": [51, 19, 85],
+  "truth": [0, 0, 1, 2, 3],
+  "predicted": [0, 1, 1, 0, 3],
+  "confusion": [[1, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1]],
+  "accuracy": 0.6
+}

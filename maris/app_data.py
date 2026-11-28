@@ -231,7 +231,35 @@ def ship_id(feature):
     return str(feature.get("id", props.get("id", props.get("detection_id", props.get("mmsi", "ship")))))
 
 
+@lru_cache(maxsize=8)
+def _cached_ship_types(path, scene, signature):
+    """Cache only parsed precomputed fields; the stat signature invalidates it."""
+    from maris.shiptype import feature_id, read_scene
+
+    return {feature_id(f): f for f in read_scene(path, scene)["features"]}
+
+
+def ship_type_fields(data_dir, scene, ident, feature=None):
+    """Overlay type fields only; reject stale ordinal IDs at another position."""
+    props = (feature or {}).get("properties", {})
+    keys = ("type_class", "type_source", "type_confidence", "type_label")
+    fields = {key: props[key] for key in keys if key in props}
+    path = safe_asset(run_path(data_dir, scene), "shiptype.geojson")
+    if path is None:
+        return fields
+    info = path.stat()
+    cached = _cached_ship_types(path, scene, (info.st_mtime_ns, info.st_size)).get(str(ident))
+    if cached is None:
+        return fields
+    if feature is not None and (cached["geometry"] != feature.get("geometry") or any(
+            cached["properties"].get(key) != props.get(key) for key in ("mmsi", "category"))):
+        raise ValueError("shiptype.geojson: ship identity disagrees with displayed ship")
+    return {key: cached["properties"][key] for key in keys if key in cached["properties"]}
+
+
 def ship_details(data_dir, scene, feature):
+    from maris.shiptype import with_type_text
+
     run = run_path(data_dir, scene)
     props = feature.get("properties") or {}
     ident = ship_id(feature)
@@ -257,9 +285,11 @@ def ship_details(data_dir, scene, feature):
                     references = {str(record[key]) for key in ("ship_id", "detection_id", "id", "mmsi") if record.get(key) is not None}
                     if ids & references or (not references and path.stem in ids):
                         alerts.append(record.get("text", record.get("draft", record.get("message", json.dumps(record, ensure_ascii=False)))))
-    return {"id": ident, "category": props.get("category", "unclassified"),
+    type_fields = ship_type_fields(data_dir, scene, ident, feature)
+    return {"id": ident, "category": props.get("category", "unclassified"), **type_fields,
             "mmsi": props.get("mmsi") if props.get("mmsi") is not None else "no AIS",
-            "length_m": props.get("length_m"), "reasons": props.get("reasons", "Risk reasons unavailable"),
+            "length_m": props.get("length_m"),
+            "reasons": with_type_text(props.get("reasons", "Risk reasons unavailable"), type_fields),
             "chip": chip.read_bytes() if chip else None, "alerts": alerts}
 
 
@@ -666,6 +696,8 @@ def alert_evidence(scene, alert, record, settings):
 
 def demo_alert(data_dir, scene, settings=None):
     """Use the first ranked draft, or the highest-scored cached risk ship."""
+    from maris.shiptype import with_type_text
+
     settings = settings or load_settings()
     run = run_path(data_dir, scene)
     path = safe_asset(run, "alerts/alerts.json")
@@ -690,6 +722,11 @@ def demo_alert(data_dir, scene, settings=None):
                     "chip": chip.read_bytes() if chip else None,
                     "chip_file": str(chip.relative_to(run)) if chip else None,
                     "chip_source": str(chip.relative_to(run)) if chip else None}
+            type_fields = ship_type_fields(data_dir, scene, ident)
+            alert.update(type_fields)
+            alert["text"] = with_type_text(alert["text"], type_fields)
+            if type_fields:
+                alert["text_source"] += " + shiptype.geojson"
             return alert_evidence(scene, alert, record, settings)
     path = safe_asset(run, "risk.geojson")
     features = load_collection(path, scene)["features"] if path else []
@@ -707,6 +744,10 @@ def demo_alert(data_dir, scene, settings=None):
             "text": detail["reasons"], "text_source": "risk.geojson", "chip": detail["chip"],
             "chip_file": (feature.get("properties") or {}).get("chip_path", f"chips/{detail['id']}.png"),
             "chip_source": "risk.geojson · chip_path" if detail["chip"] else None}
+    if detail.get("type_label"):
+        alert["type_label"] = detail["type_label"]
+        if safe_asset(run, "shiptype.geojson"):
+            alert["text_source"] += " + shiptype.geojson"
     return alert_evidence(scene, alert, feature, settings)
 
 

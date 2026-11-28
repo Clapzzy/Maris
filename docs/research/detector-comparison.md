@@ -1,6 +1,6 @@
 # Detector comparison — 28 November 2026
 
-**Partial comparison; local GPU inference blocked.** The corrected 0FF7 raster
+**Partial comparison; task 039 adds CPU evidence below.** The corrected 0FF7 raster
 and its 109 CFAR detections are available. A5000 hybrid-r34 evidence is available
 for A1F4: 5 detections, all 5 CFAR proposals retained, no additions. 0FF7 hybrid-r34 returned 1,503 detections: 75 CFAR proposals kept, 34 removed,
 and 1,428 additions. Fresh local r34/hybrid inference is unavailable because
@@ -188,3 +188,119 @@ comparison smoke confirms these values (`W/.hk/scratch/033/comparison-fixture.lo
 Increment 3 also passed **1,167 tests** (exit 0; 101.29 s;
 `W/.hk/scratch/033/increment-3-make-check.log`). All three budgeted increments
 are checked green; the remaining local inference is a host operations handoff. No test was changed, weakened or skipped.
+
+## Task 039: recalibrated 0FF7 investigation (CPU)
+
+**Use CFAR on known partial-noise rasters.** No validated xView3 fix was
+established. `xview3_trial.reject_uncorrected_noise: true` now rejects known
+partial/uncorrected input before model loading, for standalone and hybrid
+inference. This is an explicit failure, not an empty successful detection set.
+The default pipeline remains CFAR. Historical rasters without quality tags
+remain usable but are reported as **unknown**, not certified noise-corrected.
+`db_clip_range: null` retains upstream normalization; tile/class/score defaults
+are unchanged. Summaries record the input quality and any rejection override.
+
+Evidence root `I = /home/jorobg/Coding/Maris/.hk/scratch/039-xview3-investigate`.
+`I/investigate.py`, `windows.json`, `<setting>-<index>.json` and
+`evidence.summary.json` hold inputs, thresholds, histograms and results.
+Cached torch 2.9.1+cu128/timm 1.0.22 ran pinned r34 with strict checkpoint
+loading on **CPU FP32, two threads**. Eight windows are **1024×1024 at 10 m**;
+all seven setting runs exited 0. The 0FF7 raster matches review-3's revision.
+No downloads, installations, GPU jobs or pipeline-output edits were needed.
+
+Coordinates come from `W/.hk/scratch/033/review-3/comparison.json` and its
+qualitative crop review, not a held-out label set:
+
+| Window | Review category | Centre E,N | Noise region at centre |
+| --- | --- | --- | --- |
+| 0 | 0FF7 hybrid-only speckle | 29.736960,45.497957 | VV IW3 skipped |
+| 1 | 0FF7 hybrid-only speckle | 31.430477,45.324031 | IW1 applied; window crosses IW2 |
+| 2 | 0FF7 hybrid-only speckle | 29.755450,45.202012 | VV IW3 skipped |
+| 3 | 0FF7 hybrid-only speckle | 30.272185,45.131940 | VV IW2 skipped; window crosses IW3 |
+| 4 | 0FF7 ship, both | 30.903942,45.355773 | VV IW2 skipped |
+| 5 | 0FF7 ship, CFAR-only | 29.817212,45.164473 | VV IW3 skipped |
+| 6 | 0FF7 ship, CFAR-only | 31.885055,45.336373 | IW1 applied |
+| 7 | A1F4 ship, both | 27.497919,42.462804 | Root tag: applied; no swath assessment |
+
+**(a) Tile context matters but does not cure the false alarms.** Cached
+[upstream inference at 558c15a](https://github.com/selimsef/xview3_solution/blob/558c15a979f889851b86a797518268944866e820/inference/run_inference.py)
+uses **3584 px / 704 overlap = 2880 stride**, versus A5000 **256/64/192**
+and local **512/128/384**. The bounded adapter supports at most 1024 px;
+3584 px inference was not run on CPU. The table counts candidates over all
+four speckle windows; “adds” applies `is_vessel` and centre score >0.75.
+Ship columns concern the four selected centres only: centre within 150 m,
+classification, or maximum vessel probability within 100 m >0.5 for CFAR keep.
+
+| Setting | Speckle candidates / adds | Ship centre found / is_vessel | Ship CFAR keep |
+| --- | ---: | ---: | ---: |
+| 256/64, upstream normalization | 26 / 16 | 3/4 / 2/4 | 3/4 |
+| 512/128 | 22 / 14 | 3/4 / 2/4 | 3/4 |
+| 1024/256 | 21 / 14 | 3/4 / 2/4 | 2/4 |
+| 1024, clip dB to −40…0 | 21 / 14 | 3/4 / 2/4 | 2/4 |
+| 1024, skipped-noise pixels excluded | 0 / 0 | 1/4 / 1/4 | 1/4 |
+| 1024, normalize with (dB+35)/15 | 2 / 2 | 4/4 / 3/4 | 4/4 |
+
+These cropped-window counts **do not reproduce the 3,139 scene candidates**:
+tile origins and FP32 differ. A scene-phase-aligned 256px run used only whole
+tiles inside each crop: 12 candidates / 8 adds over a smaller area, 3/4 ship
+centres and 3/4 CFAR keeps. Window 0's false centre reappeared at score 0.867
+and vessel probe 1.0. Tile phase changes responses without curing the failure.
+
+**(b) The simple “uncorrected swath is brighter” hypothesis is not supported
+by these spatially different samples.** `grd.summary.json` rejects VV IW2
+and IW3, with maximum annotated noise/A² **−11.71 and +11.25 dB**; VV IW1
+and all VH regions are applied. Native swath bounds were rasterized from the
+cached raw measurement's 210 GCPs and warped with explicit **GCP TPS** to each
+model window. They were never treated as output-grid row/column bounds.
+
+| 0FF7 sampled sea pixels | VV n | VV p10 / median / p90 dB | VH median dB | Normalized VV median |
+| --- | ---: | --- | ---: | ---: |
+| Applied IW1 | 1,206,230 | −12.09 / −9.58 / −7.16 | −27.17 | 2.028 |
+| Skipped VV IW2/IW3 | 3,846,273 | −16.96 / −12.75 / −9.54 | −28.57 | 1.817 |
+
+The normalized median difference is **−0.211**, an affine mapping. VH-invalid
+sea fractions in windows 0–3 are **94.1%, 35.4%, 41.1%, 32.5%** versus A1F4's
+0%. Missing channels become normalized zero; centres require both valid.
+This discontinuous context is another domain mismatch. Spatially different
+samples and the absence of a matched before/after-correction raster prevent
+attributing the failure solely to thermal noise.
+
+**(c) Masking is not a ship-preserving fix.** Explicit quality exclusions zero
+both channels and gate centres as nodata. Both ships in skipped-correction
+windows 4 and 5 disappear. Production therefore rejects the affected raster.
+
+**(d) Class/score thresholds cannot separate these upstream-normalized examples.**
+At 1024px, add gates **0.75 / 0.90 / 0.95 / 0.99** leave **14 / 7 / 1 / 0**
+speckle additions and **2 / 1 / 0 / 0** selected ship centres passing the add
+rule. Speckle vessel-region means reach **0.99899**, so `is_vessel` is not an
+independent confirmation. Window 4 has centre score **0.773** but fails vessel
+classification; its CFAR probe falls from **0.608** (256px) to **0.055** (1024px).
+
+One **tuned experimental combination**, 1024/256, `(dB+35)/15`, add gate 0.9,
+retains all four selected CFAR positions with no sampled speckle additions.
+It still misses one ship's vessel classification; window 6's keep score is
+only **0.534** against 0.5. Selected on these same windows, the normalization
+change lacks radiometric justification and is **not a validated default**.
+Avoid xView3 on these partial-noise rasters pending independent validation.
+`test_set_file: null`; no precision, held-out recall or full-scene improvement
+is claimed. The six-model ensemble was not tested.
+
+For command-center validation of that experimental combination on **both
+scenes**, the exact command from this worktree is:
+
+```bash
+scripts/hk job start xview3-039-diagnostic --mem 9G -- \
+  /home/jorobg/Coding/Maris/.venv/bin/python \
+  /home/jorobg/Coding/Maris/.hk/scratch/039-xview3-investigate/rerun-a5000-diagnostic.py \
+  --output /home/jorobg/Coding/Maris/data/experiments/039-a5000-diagnostic-20261128
+```
+
+`I/diagnostic-config.yaml` contains those settings and the explicit
+`reject_uncorrected_noise: false` override. The script stages fresh scene roots,
+links cached inputs/models and invokes `scripts/a5000.sh <official-scene>
+--method hybrid --ensemble r34 --data <isolated-root> --config <staged-config>`
+sequentially. It refuses an existing output root. Its staging/dry-run/refusal
+behaviour was tested on tiny fixture rasters; **no SSH or A5000 job was started**.
+This command deliberately tests an override; unchanged default settings will
+reject 0FF7. Compare all original CFAR ships and fresh crops before considering
+any deployment of the candidate. The existing CFAR scene outputs remain intact.

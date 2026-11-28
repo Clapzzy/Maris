@@ -20,6 +20,7 @@ import yaml
 
 from maris.context import geometry as validate_geometry, load_layer
 from maris.preprocess import scene_metadata
+from maris.shiptype import with_type_text
 
 ROOT = Path(__file__).resolve().parents[1]
 GEOD = Geod(ellps="WGS84")
@@ -218,6 +219,7 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
                          nearest[2]["properties"].get("source") == "placeholder")),
                      offshore_distance_m=offshore, nearest_ship_distance_m=neighbour,
                      risk_zones=[item["name"] for item in inside])
+        props["reasons"] = with_type_text(props["reasons"], props)
         results.append(result)
     return results
 

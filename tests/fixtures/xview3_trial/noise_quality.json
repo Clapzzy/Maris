@@ -1,0 +1,6 @@
+{
+  "source": "004 noise_assessment schema; bounds are native measurement indices, never sigma0-grid indices.",
+  "partial": {"thermal_noise_removal": "partial"},
+  "skipped": [{"swath": "IW2", "bounds": [0, 31, 8, 15], "status": "skipped"}],
+  "applied": [{"swath": "IW1", "bounds": [0, 31, 0, 7], "status": "applied"}]
+}

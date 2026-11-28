@@ -58,6 +58,13 @@ def load_settings(path=ROOT / "config.yaml"):
     low, high = settings["db_range"]
     if not (math.isfinite(low) and math.isfinite(high) and low < high):
         raise ValueError("invalid comparison dB range")
+    clip = settings["db_clip_range"]
+    if clip is not None and (not isinstance(clip, list) or len(clip) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in clip)
+            or clip[0] >= clip[1]):
+        raise ValueError("invalid xview3_trial.db_clip_range")
+    if type(settings["reject_uncorrected_noise"]) is not bool:
+        raise ValueError("invalid xview3_trial.reject_uncorrected_noise")
     for key in ("hybrid_keep_threshold", "hybrid_add_threshold"):
         if not math.isfinite(settings[key]) or not 0 <= settings[key] <= 1:
             raise ValueError(f"invalid xview3_trial.{key}")
@@ -68,20 +75,54 @@ def load_settings(path=ROOT / "config.yaml"):
     return settings
 
 
-def normalize(power, settings):
+def normalize(power, settings, *, excluded=None):
     """Linear sigma0 -> dB -> upstream (dB+40)/15; invalid bands become zero.
 
-    Preserve valid land context for the convolutional model. The sea mask gates
-    output centres only. Missing either polarisation excludes a detection.
+    Preserve valid land context. Explicit quality exclusions zero both channels
+    and exclude centres; per-band nodata retains upstream's per-band zero rule.
+    Clipping is an experimental setting, disabled for upstream compatibility.
     """
-    power = np.asarray(power, dtype=np.float32)
+    power = np.ma.asarray(power, dtype=np.float32).filled(np.nan)
     if power.ndim != 3 or power.shape[0] != 2:
         raise ValueError("expected VV,VH in that order")
     valid = np.isfinite(power) & (power > 0)
+    if excluded is not None:
+        excluded = np.asarray(excluded)
+        if excluded.dtype != np.bool_ or excluded.shape != power.shape[1:]:
+            raise ValueError("quality exclusion must be a boolean mask on the input grid")
+        valid &= ~excluded[None]
     db = 10 * np.log10(np.where(valid, power, 1))
+    if settings["db_clip_range"] is not None:
+        db = np.clip(db, *settings["db_clip_range"])
     image = (db + settings["db_offset"]) / settings["db_scale"]
     image[~valid] = 0
     return image.astype(np.float32), valid.all(axis=0)
+
+
+def noise_quality(source, settings):
+    """Reject known uncorrected inputs; native swath bounds are not output pixels.
+
+    Older rasters without quality metadata remain explicitly 'unknown'. An
+    override is for isolated experiments, recorded with the input assessment.
+    """
+    status = source.tags().get("thermal_noise_removal", "unknown")
+    bands = {}
+    incomplete = status in ("partial", "not applied")
+    for index, pol in enumerate(("VV", "VH"), 1):
+        tags = source.tags(index)
+        assessment = json.loads(tags.get("noise_assessment", "[]"))
+        if not isinstance(assessment, list) or any(not isinstance(a, dict) for a in assessment):
+            raise ValueError(f"invalid {pol} noise_assessment")
+        skipped = [a.get("swath", "unknown") for a in assessment if a.get("status") == "skipped"]
+        band_status = tags.get("thermal_noise_removal", "unknown")
+        incomplete |= bool(skipped) or band_status in ("partial", "not applied")
+        bands[pol] = dict(thermal_noise_removal=band_status, skipped_swaths=skipped)
+    if incomplete and settings["reject_uncorrected_noise"]:
+        raise ValueError("xView3 rejects partial/uncorrected thermal-noise inputs; use CFAR. "
+                         "reject_uncorrected_noise=false is only for isolated diagnostic runs; "
+                         "see docs/research/detector-comparison.md (task 039)")
+    return dict(thermal_noise_removal=status, bands=bands,
+                known_uncorrected=incomplete, rejection_enabled=settings["reject_uncorrected_noise"])
 
 
 def checkpoint_state(weights):
@@ -388,6 +429,7 @@ def infer_scene(scene, data, weights=None, config_path=ROOT / "config.yaml", mod
     with rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024**2), ExitStack() as stack:
         original = stack.enter_context(rasterio.open(run / "sigma0.tif"))
         validate_input(original, metadata)
+        quality = noise_quality(original, settings)
         if original.descriptions not in ((None, None), ("VV", "VH")):
             raise ValueError("sigma0.tif bands must be VV,VH")
         mask = shared.open_sea_mask(stack, run, original, metadata)
@@ -426,7 +468,9 @@ def infer_scene(scene, data, weights=None, config_path=ROOT / "config.yaml", mod
             model_grid=dict(crs=str(source.crs), transform=list(source.transform),
                             width=source.width, height=source.height, spacing_m=settings["model_pixel_spacing_m"]),
             input_conversion=f"linear sigma0 -> bilinear 10m local UTM tiles -> 10log10 -> "
+                             f"optional dB clip={settings['db_clip_range']} -> "
                              f"(dB+{settings['db_offset']})/{settings['db_scale']}; invalid bands=0",
+            input_noise_quality=quality,
             memory_mode="windowed lazy warps, batch1 FP16; capped GDAL cache, warp buffers and candidate list",
             postprocessing="equal per-pixel model mean after class sigmoid, before quantisation; per-tile components; score-sorted radius dedup on 10m grid; no TTA",
             ensemble_reference="https://github.com/selimsef/xview3_solution/blob/558c15a979f889851b86a797518268944866e820/inference/run_inference.py#L60-L77",

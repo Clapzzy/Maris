@@ -1,0 +1,20 @@
+{
+  "scene_id": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_061234_079ABC_ABCD",
+  "acquisition_time": "2026-11-27T12:00:00+00:00",
+  "ships": [
+    {"type": "Feature", "id": "ship-000001", "geometry": {"type": "Point", "coordinates": [28, 43]},
+     "properties": {"category": "matched", "mmsi": 111111111, "ais": {"ship_type": 70}, "length_m": 140,
+       "points": 1, "level": "low", "reasons": "Length 140 m +1 = 1, LOW"}},
+    {"type": "Feature", "id": "ship-000002", "geometry": {"type": "Point", "coordinates": [28.01, 43]},
+     "properties": {"category": "dark", "mmsi": null, "length_m": 40,
+       "points": 3, "level": "medium", "reasons": "Dark +3 = 3, MEDIUM"}},
+    {"type": "Feature", "id": "ship-000003", "geometry": {"type": "Point", "coordinates": [28.02, 43]},
+     "properties": {"category": "dark", "mmsi": null, "length_m": 140,
+       "points": 4, "level": "medium", "reasons": "Dark +3, Length 140 m +1 = 4, MEDIUM"}}
+  ],
+  "models": [
+    {"type": "Feature", "id": "ship-000001", "geometry": {"type": "Point", "coordinates": [28.01001, 43]},
+     "properties": {"method": "xview3:r34", "is_vessel": true, "is_fishing": true,
+       "score": 0.91, "fishing_score": 0.82, "length_m": 42}}
+  ]
+}

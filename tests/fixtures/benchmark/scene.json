@@ -1,0 +1,23 @@
+{
+  "scene": "synthetic_validation",
+  "product_name": "S1A_IW_GRDH_1SDV_20261127T120000_20261127T120025_000001_000001_0001",
+  "shape": [12, 16],
+  "origin": [29, 43],
+  "spacing": 0.0001,
+  "vv_db": -10,
+  "vh_db": -20,
+  "depth_m": -100,
+  "land_column": 0,
+  "nodata_pixel": [0, 1],
+  "distance_m": 2000,
+  "labels": [
+    {"detect_scene_row": 2, "detect_scene_column": 2, "vessel_length_m": 20, "is_vessel": "True", "is_fishing": "False", "confidence": "HIGH", "distance_from_shore_km": 1},
+    {"detect_scene_row": 4, "detect_scene_column": 4, "vessel_length_m": 80, "is_vessel": "True", "is_fishing": "True", "confidence": "MEDIUM", "distance_from_shore_km": 2},
+    {"detect_scene_row": 6, "detect_scene_column": 6, "vessel_length_m": 150, "is_vessel": "False", "is_fishing": "False", "confidence": "HIGH", "distance_from_shore_km": 20},
+    {"detect_scene_row": 8, "detect_scene_column": 8, "vessel_length_m": "", "is_vessel": "", "is_fishing": "", "confidence": "LOW", "distance_from_shore_km": 21}
+  ],
+  "expected_power": [0.1, 0.01],
+  "expected_sea_pixels": 179,
+  "expected_classes": ["ship", "ship", "platform", "unsure"],
+  "expected_first_lonlat": [29.00025, 42.99975]
+}
