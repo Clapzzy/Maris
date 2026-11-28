@@ -59,3 +59,15 @@ The live state the command center needs beyond `hk status` and the task files. U
 4. Labels from the team → labelkit collect → accuracy per detector.
 
 - D4 answered 28 Nov 17:05: push allowed (no Claude attribution). Pushed main e102998; use `hk merge --push` from now on. Backup ref of the pre-reword main: branch backup-before-reword.
+
+## Agenda from Sat 18:50 (Claude usage low; Codex does the work, Claude verifies)
+
+Running: Codex 043 fix (real OSM pipelines via maps.mail.ru mirror; cables stay placeholder), 044 (no "dark" without AIS coverage + gaps/loiter from own AIS log), 045 (classifier v2, gated on beating majority baseline 0.882). Job xv3-ingest2 → chained xv3-benchmark (--a5000) on 6 validation scenes.
+
+Claude must verify before merge (do not trust Codex receipts alone):
+1. 043: pipelines.geojson really holds OSM TurkStream/Blue Stream/CPC geometry (plot over land.gpkg), licences kept, cables still marked placeholder; rebuild context, `--force risk` both scenes, check nearest_infrastructure values changed sensibly.
+2. 044: on 0FF7 dark → no_ais_coverage (101), A1F4 categories unchanged (4 matched, 1 unmatched_radar); gaps_ownlog.geojson events spot-check 3 MMSIs against data/ais/ais.sqlite; no future reports used; app/alerts wording says "Unverified", not dark.
+3. 045: metrics.json baseline vs model (balanced acc, macro-F1), gate result; run the A5000 command it gives; shiptype unchanged if gate fails.
+4. xv3-benchmark: read dist/benchmark/xview3.md; check counts per scene match validation.csv; note xView3 models trained on xView3 (not independent).
+5. Labels: teammates' returns were the empty template (0 features). Await re-sends of a01/a06 plus new a07 (Danube mouth anchorage, ~45 dark) and a08 (off Constanța) in Drive "Returned labels" (connector now sees user files).
+6. Sunday: sunday-batch/sunday-a5000 auto; golden scene by 10:00, re-record video by 12:00.
