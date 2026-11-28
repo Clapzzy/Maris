@@ -1,4 +1,4 @@
-# Now (handover, Sat 28 Nov 21:10 Sofia)
+# Now (handover, Sat 28 Nov 21:25 Sofia)
 
 The live state the command center needs beyond `hk status` and the task files. Read this, then `scripts/hk status`, then `/loop /tick`. Update it at each gate; delete what is no longer true.
 
@@ -25,6 +25,13 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 - `xv3-benchmark-evening` (started 20:10 by a Codex app session Martin ran while Claude was rate-limited): `maris.benchmark run --all --methods cfar,xview3,hybrid --a5000` on the 6 ingested scenes. When it ends read dist/benchmark/xview3.md, check per-scene counts against validation.csv, and state that the xView3 models were trained on xView3 (not independent).
 - `dl-xv3-more`: 3 more validation scenes (9b89b9dcce7dc85ev, 590dd08f71056cacv, 8204efcfe9f09f94v), unpacked then archive removed, metadata.json written. A detached chain (.hk/detached/xv3-more-chain.out) starts `xv3-ingest-more` when the download and the evening benchmark have both finished. Then run `maris.benchmark run --scene xv3_<id> --methods cfar,xview3,hybrid --a5000` for each and produce one report over all 9 (check how the report aggregates first). The signed links expire Sun 00:12. The 6 original archives were deleted after extraction and verification to free disk.
 - Disk: ~46 GB free before the 3 new scenes (~6 GB each after the archive is removed). Keep ≥ 20 GB for Sunday's GRD and run.
+
+## Checked 21:15–21:25 (Sat)
+
+- App opened by Claude on A1F4 and 0FF7 (probe servers :8611 pid 3076273, :8612 pid 3076274; kill by PID when done). 0FF7 opens. Step 3 shows "Unverified (no AIS coverage) 101" with an honest caption; OSM credit under every map and a Pipelines OSM/ODbL credit on step 4 (link is default blue). Jargon still visible: "Top risk candidate · reasons fallback", "+0 … = 1, LOW" (not changed: ask Martin).
+- Shiptype run on both (CPU torch 2.9.1+cpu installed into .venv for `maris.classify apply`): A1F4 5 ships (4 AIS-typed, 1 xView3 "type unknown"); 0FF7 101 (75 classifier: cargo 59, tanker 14, other 2; 26 unknown). App shows "probably cargo (SAR classifier)" → task 047 renames to "probable type: cargo (experimental)"; rerun shiptype on both after merge and look again.
+- Labels: a07 returned empty again (0 features); a08 has 6 ships. `maris.evaluate` on a08 alone (dist/eval-0ff7-a08): CFAR 3 TP / 3 FP / 3 FN; xView3 2/5/4; YOLO-ft 0/0/6. 6 ships is too few for a slide. Including empty a07 counted it as ship-free sea (CFAR precision 0.052, dist/eval-0ff7-a07a08-invalid) → task 048. Superseded a07 kit moved to dist/labelkit-superseded/. Drive also has c01 and b01 returns (721/769 B, not checked, likely empty).
+- Running: 047-shiptype-label, 048-evaluate-empty-returns (Codex, detached).
 
 ## Merged at 21:05 (all pushed; main = f99ffc8)
 
