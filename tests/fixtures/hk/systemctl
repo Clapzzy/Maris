@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Return a fixture scope result without contacting systemd."""
+import json
+import os
+from pathlib import Path
+import sys
+
+Path(os.environ['HK_FAKE_SHOW']).write_text(json.dumps(sys.argv[1:]))
+print('Result=' + os.environ.get('HK_FAKE_RESULT', 'success'))
+sys.exit(int(os.environ.get('HK_FAKE_SHOW_EXIT', '0')))

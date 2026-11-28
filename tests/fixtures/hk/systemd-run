@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Record a scope launch without contacting systemd or running the job."""
+import json
+import os
+from pathlib import Path
+import sys
+
+Path(os.environ['HK_FAKE_LAUNCH']).write_text(json.dumps(sys.argv[1:]))

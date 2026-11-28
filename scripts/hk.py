@@ -461,37 +461,58 @@ def job_state(name):
 def cmd_job(a):
     if a.verb == 'status':
         return job_status(a.name)
-    if not a.name:
-        sys.exit('job name required')
-    d = job_dir(a.name)
-    st = job_state(a.name)
     if a.verb == 'start':
-        if st and alive(st['pid']):
-            sys.exit(f"{a.name} is running (pid {st['pid']})")
         argv, restart, envs = list(a.argv), a.restart, a.env or ''
+        mem = a.mem if a.mem is not None else cfg()['settings']['job_mem']
         while argv and argv[0] != '--':           # options may also follow NAME
             opt = argv.pop(0)
             if opt == '--restart':
                 restart = True
             elif opt == '--env' and argv:
                 envs = argv.pop(0)
+            elif opt == '--mem' and argv:
+                mem = argv.pop(0)
+            elif opt.startswith('--mem='):
+                mem = opt.split('=', 1)[1]
+            elif a.name is None and not opt.startswith('-'):
+                a.name = opt
             else:
                 argv.insert(0, opt)
                 break
         cmd = argv[1:] if argv[:1] == ['--'] else argv
         if not cmd:
-            sys.exit('usage: hk job start NAME [--restart] [--env A,B] -- command ...')
+            sys.exit('usage: hk job start NAME [--mem 9G] [--restart] [--env A,B] -- command ...')
+        if not a.name:
+            sys.exit('job name required')
+        d = job_dir(a.name)
+        st = job_state(a.name)
+        if st and alive(st['pid']):
+            sys.exit(f"{a.name} is running (pid {st['pid']})")
         d.mkdir(parents=True, exist_ok=True)
+        unit = f'hk-job-{a.name}-{time.time_ns()}'
         st = dict(name=a.name, cmd=cmd, cwd=os.getcwd(), restart=restart, env=[e for e in envs.split(',') if e],
-                  started=now(), restarts=0)
+                  started=now(), restarts=0, mem=mem, unit=unit + '.scope')
         (d / 'state.json').write_text(json.dumps(st))
-        sup = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '_supervise', a.name],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+        supervisor = [sys.executable, str(Path(__file__).resolve()), '_supervise', a.name]
+        launch_options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              start_new_session=True)
+        try:
+            sup = subprocess.Popen(['systemd-run', '--user', '--scope', f'--unit={unit}',
+                                    '-p', f'MemoryMax={mem}', '-p', 'MemorySwapMax=2G', *supervisor],
+                                   **launch_options)
+        except FileNotFoundError:
+            print('warning: systemd-run unavailable; job has no memory cap', file=sys.stderr)
+            st.update(mem=None, unit=None)
+            (d / 'state.json').write_text(json.dumps(st))
+            sup = subprocess.Popen(supervisor, **launch_options)
         st['pid'] = sup.pid
         (d / 'state.json').write_text(json.dumps(st))
         print(f'started {a.name} pid {sup.pid}; log {d / "log"}')
         return 0
+    if not a.name:
+        sys.exit('job name required')
+    d = job_dir(a.name)
+    st = job_state(a.name)
     if not st:
         sys.exit(f'no job {a.name}')
     if a.verb == 'tail':
@@ -545,6 +566,21 @@ def cmd_supervise(a):
         time.sleep(min(300, 10 * st['restarts']))
 
 
+def job_scope_result(st):
+    if not st.get('unit'):
+        return None
+    try:
+        result = subprocess.run(['systemctl', '--user', 'show', '-p', 'Result', st['unit']],
+                                capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            if line.startswith('Result='):
+                return line.split('=', 1)[1].strip()
+    return None
+
+
 def job_status(only=None):
     root = STATE / 'jobs'
     names = [only] if only else sorted(p.name for p in root.iterdir()) if root.exists() else []
@@ -559,11 +595,13 @@ def job_status(only=None):
             state = 'RUNNING'
         elif st.get('stopped'):
             state = 'STOPPED'
+        elif job_scope_result(st) == 'oom-kill':
+            state = 'OOM'
         elif st.get('last_exit') == 0 and not st.get('restart'):
             state = 'DONE'
         else:
             state = f"DEAD exit={st.get('last_exit')}"
-        print(f"job {n}: {state} restarts={st.get('restarts', 0)} log {age}m old | {last}")
+        print(f"job {n}: {state} cap={st.get('mem') or 'none'} restarts={st.get('restarts', 0)} log {age}m old | {last}")
     return 0
 
 
@@ -638,6 +676,7 @@ def main(argv=None):
     s = sub.add_parser('sync'); s.add_argument('--push', action='store_true')
     s = sub.add_parser('job'); s.add_argument('verb', choices=('start', 'status', 'tail', 'stop')); s.add_argument('name', nargs='?')
     s.add_argument('--restart', action='store_true'); s.add_argument('--env'); s.add_argument('-n', dest='lines', type=int, default=30)
+    s.add_argument('--mem', help='job memory cap (default: settings.job_mem in hk.toml)')
     s.add_argument('argv', nargs=argparse.REMAINDER)
     s = sub.add_parser('_supervise'); s.add_argument('name')
     s = sub.add_parser('lab', add_help=False); s.add_argument('rest', nargs=argparse.REMAINDER)

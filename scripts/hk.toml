@@ -5,6 +5,7 @@ remote = "origin"
 check = "make check"
 stall_seconds = 1200        # kill a Codex session after 20 min without output
 max_parallel = 4            # Codex sessions at once (different areas only)
+job_mem = "9G"             # per-job systemd scope memory cap; swap is capped at 2G
 # codex-lb: weekly usage is not a constraint (4 resets available); only the 5h windows bind.
 min_window_left = 10        # refuse a spawn when the best account has less than this % of its 5h window
 
