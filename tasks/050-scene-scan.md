@@ -3,7 +3,7 @@
 **Title.** Overnight scene scan: find, run and keep results for more Black Sea passes, then free the raw data
 **Size.** M
 **Status.** ready
-**Area.** maris/scan.py (new), scripts/a5000*.sh (only if needed), tests/test_scan*.py, docs/data-sources.md
+**Area.** maris/scan.py (new), maris/app_data.py (scan-cleanup support only), scripts/a5000*.sh (only if needed), tests/test_scan*.py, docs/data-sources.md
 **Secrets.** CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY
 
 ## Goal
@@ -35,5 +35,11 @@ Use the existing scene search (025 batch runner / sunday-batch "newest scene ove
 ## Deviations
 
 ## Questions
+
+
+
+### Answer (command center, 23:25)
+
+Yes: extend scope to `maris/app_data.py`, only for scenes cleaned by the scan. Conditions: (1) before deleting prep.tif, the scan records a verified signature of the retained radar PNG caches (and whatever app_data used prep.tif for) in a small file next to them; app_data accepts the caches when prep.tif is absent only if that signature matches. (2) Scenes that still have prep.tif (A1F4, 0FF7, Sunday's scene) behave byte-for-byte as before: add a fixture test, and state in the result that `python -m maris.app_data --prepare` output for A1F4 is unchanged (compare hashes of demo-*.json/png against a copy you make in scratch, do not overwrite the real caches). (3) If supporting this needs more than a small change, keep prep.tif downsampled instead and say so.
 
 ## Next
