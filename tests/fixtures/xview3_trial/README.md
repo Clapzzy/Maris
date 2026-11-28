@@ -16,3 +16,10 @@ the raster. xView3 hits AIS1/2; CFAR hits AIS1. Hence eligible3,
 recalls2/3 and1/3; ships >=50m are AIS1/3, both recalls1/2.
 One-to-one detector intersection1, xView3-only1, CFAR-only0.
 Three crop examples (both, xView3-only, AIS-missed) leave21 empty slots.
+
+Task 039: normalization.json adds hand-computed -60, -30, -20, 0 and
++20 dB cases, explicit exclusions and optional [-40,0] dB clipping.
+noise_quality.json follows 004's per-band noise_assessment schema. Its
+native measurement bounds deliberately differ from the output raster grid:
+the inference policy rejects a known incomplete raster instead of masking
+the wrong pixels. Unknown historical metadata is reported as unknown.

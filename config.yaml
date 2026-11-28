@@ -120,6 +120,8 @@ xview3_trial:
   hybrid_add_threshold: 0.75
   db_offset: 40
   db_scale: 15
+  db_clip_range: null            # Upstream has no clipping; display db_range is unrelated.
+  reject_uncorrected_noise: true # Task 039: no validated fix on partial-noise 0FF7; use CFAR.
   model: val_only_TimmUnet_resnet34_77_xview
   weights_sha256: e8996b174d0e8f352a6e4a9f7bf84f3cf5dbcb418498b4cead403aa687b8fda8
   tile_size_px: 512
