@@ -216,6 +216,7 @@ def demo_main(options):
             st.error("Requested scene has no cached run. Prepare it before the pitch.")
             return
         scene = st.selectbox("Scene", choices, index=choices.index(options.scene) if options.scene else 0)
+        root = app_data.select_detector(root, scene)
         view = app_data.load_demo_view(root, scene)
     except (OSError, ValueError, KeyError) as error:
         st.error(f"Cannot read cached demo: {error}")
@@ -300,6 +301,7 @@ def main(argv=None):
         choices = [item["scene_id"] for item in scenes]
         risk_scenes = {item["scene_id"] for item in scenes if item["has_risk"]}
         scene = st.selectbox("Scene", choices, format_func=lambda value: value + (" · risk ready" if value in risk_scenes else " · partial"))
+        root = app_data.select_detector(root, scene)
         view = app_data.load_view(root, scene)
     except (OSError, ValueError, KeyError) as error:
         st.error(f"Cannot read cached scene: {error}")

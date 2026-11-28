@@ -1,0 +1,7 @@
+{
+  "scene_id": "S1D_IW_GRDH_1SDV_20261129T041200_20261129T041225_005626_00ACA7_0FF7",
+  "product_name": "S1D_IW_GRDH_1SDV_20261129T041200_20261129T041225_005626_00ACA7_0FF7",
+  "acquisition_time": "2026-11-29T04:12:00+00:00",
+  "status": "ok",
+  "thresholds": {"method": "cfar"}
+}

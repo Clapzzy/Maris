@@ -73,9 +73,10 @@ exec(sys.argv.pop(1))
         settings = yaml.safe_load((home / words[1] / 'config.yaml').read_text())['xview3_trial']
         summary.update(step='detect', count=1, method=method+':fixture', ensemble=ensemble, thresholds=settings)
         (directory / 'detect.summary.json').write_text(json.dumps(summary))
-        (directory / 'detect.png').write_bytes(b'fake quicklook')
+        from PIL import Image
+        Image.new('RGB', (8, 8), 'gray').save(directory / 'detect.png')
         (directory / 'chips').mkdir()
-        (directory / 'chips/ship-000001.png').write_bytes(b'fake chip')
+        Image.new('RGB', (8, 8), 'gray').save(directory / 'chips/ship-000001.png')
     elif words[:2] == ['mkdir', '-p']:
         (home / words[2]).mkdir(parents=True, exist_ok=True)
     elif 'uv" pip install' not in command:

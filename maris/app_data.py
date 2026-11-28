@@ -20,6 +20,7 @@ COLORS = {"low": "green", "medium": "orange", "high": "red"}
 DEMO_STEPS = (("scene", "The radar scene"), ("detections", "Radar detections"),
               ("ais", "Compare with AIS"), ("risk", "Infrastructure and risk"),
               ("alert", "Draft for review"))
+DETECTOR_LABELS = {"cfar": "CFAR", "xview3": "xView3", "hybrid": "Hybrid"}
 
 
 def demo_options(argv=None):
@@ -70,6 +71,47 @@ def discover_scenes(data_dir):
                 name.endswith((".summary.json", ".parquet", ".tif", ".png")) for name in files):
             scenes.append({"scene_id": folder.name, "has_risk": "risk.geojson" in files})
     return sorted(scenes, key=lambda item: not item["has_risk"])
+
+
+def detector_roots(data_dir, scene):
+    """Offer only finished tagged pipelines; the ordinary root stays CFAR."""
+    run_path(data_dir, scene)
+    roots = {"cfar": Path(data_dir)}
+    for method in ("xview3", "hybrid"):
+        candidate = Path(data_dir) / "detectors" / method
+        run = run_path(candidate, scene)
+        try:
+            summary = read_json(run / "run.summary.json")
+            detected = read_json(run / "detect.summary.json")
+            for document in (summary, detected):
+                check_provenance(document, scene, run)
+                if document.get("scene_id") != scene or document.get("product_name", scene) != scene:
+                    raise ValueError("tagged result needs matching scene provenance")
+            if (summary.get("status") != "ok" or summary.get("detector") != method
+                    or summary.get("thresholds", {}).get("method") != method
+                    or not detected.get("method", "").startswith(method + ":")):
+                continue
+            required = ("detect.geojson", "match.geojson", "risk.geojson",
+                        "alerts/alerts.json", "app.png", "demo-radar-focus.png")
+            if all((run / name).is_file() for name in required):
+                roots[method] = candidate
+        except (OSError, ValueError, KeyError, TypeError):
+            # A running, failed or damaged variant must not masquerade as ready.
+            continue
+    return roots
+
+
+def select_detector(data_dir, scene):
+    """Shared Demo/Explore switch; rendering reads precomputed files only."""
+    import streamlit as st
+
+    roots = detector_roots(data_dir, scene)
+    key = f"detector_{scene}"
+    if st.session_state.get(key) not in roots:
+        st.session_state[key] = "cfar"
+    method = st.selectbox("Detector", list(roots), format_func=DETECTOR_LABELS.__getitem__, key=key)
+    st.text(f"Detector: {DETECTOR_LABELS[method]}")
+    return roots[method]
 
 
 def check_provenance(document, scene, source):

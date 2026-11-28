@@ -287,6 +287,105 @@ def now_utc():
     return datetime.now(timezone.utc)
 
 
+def detector_data_root(data, method):
+    """A second data root keeps ordinary CLI filenames and official scene IDs."""
+    if method not in ("hybrid", "xview3"):
+        raise ValueError("tagged detector must be hybrid or xview3")
+    return Path(data).resolve() / "detectors" / method
+
+
+def prepare_detector_run(scene, data, method):
+    """Link only shared inputs; never put a detector output in the CFAR run."""
+    scene, data = canonical(scene), Path(data).resolve()
+    source = data / "runs" / scene
+    summary = read_summary(source / "run.summary.json", scene)
+    if summary.get("status") != "ok" or summary.get("thresholds", {}).get("method") != "cfar":
+        raise ValueError("source run must be a successful CFAR run")
+    for name in ("sigma0.tif", "mask.tif", "ais_at_scene.parquet"):
+        if not (source / name).is_file():
+            raise FileNotFoundError(source / name)
+    tagged = detector_data_root(data, method)
+    tagged.mkdir(parents=True, exist_ok=True)
+    for name in ("context", "gfw", "models", "scenes.json", "scenes.summary.json"):
+        target = tagged / name
+        if target.exists() or target.is_symlink():
+            if not target.is_symlink() or target.resolve() != (data / name).resolve():
+                raise FileExistsError(f"refusing unrelated shared input {target}")
+        else:
+            target.symlink_to(data / name)
+    run = tagged / "runs" / scene
+    run.mkdir(parents=True, exist_ok=False)
+    for name in ("sigma0.tif", "prep.tif", "mask.tif", "ais_at_scene.parquet",
+                 "fetch.summary.json", "grd.summary.json", "preprocess.summary.json",
+                 "ais_lookup.summary.json"):
+        if (source / name).is_file():
+            (run / name).symlink_to(source / name)
+    return tagged
+
+
+def detector_post_steps(scene, data, method, config_path=ROOT / "config.yaml"):
+    """After remote detection, run just match → risk → alerts → app under a cap."""
+    scene = canonical(scene)
+    tagged = detector_data_root(data, method)
+    run = tagged / "runs" / scene
+    detected = read_summary(run / "detect.summary.json", scene)
+    if not detected.get("method", "").startswith(method + ":"):
+        raise ValueError("tagged detection method disagrees with requested detector")
+    if (run / "run.summary.json").exists():
+        raise FileExistsError(f"refusing to overwrite {run / 'run.summary.json'}")
+    config_path = Path(config_path).resolve()
+    settings = load_settings(config_path)
+    wrapper, cap = memory_wrapper(settings)
+    lock = run / ".run.lock"
+    with lock.open("x") as output:
+        output.write(str(os.getpid()))
+    try:
+        started = time.monotonic()
+        start, stop = interval(scene)
+        document = dict(scene_id=scene, product_name=scene, acquisition_time=start.isoformat(),
+                        acquisition_end=stop.isoformat(), step="run", status="running",
+                        detector=method, tag=method, steps=[], counts={"detections": detected["count"]},
+                        thresholds=dict(settings, method=method),
+                        input_files=[str(config_path), str(run / "detect.summary.json"),
+                                     str(Path(data).resolve() / "runs" / scene / "run.summary.json")],
+                        memory_cap={"wrapper": cap, "memory_max": settings["memory_max"]})
+        publish_summary(run, document)
+        for step in STEPS[4:]:
+            tick = time.monotonic()
+            record = dict(step=step.name, status="running")
+            document["steps"].append(record)
+            try:
+                # Incomplete tagged runs require inspection, never replacement.
+                for name in (*step.outputs, step.summary_name):
+                    if (run / name).exists() or (run / name).is_symlink():
+                        raise FileExistsError(f"refusing to overwrite {run / name}")
+                command = step_command(step, scene, config_path, method)
+                stdout, stderr = (run / f"run.{step.name}.{kind}.log" for kind in ("stdout", "stderr"))
+                record.update(command=command, stdout=stdout.name, stderr=stderr.name)
+                result, peak = execute(command, wrapper, dict(os.environ, MARIS_DATA=str(tagged)),
+                                       stdout, stderr, run)
+                record.update(returncode=result.returncode, peak_rss_mib=peak)
+                if result.returncode:
+                    raise RuntimeError(first_line(stderr) or first_line(stdout) or
+                                       f"process exited {result.returncode}")
+                summary = read_summary(run / step.summary_name, scene)
+                record.update(status="ok", counts=key_counts(step, summary))
+                document["counts"].update(record["counts"])
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+                record.update(status="failed", error=str(error).splitlines()[0][:1000])
+                document.update(status="failed", failed_step=step.name)
+            record["seconds"] = round(time.monotonic() - tick, 3)
+            document["runtime_seconds"] = round(time.monotonic() - started, 3)
+            publish_summary(run, document)
+            if record["status"] == "failed":
+                return 1
+        document["status"] = "ok"
+        publish_summary(run, document)
+        return 0
+    finally:
+        lock.unlink()
+
+
 def coverage_fraction(footprint, sea_bbox):
     """Intersection / configured box area, in the EPSG:6933 equal-area CRS."""
     from pyproj import Transformer
