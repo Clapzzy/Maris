@@ -1,6 +1,7 @@
-# Isolated trial only: python -m venv .venv-yolo
+# Isolated trial/fine-tune only: python -m venv .venv-yolo
 # .venv-yolo/bin/python -m pip install --no-cache-dir -r requirements-yolo.txt
 # PyPI Linux torch wheels include CUDA dependencies; never install in main .venv.
+# maris.yolo_train imports torch/ultralytics only inside its GPUTrainer adapter.
 torch==2.9.1
 torchvision==0.24.1
 ultralytics==8.4.220

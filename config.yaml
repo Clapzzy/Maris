@@ -246,3 +246,27 @@ ais_logger:
   reconnect_max_seconds: 60
   coverage_grid_degrees: 0.25
   coverage_hours: 24
+
+# Isolated public-data fine-tune; main .venv never installs torch.
+yolo_train:
+  tile_size_px: 640
+  max_source_pixels: 20000000
+  box_rounding_tolerance: 0.00001  # Mirror labels round normalized coordinates to 5 decimals.
+  vv_db_range: [-25, 0]           # Must equal yolo_trial VV rendering for sigma0 sources.
+  batch: 2                      # Conservative YOLOv8s on the 8 GiB RTX 3060 Ti.
+  vram_budget_gib: 7.0           # Torch allocator cap; leave space for CUDA context/display.
+  epochs: 100
+  minutes: 30
+  device: '0'
+  workers: 0
+  seed: 0
+  amp: false                    # Avoid Ultralytics AMP probe downloading another checkpoint.
+  cache: false
+  plots: false
+  optimizer: AdamW
+  lr0: 0.001
+  mosaic: 0.0
+  hsv_h: 0.0                    # Preserve identical grayscale channels.
+  hsv_s: 0.0
+  hsv_v: 0.0
+  deterministic: true

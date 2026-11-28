@@ -1,0 +1,12 @@
+{
+  "description": "Hand-calculated YOLO boxes and grayscale CDF values; source split names follow the downloaded mirror.",
+  "splits": {"train": ["01_1_1_VV", "01_1_1_VH"], "valid": ["11_1_1_VV"], "test": ["15_1_1_VV"]},
+  "image": [[0, 64, 128, 255], [0, 64, 128, 255]],
+  "label": "0 0.5 0.5 0.5 1\n",
+  "tile_labels": ["0 0.75 0.5 0.5 1", "0 0.25 0.5 0.5 1"],
+  "power": [[0.0031622776601683794, 0.01, 0.1, 1.0]],
+  "gray": [[0, 51, 153, 255]],
+  "hist_source": [[0, 0, 100, 100]],
+  "hist_target": [10, 20, 20, 30],
+  "hist_expected": [[20, 20, 30, 30]]
+}
