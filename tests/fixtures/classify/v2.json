@@ -1,0 +1,13 @@
+{
+  "hand_metrics": {"balanced_accuracy": 0.625, "macro_f1": 0.5416666666666666,
+                   "baseline_accuracy": 0.4, "baseline_balanced_accuracy": 0.25,
+                   "baseline_macro_f1": 0.14285714285714285},
+  "augmentation": {"pixels": [[[20, 40, 60], [80, 100, 120]], [[140, 160, 180], [200, 220, 240]]],
+                   "both_flips": [[[200, 220, 240], [140, 160, 180]], [[80, 100, 120], [20, 40, 60]]]},
+  "merge_cases": [
+    {"counts": {"cargo": 60, "tanker": 29, "fishing": 30, "other": 30}, "classes": ["merchant", "fishing", "other"], "mapping": {"cargo": "merchant", "tanker": "merchant", "fishing": "fishing", "other": "other"}},
+    {"counts": {"cargo": 60, "tanker": 30, "fishing": 30, "other": 30}, "classes": ["cargo", "tanker", "fishing", "other"], "mapping": {"cargo": "cargo", "tanker": "tanker", "fishing": "fishing", "other": "other"}},
+    {"counts": {"cargo": 60, "tanker": 29, "fishing": 16, "other": 15}, "classes": ["merchant", "other"], "mapping": {"cargo": "merchant", "tanker": "merchant", "fishing": "other", "other": "other"}},
+    {"counts": {"cargo": 2, "tanker": 2, "fishing": 1, "other": 1}, "classes": ["other"], "mapping": {"cargo": "other", "tanker": "other", "fishing": "other", "other": "other"}}
+  ]
+}

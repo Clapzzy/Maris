@@ -31,7 +31,7 @@ from maris.scene_id import acquisition_in_interval, canonical
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSES = ("cargo", "tanker", "fishing", "passenger", "tug/service", "pleasure",
-           "other", "unknown")
+           "other", "unknown", "merchant")
 OUTPUTS = ("shiptype.geojson", "shiptype.summary.json")
 
 
@@ -138,7 +138,7 @@ def classify(properties, settings, static=None, model=None):
 def with_type_text(text, properties):
     """Append the cached evidence wording once, preserving points and draft text."""
     label = properties.get("type_label")
-    if not label or properties.get("type_source") not in {"ais", "xview3", "size"}:
+    if not label or properties.get("type_source") not in {"ais", "xview3", "size", "classify"}:
         return text
     if isinstance(text, list):
         return text if label in text else [*text, label]
@@ -266,6 +266,8 @@ def shiptype(scene, data_dir, config_path=ROOT / "config.yaml", model_file=None)
     static = read_static(archive, document["features"])
     model_path, models = select_model(data, scene, model_file)
     associated = associate_models(document["features"], models, settings["model_match_distance_m"])
+    from maris.classify import ship_evidence
+    classifier, classifier_gate = ship_evidence(run, scene, config_path)
     result = deepcopy(document)
     result.update(metadata)
     for index, feature in enumerate(result["features"]):
@@ -278,18 +280,31 @@ def shiptype(scene, data_dir, config_path=ROOT / "config.yaml", model_file=None)
             fields = classify(props, settings, static=record, model=evidence["properties"])
             if fields["type_source"] == "xview3":
                 fields.update(type_model_file=str(model_path), type_model_id=feature_id(evidence))
+        cached = classifier.get(feature_id(feature))
+        if (fields["type_source"] == "size" and cached is not None
+                and cached.get("geometry") == feature["geometry"]):
+            evidence = cached["properties"]
+            kind = evidence["type_model"]
+            fields = dict(type_class=kind, type_source="classify",
+                          type_confidence=evidence["type_model_score"],
+                          type_label=f"probably {kind} (SAR classifier)",
+                          type_model_file=str(run / "classify.geojson"),
+                          type_model_id=feature_id(cached))
         props.update(metadata, **fields)
         if "reasons" in props:
             props["reasons"] = with_type_text(props["reasons"], fields)
     features = result["features"]
     inputs = [str(source)] + ([str(archive)] if archive.is_file() else []) + ([str(model_path)] if model_path else [])
+    inputs += [str(run / name) for name in ("classify.geojson", "classify.summary.json") if (run / name).is_file()]
     summary = dict(metadata, step="shiptype", count=len(features),
         counts_by_type=dict(Counter(f["properties"]["type_class"] for f in features)),
         counts_by_source=dict(Counter(f["properties"]["type_source"] for f in features)),
         thresholds=settings, input_files=inputs, output_files=list(OUTPUTS),
         config_file=str(Path(config_path).resolve()), model_file=str(model_path) if model_path else None,
         model_associations=len(associated),
-        confidence_rule="AIS=high (declared, not verified); xView3=head score, else centre score (uncalibrated); size=low",
+        classifier_gate=classifier_gate,
+        classifier_limitations="OpenSARShip Chinese ports; Black Sea domain shift unmeasured",
+        confidence_rule="AIS=high (declared, not verified); xView3=head score, else centre score (uncalibrated); classifier=softmax (uncalibrated); size=low",
         size_rule="ambiguous groups retain type_class=unknown; see type_label",
         ais_static_rule="latest archive snapshot, not historical metadata",
         model_selection_rule="native heads, then first available: detect, tagged xview3, tagged hybrid, sorted trials; --model-file overrides external selection",
