@@ -14,21 +14,21 @@ The live state the command center needs beyond `hk status` and the task files. U
 - `.env` has: AISSTREAM_KEY, LAB_TOKEN, SH_CLIENT_ID, SH_CLIENT_SECRET, CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY, GFW_TOKEN. All five services were checked working on 27 Nov 23:50.
 - Lab (Raya's CDSE account, Large): 4 CPU, 16 GB, no GPU, 132 GB scratch; see docs/lab.md. S3 keys are NOT on the lab (Martin has not decided whether to copy his keys to Raya's server); GRDs download on this PC (46 GB free).
 
-## Running at handover (Sat 11:00)
+## Running at handover (Sat 11:50)
 
-- Command center died 01:15–10:40: OOM. `detect` on the full …0FF7 GRD read whole bands (11 GB RSS); the jobs were in Claude's tmux scope and systemd stopped the whole scope. The AIS logger survived. Until 023 merges, start every job and spawn under `systemd-run --user --scope -p MemoryMax=9G` and run only one full-scene step at a time.
-- Job `ais`: fine, ~125 ships/hour.
-- Job `grd-gold` (scope maris-grd-gold, 9G cap): GRD + calibration of the test scene **S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4** (calibrated; job pipe-a1f4 running). It is mostly inland Bulgaria: sea only in a Burgas Bay corner and at the 28.0 E edge near Varna; 23 AIS ships ±15 min inside the footprint. No Saturday pass covers the western Black Sea. **Demo golden scene candidate: Sun 29 ~04:12 UTC S1D, Varna–Balchik 100%** (S1C 23 Nov 04:12 track + 6 days; predicted, not checked against ESA's plan); expect it on CDSE ~09:00–10:00 Sofia; the pipeline must be one command by then. …2931 was a mistake: inland Romania, no sea; its sigma0 (4.8 GB) can be deleted with the founder’s ok.
-- Codex detached: `implement 023` (hk job scopes), `fix 006` (tiled CFAR, under 3 GB), `fix 003` (SH no-data), `fix 013` (accuracy split major).
-- Context layers built (`maris.context --build`): cables 1, pipelines 2, ports 8, ignore 1, eez 0, zones 0 (placeholders).
-- data/scenes.json is now 28–29 Nov; the 20–27 Nov list is kept as data/scenes.2026-11-27.json.
-- …BA35 (SH fetch) is all no-data (preprocess valid_pixels=0) until 003 is fixed.
+- Merged today: 023 job scopes, 013 accuracy fix, 006 tiled CFAR, 003 SH fix, 005 AOI clip, 025 batch runner (`python -m maris.run`), 027 alerts, 009 EEZ (6 states), 028 demo mode. Context rebuilt (eez 6).
+- First full pipeline run on …A1F4 (pipe-a1f4): works, but CFAR precision is bad (~4 real ships in 24 sampled chips; 144 detections in 139 km² sea). See tasks/006-cfar.inspect.md. YOLO trial ran on GPU (job yolo-trial, .venv-yolo in the 024 worktree): 3/4 AIS ships, but 17/20 detections on land (no sea mask).
+- Codex running: fix 006 (CFAR false alarms), fix 024 (YOLO sea mask + VH), fix 026 (label collect majors), implement 029 (ignore list).
+- Label kit zips: dist/labelkit/<scene>/<short>_aNN.zip. A1F4: 3 areas of 10 km ready (checked a01 visually). 0FF7: job kit-0ff7 cutting 6 areas of 25 km. Team labels in ArcGIS Pro; returned files go to `python -m maris.labelkit collect` (after fix 026).
+- Job `ais` fine. Nophyx cleanup done (72 GB free).
+- Monitor-driven loop: a Monitor wakes the command center when any `last`/`job` line changes.
 
 ## Next, in order
 
-1. When 006 merges: pipeline on the golden scene (preprocess → detect cfar → ais_lookup → match → risk), one step at a time, capped; then /inspect. Same for …0FF7.
-2. Write task files for 011 alerts, 014 YOLO kit, 015 labelling (needs D2), 017 ignore list, 018 batch runner, 020 demo mode; respawn 009 increment 3 (EEZ).
-3. For the founder: SheerSea (11th, Italy) is prior art for SAR+AIS; position on cable/pipeline prioritisation. 12th pitch length and video/repo requirements not verified.
+1. Fix 006 lands → rerun detect→match→risk→alerts on A1F4 via `python -m maris.run --scene … --force detect`; inspect chips again; then app_data --prepare and look at the demo (028).
+2. Fix 024 lands → GPU rerun of YOLO with sea mask on A1F4 and 0FF7.
+3. Tonight: start `python -m maris.run --watch --since 2026-11-29T00:00Z --every 600` as job sunday-batch (needs the founder's ok on the Sunday golden scene).
+4. Founder open: xView3 trial yes/no; system cache cleanup; Sunday scene; D4 push.
 
 ## Scenes
 
