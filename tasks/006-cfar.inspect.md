@@ -30,3 +30,7 @@ Action: fix 006 spawned with this evidence.
 ## YOLO vs CFAR on sea only (11:50, yolo_compare.sea-vv / sea-vh)
 
 CFAR 8 detections = 5 distinct ships (3 large, 2 small) + 3 split-response duplicates (fix 006 spawned). YOLO (MeWan v8n, VV or VH): 3 detections = the 3 large ships, 0 YOLO-only, misses both small ships. AIS ≥1 km offshore: CFAR 4/4, YOLO 3/4. n is tiny; decision waits for labels.
+
+## xView3 (031, r34-10m-v1) vs CFAR on A1F4, 12:55
+
+Both 5 detections, the same 5 ships (crop grid xview3_compare.r34-10m-v1.png: all "both"); xView3 positions on the hull centre, CFAR on the brightest peak. AIS ≥1 km offshore within 150 m: xView3 4/4, CFAR 3/4 (one CFAR peak 188 m from AIS). RTX 3060 Ti, peak RSS 1.8 GB. n is tiny; labels decide.
