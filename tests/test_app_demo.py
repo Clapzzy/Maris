@@ -39,6 +39,7 @@ def demo_run(tmp_path):
     make_radar(folder)
     data.prepare_overlay(tmp_path, SCENE)
     data.prepare_overlay(tmp_path, SCENE, demo=True)
+    data.prepare_demo_chip(tmp_path, SCENE)
     return tmp_path, folder
 
 
@@ -235,8 +236,8 @@ def test_fractional_provenance_across_all_cached_artifacts(demo_run):
     (folder / "app.summary.json").unlink()
     (folder / "app.png").unlink()
     data.prepare_overlay(root, SCENE)
-    (folder / "demo-radar.summary.json").unlink()
-    (folder / "demo-radar.png").unlink()
+    (folder / "demo-radar-focus.summary.json").unlink()
+    (folder / "demo-radar-focus.png").unlink()
     data.prepare_overlay(root, SCENE, demo=True)
     make_land(root)
     data.prepare_demo_basemap(root, SCENE, data.load_settings())
@@ -252,6 +253,10 @@ def test_fractional_provenance_across_all_cached_artifacts(demo_run):
         write_json(path, document)
     rows = [dict(row, acquisition_time=stamp) for row in FIXTURE["ais"]]
     pq.write_table(pa.Table.from_pylist(rows), folder / "ais_at_scene.parquet")
+    # Focus caches now depend on detection/match/AIS inputs as well as the rasters.
+    (folder / "demo-radar-focus.summary.json").unlink()
+    (folder / "demo-radar-focus.png").unlink()
+    data.prepare_overlay(root, SCENE, demo=True)
     for view in (data.load_view(root, SCENE), data.load_demo_view(root, SCENE)):
         assert not view["warnings"]
         assert view["overlay"] and len(view["ais"]) == 2
@@ -311,7 +316,7 @@ def test_entire_headless_demo_offline_read_only_and_no_remote_assets(demo_run, m
     for target, name in ((socket, "create_connection"), (socket, "getaddrinfo"),
                          (socket.socket, "connect"), (socket.socket, "connect_ex"),
                          (rasterio, "open"), (pyogrio.raw, "read"), (landmask, "read_land"),
-                         (data, "prepare_overlay"), (data, "prepare_demo_basemap")):
+                         (data, "prepare_overlay"), (data, "prepare_demo_basemap"), (data, "prepare_demo_chip")):
         monkeypatch.setattr(target, name, forbidden)
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert st.get_option("browser.gatherUsageStats") is False
@@ -372,8 +377,8 @@ def test_demo_radar_masks_excluded_pixels_and_uses_vv_db(demo_run):
     with rasterio.open(folder / "mask.tif", "w", **profile) as mask:
         mask.write(np.array([[1, 0], [0, 1]], dtype="uint8"), 1)
         mask.update_tags(scene_id=SCENE)
-    (folder / "demo-radar.summary.json").unlink()
-    (folder / "demo-radar.png").unlink()
+    (folder / "demo-radar-focus.summary.json").unlink()
+    (folder / "demo-radar-focus.png").unlink()
     original = (folder / "app.png").read_bytes()
     summary = data.prepare_overlay(root, SCENE, demo=True)
     image = Image.open(io.BytesIO(data.load_overlay(root, SCENE, demo=True)["image"]))
@@ -383,7 +388,7 @@ def test_demo_radar_masks_excluded_pixels_and_uses_vv_db(demo_run):
     assert summary["display_source"] == "prep.tif band 1: VV dB"
     assert summary["thresholds"]["vv_db_range"] == [-25, 0]
     assert (folder / "app.png").read_bytes() == original
-    assert data.load_demo_view(root, SCENE)["overlay"]["image"] == (folder / "demo-radar.png").read_bytes()
+    assert data.load_demo_view(root, SCENE)["overlay"]["image"] == (folder / "demo-radar-focus.png").read_bytes()
     (folder / "mask.tif").touch()
     with pytest.raises(ValueError, match="stale"):
         data.load_overlay(root, SCENE, demo=True)
@@ -480,3 +485,133 @@ def test_demo_palette_has_no_blue_or_cyan_accents(demo_run):
     for old_colour in ("#167d9a", "#325cbd", "#17becf", "#386078"):
         assert old_colour not in rendered
     assert view["settings"]["demo"]["palette"]["ink"] in rendered
+
+
+@pytest.mark.parametrize("resolution,expected_long_side", [(25, None), (.01, 12)])
+def test_focus_radar_uses_windowed_near_native_reads(demo_run, monkeypatch, resolution, expected_long_side):
+    import io
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from PIL import Image
+
+    root, folder = demo_run
+    fixture = data.read_json(Path(__file__).parent / "fixtures/app/focus_radar.json")
+    settings = data.load_settings()
+    settings["demo"].update(focus_padding_m=fixture["padding_m"], radar_resolution_m=resolution,
+                             radar_max_px=expected_long_side or 2000)
+    feature = {"type": "Feature", "geometry": {"type": "Point", "coordinates": fixture["ship"]},
+               "properties": {"id": "test"}}
+    for name in ("detect", "match"):
+        write_json(folder / f"{name}.geojson", {"type": "FeatureCollection", "features": [feature]})
+    (folder / "ais_at_scene.parquet").unlink()
+    for name in ("demo-radar-focus.png", "demo-radar-focus.summary.json"):
+        (folder / name).unlink()
+    (folder / "demo-radar.png").write_bytes(b"old cache image")
+    (folder / "demo-radar.summary.json").write_text("{}")
+    size = fixture["size_px"]
+    profile = dict(driver="GTiff", width=size, height=size, count=3, dtype="uint8", crs="EPSG:4326",
+                   transform=from_origin(fixture["west"], fixture["north"], fixture["pixel_degrees"], fixture["pixel_degrees"]))
+    with rasterio.open(folder / "prep.tif", "w", **profile) as target:
+        target.write(np.full((3, size, size), 128, dtype="uint8"))
+    with rasterio.open(folder / "mask.tif", "w", **dict(profile, count=1)) as target:
+        sea = np.ones((size, size), dtype="uint8")
+        sea[:, :100] = 0
+        target.write(sea, 1)
+    # A fresh cache must preserve the old scene-wide demo artifacts.
+    old = {name: (folder / name).read_bytes() for name in ("demo-radar.png", "demo-radar.summary.json")
+           if (folder / name).exists()}
+    calls = []
+    original_open = rasterio.open
+
+    class Reader:
+        def __init__(self, source):
+            self.source = source
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.source.close()
+        def __getattr__(self, name):
+            if name not in ("read", "dataset_mask"):
+                return getattr(self.source, name)
+            def read(*args, **kwargs):
+                window = kwargs.get("window")
+                assert window is not None, "demo reads must use the focus window"
+                assert window.width < size / 2 and window.height < size / 2
+                calls.append(window)
+                return getattr(self.source, name)(*args, **kwargs)
+            return read
+
+    monkeypatch.setattr(rasterio, "open", lambda *a, **k: Reader(original_open(*a, **k)))
+    summary = data.prepare_overlay(root, SCENE, settings, demo=True)
+    assert calls
+    assert summary["image"] == "demo-radar-focus.png"
+    if expected_long_side:
+        assert max(summary["width"], summary["height"]) == expected_long_side
+    else:
+        assert 7 <= summary["width"] <= 10 and 7 <= summary["height"] <= 10
+    (south, west), (north, east) = summary["bounds"]
+    assert .0017 < north - south < .0022
+    assert .0024 < east - west < .0029
+    image = np.asarray(Image.open(io.BytesIO(data.load_overlay(root, SCENE, settings, demo=True)["image"])))
+    assert np.all(image[:, :, :3] == 128)
+    assert set(np.unique(image[:, :, 3])) == {0, 255}
+    assert all((folder / name).read_bytes() == content for name, content in old.items())
+    assert data.prepare_overlay(root, SCENE, settings, demo=True) == summary
+    settings["demo"]["focus_padding_m"] += 1
+    with pytest.raises(ValueError, match="stale"):
+        data.load_overlay(root, SCENE, settings, demo=True)
+
+
+def test_prepared_review_chip_is_320px_nearest_vv_grayscale(demo_run):
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image, PngImagePlugin
+    import app
+
+    root, folder = demo_run
+    write_json(folder / "alerts/alerts.json", [])
+    # Native detection chips store VV dB, VH dB, VV-VH as RGB. Only R is VV.
+    native = np.zeros((64, 64, 3), dtype="uint8")
+    native[:, :, 0] = 51
+    native[32, 32] = [204, 80, 255]
+    native[:, :, 2] = 255
+    tags = PngImagePlugin.PngInfo()
+    tags.add_text("pixel_size_m", "10")
+    tags.add_text("method", "cfar")
+    chip = folder / "chips/ship-000001.png"
+    Image.fromarray(native).save(chip, pnginfo=tags)
+    before = chip.read_bytes()
+    settings = data.load_settings()
+    summary = data.prepare_demo_chip(root, SCENE, settings)
+    assert summary["width"] == summary["height"] == 320
+    assert summary["resampling"] == "nearest"
+    alert = data.load_demo_view(root, SCENE)["steps"][4]["alert"]
+    markup = app.radar_chip_html(alert)
+    encoded = re.search(r'src="data:image/png;base64,([^"]+)"', markup)[1]
+    image = np.asarray(Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGB"))
+    assert image.shape == (320, 320, 3)
+    assert np.all(image[:, :, 0] == image[:, :, 1]) and np.all(image[:, :, 1] == image[:, :, 2])
+    assert np.all(image[160:165, 160:165] == 204)  # One native pixel becomes a 5x5 block.
+    assert np.all(image[:160] == 51)
+    assert "width:31.25%" in markup and "200 m" in markup  # 100 displayed px = 200m.
+    assert chip.read_bytes() == before
+    assert data.prepare_demo_chip(root, SCENE, settings) == summary
+    # A changed source cannot silently display the old prepared chip.
+    Image.new("RGB", (64, 64), "black").save(chip, pnginfo=tags)
+    changed = data.load_demo_view(root, SCENE)["steps"][4]["alert"]
+    assert changed.get("display_chip") is None
+
+
+def test_alert_embedded_bar_also_has_matching_external_scale():
+    import io
+    from PIL import Image, PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    info.add_text("chip", json.dumps({"scale_bar_m": 200, "chip_size_m": 1000,
+                                    "scale_bar_pixels": [50, 450, 150, 450]}))
+    content = io.BytesIO()
+    Image.new("RGB", (500, 500), "gray").save(content, format="PNG", pnginfo=info)
+    assert data.chip_display_metadata(content.getvalue(), 200) == {
+        "scale_bar_m": 200, "scale_fraction": .2, "embedded_scale": False}

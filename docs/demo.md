@@ -33,10 +33,14 @@ streamlit run app.py
 
 Preparation reads only local files. It downsamples `prep.tif` into `app.png` and
 `app.summary.json` for the regular replay. For the guided demo it also prepares
-`demo-radar.png` and `demo-radar.summary.json`: band 1 of `prep.tif` is the fixed
-VV dB grayscale (`preprocess.vv_db_range`); `mask.tif=0` and nodata pixels are
-transparent. The RGB cache stays intact. Run preparation once after this update,
-even for an already-prepared scene. It converts cached `context/land.gpkg`, when present, into
+`demo-radar-focus.png` and `demo-radar-focus.summary.json`. These read only the
+zoomed detection/observable-AIS window from `prep.tif` and `mask.tif`, targeting
+`demo.radar_resolution_m` (25 m per pixel) with a `demo.radar_max_px` (2000 px)
+long-side cap. The cap can make large views coarser; source pixels are never
+upscaled. Band 1 is the fixed VV dB grayscale (`preprocess.vv_db_range`);
+`mask.tif=0` and nodata pixels are transparent. The RGB and old scene-wide demo
+caches stay intact. Run preparation once after this update, even for an
+already-prepared scene. It converts cached `context/land.gpkg`, when present, into
 `demo-land.geojson` and `demo.summary.json` under `runs/$SCENE_ID/`. Land is clipped
 to the configured AOI and simplified only for display, with attribution retained
 from `context/landmask.summary.json`. Existing valid caches are reused; conflicting
@@ -53,9 +57,14 @@ other cached chip names also work. A missing/empty draft collection falls back t
 the highest-points risk ship, breaking ties by nearest infrastructure distance.
 The fallback shows that ship's reasons and chip, explicitly labelled as a
 fallback. Both review-card paths show position and acquisition time. Chips render
-at 320 px with nearest-neighbour upscaling; the 200 m scale comes from the cached
-PNG's native `pixel_size_m`, or the bar embedded by the alerts pipeline. If scale
-metadata is absent, the card says so rather than inventing a scale. Missing files
+at 320 px or more: preparation writes a separate `demo-chip-<hash>.png` and its
+summary with an intrinsic width of at least `demo.chip_display_px` (320 px),
+using nearest-neighbour upscaling. Detection chips use their red channel (the
+same fixed VV dB grayscale as the overlay), rather than the three-band colour
+composite. Original chips stay intact. A 200 m bar under the image uses the
+original PNG's native `pixel_size_m`, or the alerts pipeline's recorded scale-bar
+pixel span. Its fraction of the displayed width stays unchanged by upscaling.
+If scale metadata is absent, the card says so rather than inventing a scale. Missing files
 or summaries stay visibly unavailable.
 Preserve file modification times when copying the prepared data (for example,
 with `cp -a`), because the caches check source file size and modification time.

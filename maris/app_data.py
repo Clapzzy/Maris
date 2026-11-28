@@ -227,16 +227,20 @@ def overlay_signature(source, max_pixels):
 
 
 def demo_overlay_signature(run, settings):
-    limit = settings["preprocess"]["quicklook_max_px"]
+    limit = settings["demo"]["radar_max_px"]
     return {"prep": overlay_signature(run / "prep.tif", limit),
             "mask": overlay_signature(run / "mask.tif", limit),
+            "focus_inputs": {name: overlay_signature(run / name, limit) if (run / name).is_file() else None
+                             for name in ("detect.geojson", "match.geojson", "ais_at_scene.parquet")},
+            "padding_m": settings["demo"]["focus_padding_m"],
+            "resolution_m": settings["demo"]["radar_resolution_m"],
             "vv_db_range": settings["preprocess"]["vv_db_range"]}
 
 
 def load_overlay(data_dir, scene, settings=None, *, demo=False):
     settings = settings or load_settings()
     run = run_path(data_dir, scene)
-    manifest = run / ("demo-radar.summary.json" if demo else "app.summary.json")
+    manifest = run / ("demo-radar-focus.summary.json" if demo else "app.summary.json")
     if not manifest.is_file():
         return None
     document = read_json(manifest)
@@ -262,8 +266,8 @@ def prepare_overlay(data_dir, scene, settings=None, *, demo=False):
 
     settings = settings or load_settings()
     run = run_path(data_dir, scene)
-    image_name = "demo-radar.png" if demo else "app.png"
-    summary_name = "demo-radar.summary.json" if demo else "app.summary.json"
+    image_name = "demo-radar-focus.png" if demo else "app.png"
+    summary_name = "demo-radar-focus.summary.json" if demo else "app.summary.json"
     if (run / summary_name).is_file():
         load_overlay(data_dir, scene, settings, demo=demo)
         return read_json(run / summary_name)
@@ -271,9 +275,9 @@ def prepare_overlay(data_dir, scene, settings=None, *, demo=False):
         if (run / name).exists():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     source = run / "prep.tif"
-    limit = settings["preprocess"]["quicklook_max_px"]
+    limit = settings["demo"]["radar_max_px"] if demo else settings["preprocess"]["quicklook_max_px"]
     if type(limit) is not int or limit < 1:
-        raise ValueError("preprocess.quicklook_max_px must be positive")
+        raise ValueError("radar display pixel limit must be positive")
     started = time.perf_counter()
     signature = demo_overlay_signature(run, settings) if demo else overlay_signature(source, limit)
     with rasterio.open(source) as raster:
@@ -282,22 +286,53 @@ def prepare_overlay(data_dir, scene, settings=None, *, demo=False):
             raise ValueError("prep.tif must be three uint8 bands in EPSG:4326")
         if raster.transform.b or raster.transform.d or raster.transform.a <= 0 or raster.transform.e >= 0:
             raise ValueError("prep.tif must be north-up")
-        scale = min(1, limit / max(raster.width, raster.height))
-        width, height = max(1, round(raster.width * scale)), max(1, round(raster.height * scale))
-        rgb = raster.read(out_shape=(3, height, width), resampling=Resampling.nearest).transpose(1, 2, 0)
-        alpha = raster.dataset_mask(out_shape=(height, width), resampling=Resampling.nearest)
+        window = None
+        if demo:
+            from pyproj import Geod
+            from rasterio.windows import Window, from_bounds, bounds as window_bounds
+            detections, ais = demo_positions(data_dir, scene)
+            fallback = [[raster.bounds.bottom, raster.bounds.left], [raster.bounds.top, raster.bounds.right]]
+            (south, west), (north, east) = demo_focus_bounds(
+                detections, ais, fallback, settings["demo"]["focus_padding_m"])
+            # Snap outward to source pixels, then clip to the available radar grid.
+            import math
+            crop = from_bounds(west, south, east, north, raster.transform)
+            left, top = max(0, math.floor(crop.col_off)), max(0, math.floor(crop.row_off))
+            right = min(raster.width, math.ceil(crop.col_off + crop.width))
+            bottom = min(raster.height, math.ceil(crop.row_off + crop.height))
+            if right <= left or bottom <= top:
+                raise ValueError("demo focus bounds do not intersect cached radar")
+            window = Window(left, top, right - left, bottom - top)
+            west, south, east, north = window_bounds(window, raster.transform)
+            resolution = settings["demo"]["radar_resolution_m"]
+            if resolution <= 0:
+                raise ValueError("demo.radar_resolution_m must be positive")
+            geod = Geod(ellps="WGS84")
+            metres_wide = geod.inv(west, (south + north) / 2, east, (south + north) / 2)[2]
+            metres_high = geod.inv(west, south, west, north)[2]
+            width = min(window.width, max(1, math.ceil(metres_wide / resolution)))
+            height = min(window.height, max(1, math.ceil(metres_high / resolution)))
+            # Never upsample the radar; the display cap may require coarser sampling.
+            scale = min(1, limit / max(width, height))
+            width, height = max(1, round(width * scale)), max(1, round(height * scale))
+            gray = raster.read(1, window=window, out_shape=(height, width), resampling=Resampling.nearest)
+            rgb = np.repeat(gray[:, :, None], 3, axis=2)
+            bounds = [[south, west], [north, east]]
+        else:
+            scale = min(1, limit / max(raster.width, raster.height))
+            width, height = max(1, round(raster.width * scale)), max(1, round(raster.height * scale))
+            rgb = raster.read(out_shape=(3, height, width), resampling=Resampling.nearest).transpose(1, 2, 0)
+            bounds = [[raster.bounds.bottom, raster.bounds.left], [raster.bounds.top, raster.bounds.right]]
+        alpha = raster.dataset_mask(window=window, out_shape=(height, width), resampling=Resampling.nearest)
         if demo:
             with rasterio.open(run / "mask.tif") as mask:
                 check_provenance(mask.tags(), scene, run / "mask.tif")
                 if (mask.crs, mask.transform, mask.width, mask.height, mask.count) != (
                         raster.crs, raster.transform, raster.width, raster.height, 1):
                     raise ValueError("mask.tif must share the prep.tif grid")
-                keep = mask.read(1, out_shape=(height, width), resampling=Resampling.nearest) == 1
+                keep = mask.read(1, window=window, out_shape=(height, width), resampling=Resampling.nearest) == 1
             alpha = np.where(keep & (alpha > 0), 255, 0).astype("uint8")
-            # Preprocess band 1 already encodes the configured fixed VV dB range.
-            rgb = np.repeat(rgb[:, :, :1], 3, axis=2)
         rgba = np.dstack((rgb, alpha))
-        bounds = [[raster.bounds.bottom, raster.bounds.left], [raster.bounds.top, raster.bounds.right]]
     document = {"scene_id": scene, "acquisition_time": scene_time(scene).isoformat(),
                 "step": "demo-radar" if demo else "app", "image": image_name, "bounds": bounds,
                 "signature": signature, "width": width, "height": height,
@@ -305,6 +340,10 @@ def prepare_overlay(data_dir, scene, settings=None, *, demo=False):
     if demo:
         document["display_source"] = "prep.tif band 1: VV dB"
         document["input_files"].append(str(run / "mask.tif"))
+        document["input_files"].extend(str(run / name) for name, info in signature["focus_inputs"].items() if info)
+        document["thresholds"]["radar_resolution_m"] = settings["demo"]["radar_resolution_m"]
+        document["source_window"] = dict(col_off=window.col_off, row_off=window.row_off,
+                                         width=window.width, height=window.height)
         document["thresholds"]["vv_db_range"] = settings["preprocess"]["vv_db_range"]
         document["mask_rule"] = "mask.tif=1 and valid prep pixels; excluded pixels transparent"
     with tempfile.TemporaryDirectory(prefix=".app-", dir=run) as temporary:
@@ -337,7 +376,8 @@ def main(argv=None):
         settings = load_settings(args.config)
         summary = dict(prepare_overlay(root, args.scene, settings),
                        radar=prepare_overlay(root, args.scene, settings, demo=True),
-                       basemap=prepare_demo_basemap(root, args.scene, settings))
+                       basemap=prepare_demo_basemap(root, args.scene, settings),
+                       chip=prepare_demo_chip(root, args.scene, settings))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"app preparation: {error}\n")
     print(json.dumps(summary))
@@ -518,6 +558,18 @@ def demo_footprint(data_dir, scene, view):
     return None
 
 
+def demo_positions(data_dir, scene):
+    """Use the same detection and observable AIS evidence for preparation and replay."""
+    run = run_path(data_dir, scene)
+    empty = {"type": "FeatureCollection", "features": []}
+    collections = {name: load_collection(run / f"{name}.geojson", scene)
+                   if (run / f"{name}.geojson").is_file() else empty for name in ("detect", "match")}
+    ais = load_ais(data_dir, scene, collections["match"], (run / "match.geojson").is_file())
+    excluded = {str(f["properties"].get("mmsi")) for f in collections["match"]["features"]
+                if f["properties"].get("category") == "not_observable"}
+    return collections["detect"]["features"], [row for row in ais if str(row.get("mmsi")) not in excluded]
+
+
 def demo_focus_bounds(detections, ais, fallback, padding_m):
     """One stable view for radar, AIS and risk; excluded AIS never expands it."""
     from pyproj import Geod
@@ -545,6 +597,11 @@ def chip_display_metadata(content, scale_bar_m):
     with Image.open(io.BytesIO(content)) as image:
         details = json.loads(image.info.get("chip", "{}"))
         if details.get("scale_bar_m") == scale_bar_m:
+            bar = details.get("scale_bar_pixels")
+            fraction = (bar[2] - bar[0]) / image.width if bar else (
+                scale_bar_m / details["chip_size_m"] if details.get("chip_size_m") else None)
+            if fraction and 0 < fraction < 1:
+                return {"scale_bar_m": scale_bar_m, "scale_fraction": fraction, "embedded_scale": False}
             return {"scale_bar_m": scale_bar_m, "scale_fraction": None, "embedded_scale": True}
         pixel_size = float(image.info.get("pixel_size_m", 0))
         fraction = scale_bar_m / (image.width * pixel_size) if pixel_size > 0 else None
@@ -589,6 +646,7 @@ def demo_alert(data_dir, scene, settings=None):
                     "text": draft.read_text() if draft else record.get("text", record.get("draft", record.get("reasons", "Draft text unavailable"))),
                     "text_source": "alerts/alert_1.md" if draft else "alerts/alerts.json",
                     "chip": chip.read_bytes() if chip else None,
+                    "chip_file": str(chip.relative_to(run)) if chip else None,
                     "chip_source": str(chip.relative_to(run)) if chip else None}
             return alert_evidence(scene, alert, record, settings)
     path = safe_asset(run, "risk.geojson")
@@ -605,8 +663,85 @@ def demo_alert(data_dir, scene, settings=None):
     detail = ship_details(data_dir, scene, feature)
     alert = {"id": detail["id"], "fallback": True, "source": "risk.geojson",
             "text": detail["reasons"], "text_source": "risk.geojson", "chip": detail["chip"],
+            "chip_file": (feature.get("properties") or {}).get("chip_path", f"chips/{detail['id']}.png"),
             "chip_source": "risk.geojson · chip_path" if detail["chip"] else None}
     return alert_evidence(scene, alert, feature, settings)
+
+
+def demo_chip_cache(run, alert, settings):
+    """Content-addressed display assets preserve all original radar evidence."""
+    import hashlib
+
+    width = settings["demo"]["chip_display_px"]
+    if type(width) is not int or width < 320:
+        raise ValueError("demo.chip_display_px must be at least 320")
+    signature = {"source_sha256": hashlib.sha256(alert["chip"]).hexdigest(),
+                 "display_px": width, "rendering": "red-channel-grayscale-nearest-v1"}
+    key = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:24]
+    return run / f"demo-chip-{key}.png", run / f"demo-chip-{key}.summary.json", signature
+
+
+def load_demo_chip(data_dir, scene, alert, settings):
+    if not alert or not alert["chip"]:
+        return None
+    image, manifest, signature = demo_chip_cache(run_path(data_dir, scene), alert, settings)
+    if not manifest.is_file():
+        return None
+    document = read_json(manifest)
+    check_provenance(document, scene, manifest)
+    if document["signature"] != signature or not image.is_file():
+        raise ValueError("Demo review chip cache is stale or missing")
+    return image.read_bytes()
+
+
+def prepare_demo_chip(data_dir, scene, settings=None):
+    """Prepare a real >=320px grayscale PNG, independent of browser image CSS."""
+    import io
+    import tempfile
+    import time
+    from PIL import Image, PngImagePlugin
+
+    started = time.perf_counter()
+    settings = settings or load_settings()
+    alert = demo_alert(data_dir, scene, settings)
+    if not alert or not alert["chip"]:
+        return None
+    run = run_path(data_dir, scene)
+    image, manifest, signature = demo_chip_cache(run, alert, settings)
+    if manifest.is_file():
+        load_demo_chip(data_dir, scene, alert, settings)
+        return read_json(manifest)
+    if image.exists():
+        raise FileExistsError(f"refusing to overwrite {image}")
+    with Image.open(io.BytesIO(alert["chip"])) as source:
+        check_provenance(source.info, scene, alert["chip_file"])
+        # CFAR PNG R is the fixed-range VV dB band, not RGB luminance.
+        # Alert PNGs are already VV grayscale with drawn evidence annotations.
+        gray = source.convert("RGB").getchannel("R")
+        width = max(source.width, signature["display_px"])
+        height = round(source.height * width / source.width)
+        display = gray.resize((width, height), resample=Image.Resampling.NEAREST)
+    document = {"scene_id": scene, "acquisition_time": scene_time(scene).isoformat(),
+                "step": "demo-chip", "image": image.name, "signature": signature,
+                "width": width, "height": height, "resampling": "nearest",
+                "display_source": "cached chip red channel: VV dB grayscale",
+                "input_files": [alert["chip_file"]],
+                "thresholds": {"chip_display_px": signature["display_px"]}}
+    with tempfile.TemporaryDirectory(prefix=".app-chip-", dir=run) as temporary:
+        stage = Path(temporary)
+        tags = PngImagePlugin.PngInfo()
+        for key in ("scene_id", "acquisition_time"):
+            tags.add_text(key, document[key])
+        display.save(stage / image.name, pnginfo=tags)
+        document["runtime_seconds"] = round(time.perf_counter() - started, 4)
+        (stage / manifest.name).write_text(json.dumps(document, indent=2) + "\n")
+        os.link(stage / image.name, image)
+        try:
+            os.link(stage / manifest.name, manifest)
+        except OSError:
+            image.unlink()
+            raise
+    return document
 
 
 def load_demo_view(data_dir, scene, settings=None):
@@ -657,6 +792,10 @@ def load_demo_view(data_dir, scene, settings=None):
     view["scene_label"] = f"{platform}, {local.strftime('%d %b %H:%M')} Sofia, Copernicus" if view["timezone"] == "Europe/Sofia" else f"{platform}, {view['local']}, Copernicus"
     view["metadata_source"] = metadata_source
     alert = demo_alert(data_dir, scene, view["settings"])
+    if alert and alert["chip"]:
+        alert["display_chip"] = load_demo_chip(data_dir, scene, alert, view["settings"])
+        if alert["display_chip"] is None:
+            view["warnings"].append("Review chip display cache unavailable; run maris.app_data --prepare before the pitch")
     metrics = {
         "scene": [],
         "detections": demo_metrics(summaries.get("detect", {}), "detect.summary.json", "count"),

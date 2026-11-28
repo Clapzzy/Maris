@@ -1,0 +1,9 @@
+{
+  "west": 28.0,
+  "north": 44.0,
+  "pixel_degrees": 0.0001,
+  "size_px": 200,
+  "ship": [28.01, 43.99],
+  "padding_m": 100,
+  "note": "At 44N, 100m padding yields a ~26x20 native-pixel crop (~200m each side); 25m display sampling yields ~8x9 pixels. Hand geodesic approximation: 80km/degree longitude, 111km/degree latitude."
+}

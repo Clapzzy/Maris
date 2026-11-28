@@ -163,7 +163,7 @@ def radar_chip_html(alert, width=320):
               f'width="{width}" height="{width}" '
               f'style="display:block;width:{width}px!important;height:{width}px!important;'
               'image-rendering:crisp-edges;image-rendering:pixelated" '
-              f'src="{image_uri(alert["chip"])}">')
+              f'src="{image_uri(alert.get("display_chip") or alert["chip"])}">')
     scale = alert["chip_display"]
     if scale and not scale["embedded_scale"]:
         markup += (f'<div style="width:{scale["scale_fraction"] * 100:g}%;border-bottom:3px solid;'

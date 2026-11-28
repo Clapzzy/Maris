@@ -2,7 +2,7 @@
 
 **Title.** Demo mode: the app tells the pitch story in five clicks, offline, on cached results
 **Size.** M
-**Status.** merged 70422358
+**Status.** merged 4f33e4a6
 **Area.** app.py, maris/app_data.py, tests/test_app*.py, docs/demo.md
 **Secrets.** none
 
@@ -26,12 +26,23 @@ Build-plan task 020. The pitch (Sun 29 Nov 15:05, ~3 minutes) shows one complete
 
 ## Approach
 
-1. Presentation increment 1: regression fixtures for transparent sea-mask VV grayscale and a shared detections/observable-AIS view with 5 km padding; add a separate demo radar cache, preserving existing data; `make check`.
-2. Presentation increment 2: regress step-five risk-count provenance and rounding of lengths/distances; shorten metric labels and cap rows at three metrics; `make check`.
-3. Presentation increment 3: regress chip size/nearest scaling, 200 m scale, position/time and neutral map colours; apply editorial demo styling, document preparation and verify real cached A1F4 headlessly; `make check`.
-Finding of record: user’s 28 Nov 12:45 presentation inspection (newer than the 12:27 inspect file, whose two findings were already fixed). No review file exists.
+1. Increment 1: regress windowed, sea-only radar preparation over the shared focus bounds at 25 m/pixel, capped at 2000 px; use a new cache to preserve existing artifacts; `make check`.
+2. Increment 2: regress physically upscaled grayscale dB review chips and a matching 200 m bar; prepare display-only chip caches, document commands, verify real A1F4 offline; `make check`.
+3. Reserve the third increment for a further blocker only if verification reveals one.
+Finding of record: user’s 28 Nov 13:10 re-inspection (newest); the 12:27 inspection findings were already fixed. No review file exists.
 
 ## Receipts
+
+- Re-inspection increment 2 `make check` — exit 0; 1065 passed (80.52 s). Scratch `/home/jorobg/Coding/Maris/.hk/scratch/028-demo-mode/reinspect-2-check.log`.
+- Re-inspection final `git diff --check` — exit 0; total fixtures 136,045 bytes (below 1 MB). Two increments completed; no questions.
+
+- Re-inspection increment 2 red: prepared-chip pixels and external alert scale regressions — exit 1, 2 failed. After fix, combined app tests — exit 0, 53 passed. Scratch `reinspect-2-{red,targeted}.log`.
+- Real A1F4 preparation — exit 0; added a content-addressed 320×320 grayscale chip and its summary without changing source chips. Scratch `reinspect-real-prepare-2.log`.
+- Real A1F4 five-step replay — exit 0 with network, raster reads and preparation blocked; run file sizes/mtimes unchanged. Overlay 666×575 with transparent excluded pixels; chip is exactly the native VV channel enlarged 5× nearest, and the 200 m bar spans 100 display pixels. Scratch `reinspect-real-replay.log`; repeat via `PYTHONPATH=. python /home/jorobg/Coding/Maris/.hk/scratch/028-demo-mode/verify_reinspection.py`.
+
+- Re-inspection increment 1 red: focus-window regression — exit 1, 2 failed; scratch `reinspect-1-red.log`.
+- Re-inspection increment 1 `make check` — exit 0; 1063 passed (79.01 s). Scratch `reinspect-1-check.log`.
+- Real A1F4 preparation — exit 0: new 666×575 focus overlay from a 1640×1439 source window, ~25 m/pixel; existing scene-wide caches preserved. Scratch `reinspect-real-prepare-1.log`.
 
 - Presentation final `git diff --check` — exit 0; fixtures total 131,262 bytes (below 1 MB). Three increments used.
 
@@ -62,6 +73,12 @@ Finding of record: user’s 28 Nov 12:45 presentation inspection (newer than the
 
 ## Deviations
 
+- FIXED — 13:10 (2), tiny purple chip: `--prepare` now creates a separate content-addressed grayscale VV dB PNG with intrinsic width at least 320 px using nearest-neighbour scaling. The guided card reads this cache, retaining original evidence. The external 200 m bar uses original pixel spacing or the recorded alert bar span; regression tests inspect the encoded pixels, 5× replication, bar fraction, cache reuse and changed-source rejection. Missing preparation is explicitly warned.
+- Mechanical edit outside the named area: `config.yaml` additionally gains `demo.chip_display_px`; no dependencies added. Both re-inspection fixes use only new derived display artifacts in shared data. No existing source/cache artifacts overwritten, servers started/stopped, commits or pushes.
+
+- FIXED — 13:10 (1), blocky radar: a new `demo-radar-focus` cache reads only the detection/observable-AIS focus window, sea-only, at configured 25 m sampling with a 2000 px cap. Tests assert windowed reads, grayscale/alpha, output size, bounds, reuse, stale settings and preservation of old caches.
+- Mechanical edit outside the named area: `config.yaml` adds only `demo.radar_resolution_m` and `demo.radar_max_px`; tiny focus fixture added under `tests/fixtures/app/`.
+
 - FIXED — 12:45 (1), opaque rectangle: separate demo overlay uses the precomputed VV dB channel from `prep.tif` with alpha from `mask.tif` and raster validity. Cache signature includes both rasters and display range; RGB replay cache stays intact. Tiny fixture verifies grayscale, transparency, stale-mask rejection and no overwrite.
 - FIXED — 12:45 (2), whole-scene zoom: steps 2–4 share detection plus observable-AIS bounds with configured 5 km padding. `not_observable` AIS is excluded using matching output; empty evidence falls back to radar extent/AOI. Hand-calculated fixture checks bounds and all three maps.
 - FIXED — 12:45 (3), contradictory review counts: step 5 uses exactly the step-4 risk-summary counts, including empty-alert fallback. Regression covers populated and empty alert lists with conflicting alert totals.
@@ -84,10 +101,10 @@ None.
 
 ## Next
 
-Command center: refresh/relaunch the existing `demo-app` job from this checkout and capture all five steps (four Next clicks), including checking the 320 px chip and metric rows at the pitch laptop's viewport. This session did not start, stop or change any server. The real A1F4 demo overlay is already prepared; launch command:
+Command center: refresh/relaunch the existing `demo-app` job from this checkout, then capture steps 2–5 at the pitch laptop viewport. Confirm visible radar ships at the focused zoom and a 320 px grayscale chip with the 200 m bar immediately under it. Both new A1F4 display caches are already prepared; this session did not start, stop or change a server. Exact launch command:
 
 ```bash
 MARIS_DATA=/home/jorobg/Coding/Maris/data streamlit run app.py --server.port 8599 -- --demo --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4
 ```
 
-For a replacement scene, prepare it before launch using the exact commands in `docs/demo.md`. Existing cached scenes also need preparation once to add the separate masked demo overlay. Rehearse offline; all seven findings are implemented and covered, with the final visual screenshot check assigned to command center.
+For another cached scene, prepare it first with the exact commands in `docs/demo.md`. The browser screenshot confirmation stays with command center under the no-server session rule. Two of the three permitted re-inspection increments used; no further implementation work remains.

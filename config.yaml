@@ -191,6 +191,9 @@ scenes:
   display_timezone: Europe/Sofia
 
 demo:
+  chip_display_px: 320    # Minimum intrinsic PNG width; nearest-neighbour scaling.
+  radar_resolution_m: 25  # Focus overlay sampling; source pixels are never upscaled.
+  radar_max_px: 2000      # Bound the prepared focus image on its long side.
   focus_padding_m: 5000  # Shared detection / observable AIS view.
   palette:
     ink: '#302d28'
