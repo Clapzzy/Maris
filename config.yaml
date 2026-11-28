@@ -53,6 +53,27 @@ context:
   map_width_inches: 12
   map_height_inches: 6
   map_dpi: 100
+  routes_wfs_url: https://ows.emodnet-humanactivities.eu/wfs
+  routes_wfs_layers:
+    cables: [emodnet:shomcables, emodnet:sigcables]
+    pipelines: [emodnet:pipelines]
+  routes_overpass_url:  # Try each endpoint once, in order, on transport/HTTP failure.
+    - https://overpass-api.de/api/interpreter
+    - https://maps.mail.ru/osm/tools/overpass/api/interpreter
+  routes_simplify_m: 50
+  routes_dedup_m: 100
+  routes_max_features: 10000
+  routes_max_bytes: 1999999  # Combined prepared cable/pipeline bundles, <2 MB.
+  routes_timeout_seconds: 45
+  routes_max_response_bytes: 20000000
+  routes_expected_names:
+    cables: [KAFOS, Caucasus Cable System, Georgia-Russia]
+    pipelines: [TurkStream, Blue Stream]
+  routes_aliases:
+    Caucasus Cable System: [Balchik–Poti, Caucasus Cable, Кавказский кабель]
+    Georgia-Russia: [Georgia Russia, Russia Georgia, Georgia-Russia cable]
+    TurkStream: [Turkish Stream, Turk Stream, TürkAkım, Турецкий поток]
+    Blue Stream: [BlueStream, Голубой поток, Mavi Akım]
   eez_wfs_url: https://geo.vliz.be/geoserver/MarineRegions/wfs
   eez_wfs_layer: MarineRegions:eez
   eez_countries: [BGR, ROU, UKR, RUS, GEO, TUR]
@@ -184,12 +205,14 @@ shiptype:
 risk:
   points:
     dark: 3
+    no_ais_coverage: 0
     zone_dark: 1
     suspected_spoofing: 3
     infrastructure_near: 3
     infrastructure_outer: 1
     slow_near_cable: 2
     ais_gap: 2
+    loiter_near_infrastructure: 2
     offshore_neighbour: 2
     long_ship: 1
   thresholds:
@@ -262,6 +285,7 @@ demo:
     high: '#a34d2c'
     matched: '#302d28'
     dark: '#a34d2c'
+    no_ais_coverage: '#827c72'
     suspected_spoofing: '#a34d2c'
     unmatched_radar: '#827c72'
     ais_only: '#a8a196'
@@ -310,6 +334,8 @@ labelkit:
   overview_factors: [2, 4, 8, 16]
 
 match:
+  min_coverage_reports: 20
+  coverage_radius_m: 20000
   max_distance_m: 2000
   port_radius_m: 1000
   small_length_m: 25
@@ -322,6 +348,7 @@ match:
   colours:
     matched: '#2ca02c'
     dark: '#d62728'
+    no_ais_coverage: '#808080'
     ais_only_small: '#17becf'
     suspected_spoofing: '#9467bd'
     ais_only: '#ff7f0e'
@@ -454,3 +481,12 @@ classify:
   source_url: https://opensar.sjtu.edu.cn/openSAR/OpenSARShip_1.zip
   source_bytes: 915975292
   download_timeout_seconds: 120
+
+# Local received AIS only; a missing interval is not proof of deliberate silence.
+aisgaps:
+  min_gap_hours: 2
+  offshore_distance_m: 5000
+  min_loiter_hours: 2
+  loiter_speed_knots: 2
+  loiter_distance_m: 10000
+  max_loiter_report_gap_minutes: 30

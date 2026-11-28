@@ -94,7 +94,8 @@ def test_xview3_artifacts_flow_through_match_risk_alerts_app(tmp_path, monkeypat
     config.write_text(yaml.safe_dump(values))
     matched = match.match_scene(scene, tmp_path, config)
     assert matched['counts_by_category']['matched'] == 1
-    assert matched['counts_by_category']['dark'] == 1
+    assert matched['counts_by_category']['dark'] == 0
+    assert matched['counts_by_category']['no_ais_coverage'] == 1
     risk.risk(scene, tmp_path, config)
     alerts.alerts(scene, tmp_path, 'LOW', config)
     view = app_data.load_scene(tmp_path, scene)

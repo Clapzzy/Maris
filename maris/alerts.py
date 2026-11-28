@@ -25,7 +25,7 @@ from maris.risk import ais_properties, number, read_collection, utc_time, valida
 
 GEOD = Geod(ellps="WGS84")
 LEVELS = ("low", "medium", "high")
-CATEGORIES = {"dark": "Dark vessel", "suspected_spoofing": "Suspected spoofing",
+CATEGORIES = {"no_ais_coverage": "Unverified (no AIS coverage)", "dark": "Dark vessel", "suspected_spoofing": "Suspected spoofing",
               "matched": "Matched vessel", "ais_only_small": "AIS-only small vessel",
               "ais_only": "AIS-only vessel", "port": "Vessel near port",
               "unmatched_radar": "Unmatched radar vessel"}
@@ -85,6 +85,8 @@ def draft_text(record, match_radius_m):
     if category == "dark":
         next_check = (f"No AIS within {match_radius_m / 1000:g} km at scene time; "
                       "check patrol/VTS and AIS coverage.")
+    elif category == "no_ais_coverage":
+        next_check = "No AIS reception here at this time; verify with patrol/VTS or another pass."
     elif category == "suspected_spoofing":
         next_check = "AIS/radar position disagreement; compare timestamps and nearby radar returns with VTS."
     elif category in {"ais_only", "ais_only_small"}:

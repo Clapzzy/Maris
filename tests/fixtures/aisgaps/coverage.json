@@ -1,0 +1,6 @@
+{
+  "explanation": "At the equator one degree is 111.195 km. Twenty identical raw reports at 0.1 degrees demonstrate local reception but cannot pair with radar at 0 degrees (11.12 km). Radar at 1 degree has no reception within 20 km.",
+  "radar_longitudes": [0, 1],
+  "report_longitude": 0.1,
+  "cases": [[19, ["no_ais_coverage", "no_ais_coverage"]], [20, ["dark", "no_ais_coverage"]]]
+}

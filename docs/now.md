@@ -59,3 +59,15 @@ The live state the command center needs beyond `hk status` and the task files. U
 4. Labels from the team → labelkit collect → accuracy per detector.
 
 - D4 answered 28 Nov 17:05: push allowed (no Claude attribution). Pushed main e102998; use `hk merge --push` from now on. Backup ref of the pre-reword main: branch backup-before-reword.
+
+## Agenda from Sat 18:50 (Claude usage low; Codex does the work, Claude verifies)
+
+Running: Codex 042 fix (ingest "Write failed" on real xView3 scenes; then run ingest + benchmark commands it gives), 043 fix (real OSM pipelines via maps.mail.ru mirror; cables stay placeholder), 044 (no "dark" without AIS coverage + gaps/loiter from own AIS log), 045 (classifier v2, gated on beating majority baseline 0.882). xv3-ingest2 failed (Write failed) → 042 fix.
+
+Claude must verify before merge (do not trust Codex receipts alone):
+1. 043 DONE 19:05: merged+pushed 4671342; real OSM pipelines (15 segs, plausible extents), context rebuilt, risk rerun: A1F4 5 low, nearest real TurkStream ~101 km; 0FF7 101 medium, nearest placeholder Balchik–Poti cable. TODO: OSM/EMODnet attribution line in the app.
+2. 044 DONE 19:20: merged+pushed 65872a9; both scenes refreshed (0FF7 101 no_ais_coverage LOW; A1F4 4 matched + 1 unmatched LOW). Gap MMSI 304667000 verified in sqlite. TODO: look at the app on 0FF7 myself for "Unverified" wording. Codex fix 025 running: forced reruns leave stale demo caches (I moved them to app-cache-before-044-* and re-prepared by hand).
+3. 045: metrics.json baseline vs model (balanced acc, macro-F1), gate result; run the A5000 command it gives; shiptype unchanged if gate fails.
+4. xv3-benchmark: read dist/benchmark/xview3.md; check counts per scene match validation.csv; note xView3 models trained on xView3 (not independent).
+5. Labels: teammates' returns were the empty template (0 features). Await re-sends of a01/a06 plus new a07 (Danube mouth anchorage, ~45 dark) and a08 (off Constanța) in Drive "Returned labels" (connector now sees user files).
+6. Sunday: sunday-batch/sunday-a5000 auto; golden scene by 10:00, re-record video by 12:00.

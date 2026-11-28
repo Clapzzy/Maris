@@ -6,7 +6,7 @@
             [271000007, 800, 25], [271000008, 900, 50]],
     "ports": [[200.5, null]],
     "ignore": [[300.4, 500]],
-    "expected": {"match": "matched", "silent": "dark", "harbour": "port", "platform": "ignored",
+    "expected": {"match": "matched", "silent": "no_ais_coverage", "harbour": "port", "platform": "ignored",
                  "ais-271000002": "ais_only_small", "ais-271000003": "ais_only_small",
                  "ais-271000004": "suspected_spoofing", "ais-271000005": "ais_only",
                  "ais-271000006": "ais_only", "ais-271000007": "ais_only", "ais-271000008": "ais_only"}
@@ -22,6 +22,6 @@
   },
   "outside_gate": {
     "radar": [["outside", 0]], "ais": [[271000001, 2.1, 100]],
-    "expected": {"outside": "dark", "ais-271000001": "suspected_spoofing"}
+    "expected": {"outside": "no_ais_coverage", "ais-271000001": "suspected_spoofing"}
   }
 }

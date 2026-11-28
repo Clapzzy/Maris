@@ -34,7 +34,7 @@ def test_isolated_inputs_and_post_step_order(fake, method):
     (target / "detect.summary.json").write_text(json.dumps(dict(
         scene_id=SCENE, method=method + ":fixture", count=3)))
     assert run.detector_post_steps(SCENE, fake, method) == 0
-    assert [call["step"] for call in calls(tagged)] == ["match", "risk", "alerts", "app"]
+    assert [call["step"] for call in calls(tagged)] == ["match", "aisgaps", "risk", "alerts", "app"]
     assert all(call["data"] == str(tagged) for call in calls(tagged))
     result = json.loads((target / "run.summary.json").read_text())
     assert result["status"] == "ok" and result["detector"] == method
@@ -55,7 +55,7 @@ def test_post_step_failure_stops_without_changing_cfar(fake, monkeypatch):
         scene_id=SCENE, method="hybrid:fixture", count=3)))
     monkeypatch.setenv("FAKE_FAIL", "risk")
     assert run.detector_post_steps(SCENE, fake, "hybrid") == 1
-    assert [call["step"] for call in calls(tagged)] == ["match", "risk"]
+    assert [call["step"] for call in calls(tagged)] == ["match", "aisgaps", "risk"]
     result = json.loads((target / "run.summary.json").read_text())
     assert result["failed_step"] == "risk" and result["status"] == "failed"
     assert not (target / ".run.lock").exists()
@@ -148,7 +148,7 @@ def test_sunday_waits_then_both_detectors_flow_through_real_post_steps(tmp_path,
         tagged = run.detector_data_root(tmp_path, method) / "runs" / scene
         summary = json.loads((tagged / "run.summary.json").read_text())
         assert summary["status"] == "ok" and summary["detector"] == method
-        assert [record["step"] for record in summary["steps"]] == ["match", "risk", "alerts", "app"]
+        assert [record["step"] for record in summary["steps"]] == ["match", "aisgaps", "risk", "alerts", "app"]
         assert summary["counts"]["detections"] == 1
         assert summary["counts"]["matched"] == 1 and summary["counts"]["dark"] == 0
         for name in ("match.geojson", "risk.geojson", "alerts/alerts.json", "app.png", "demo-radar-focus.png"):

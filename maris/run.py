@@ -42,6 +42,7 @@ STEPS = (
     Step("detect", ("detect.geojson", "chips", "detect.png")),
     Step("ais_lookup", ("ais_at_scene.parquet",)),
     Step("match", ("match.geojson", "match.png")),
+    Step("aisgaps", ("aisgaps.geojson",)),
     Step("risk", ("risk.geojson", "risk.png")),
     Step("alerts", ("alerts",)),
     Step("app", ("app.png",), "app_data"),
@@ -166,7 +167,7 @@ def key_counts(step, summary):
         return {"ais_ships": summary["output_ships"]} if "output_ships" in summary else {}
     if step.name == "match":
         counts = summary.get("counts_by_category", {})
-        return {key: counts[key] for key in ("matched", "dark") if key in counts}
+        return {key: counts[key] for key in ("matched", "dark", "no_ais_coverage") if key in counts}
     if step.name == "risk" and "high" in summary.get("counts_by_level", {}):
         return {"high_risk": summary["counts_by_level"]["high"]}
     return {}
@@ -306,7 +307,7 @@ def prepare_detector_run(scene, data, method):
             raise FileNotFoundError(source / name)
     tagged = detector_data_root(data, method)
     tagged.mkdir(parents=True, exist_ok=True)
-    for name in ("context", "gfw", "models", "scenes.json", "scenes.summary.json"):
+    for name in ("ais", "context", "gfw", "models", "scenes.json", "scenes.summary.json"):
         target = tagged / name
         if target.exists() or target.is_symlink():
             if not target.is_symlink() or target.resolve() != (data / name).resolve():
@@ -324,7 +325,7 @@ def prepare_detector_run(scene, data, method):
 
 
 def detector_post_steps(scene, data, method, config_path=ROOT / "config.yaml"):
-    """After remote detection, run just match → risk → alerts → app under a cap."""
+    """After remote detection, run just match → aisgaps → risk → alerts → app under a cap."""
     scene = canonical(scene)
     tagged = detector_data_root(data, method)
     run = tagged / "runs" / scene

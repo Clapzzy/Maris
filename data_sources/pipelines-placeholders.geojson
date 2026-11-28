@@ -1,0 +1,52 @@
+{
+  "type": "FeatureCollection",
+  "source": "placeholder",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.32,
+            44.88
+          ],
+          [
+            28.1,
+            41.63
+          ]
+        ]
+      },
+      "properties": {
+        "name": "TurkStream",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "owner": null
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            38.71,
+            44.32
+          ],
+          [
+            36.35,
+            41.29
+          ]
+        ]
+      },
+      "properties": {
+        "name": "Blue Stream",
+        "source": "placeholder",
+        "placeholder": true,
+        "approximate": true,
+        "owner": null
+      }
+    }
+  ]
+}

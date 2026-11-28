@@ -1,0 +1,15 @@
+{
+  "description": "UTC hours after 27 Nov midnight. Land ends at lon 0; cable runs north-south at lon 0.1. At the equator lon 0.01 is 1.11 km offshore and lon 0.1 is 11.13 km offshore. Endpoint time differences give the expected hours.",
+  "tracks": [
+    {"mmsi": 111, "longitudes": [0.1, 0.11], "hours": [0, 2], "sog": 4},
+    {"mmsi": 222, "longitudes": [0.01, 0.01], "hours": [0, 3], "sog": 0},
+    {"mmsi": 333, "longitudes": [0.1, 0.01], "hours": [0, 3], "sog": 4},
+    {"mmsi": 444, "longitudes": [0.1, 0.1, 0.1, 0.1, 0.1], "hours": [0, 0.5, 1, 1.5, 2], "sog": 1},
+    {"mmsi": 555, "longitudes": [0.1, 0.1, 0.1, 0.1, 0.1], "hours": [0, 0.5, 1, 1.5, 2], "sog": 2},
+    {"mmsi": 666, "longitudes": [0.3, 0.3, 0.3, 0.3, 0.3], "hours": [0, 0.5, 1, 1.5, 2], "sog": 1},
+    {"mmsi": 777, "longitudes": [0.1, 0.1], "hours": [0, 3], "sog": 0},
+    {"mmsi": 888, "longitudes": [0.1, 0.1], "hours": [0, 4], "sog": 4},
+    {"mmsi": 999, "longitudes": [0.1, 0.1, 0.1, 0.1, 0.1], "hours": [2, 2.5, 3, 3.5, 4], "sog": 1}
+  ],
+  "until_3h": {"gap_mmsis": [111, 777], "gap_hours": [2, 3], "loiter_mmsis": [444], "loiter_hours": [2]}
+}

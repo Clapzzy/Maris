@@ -132,7 +132,7 @@ def test_unobservable_ais_cannot_pair_hide_dark_or_search_spoof_neighbours(
                                   ais_observable=match.ais_observability(
                                       path, reports, scene_metadata(SCENE)))
     by_id = {item["id"]: item["properties"] for item in result}
-    assert by_id["sea"]["category"] == ("matched" if observable_present else "dark")
+    assert by_id["sea"]["category"] == ("matched" if observable_present else "no_ais_coverage")
     assert by_id["sea"]["mmsi"] == (5 if observable_present else None)
     assert by_id["sea"].get("nearest_ais_mmsi") == (5 if observable_present else None)
     assert all((27.455, 42.485) not in positions for positions in searches)
@@ -201,7 +201,7 @@ def test_distance_at_equator_high_latitude_and_antimeridian():
 
 
 @pytest.mark.parametrize("radars,reports,categories", [
-    ([], [], []), ([radar("r", 0)], [], ["dark"]),
+    ([], [], []), ([radar("r", 0)], [], ["no_ais_coverage"]),
     ([], [ais(1, 0, None), ais(2, 1, 100)], ["ais_only_small", "ais_only"]),
 ])
 def test_empty_inputs(settings, radars, reports, categories):
@@ -231,12 +231,12 @@ def test_configurable_distance_length_and_context_thresholds(settings):
     assert match.match_features(radars, reports, custom)[0]["properties"]["category"] == "matched"
     result = match.match_features([radar("r", 0)], [ais(1, 10, 60), ais(2, 100, 25)],
                                   custom, ports=[context(.5, None)])
-    assert [item["properties"]["category"] for item in result] == ["dark", "ais_only", "ais_only_small"]
+    assert [item["properties"]["category"] for item in result] == ["no_ais_coverage", "ais_only", "ais_only_small"]
     result = match.match_features([radar("r", 0)], [ais(1, 10, 80)], custom)
     assert result[-1]["properties"]["category"] == "ais_only"
 
 
-@pytest.mark.parametrize("km,expected", [(1.99999, "matched"), (2.00001, "dark")])
+@pytest.mark.parametrize("km,expected", [(1.99999, "matched"), (2.00001, "no_ais_coverage")])
 def test_pairing_gate_near_boundary(settings, km, expected):
     result = match.match_features([radar("r", 0)], [ais(1, km, 80)], settings)
     assert result[0]["properties"]["category"] == expected
@@ -256,9 +256,9 @@ def test_spoofing_distance_boundary(settings, km, expected):
 
 
 @pytest.mark.parametrize("layer,km,expected", [("ports", .99999, "port"),
-                                              ("ports", 1.00001, "dark"),
+                                              ("ports", 1.00001, "no_ais_coverage"),
                                               ("ignore", .49999, "ignored"),
-                                              ("ignore", .50001, "dark")])
+                                              ("ignore", .50001, "no_ais_coverage")])
 def test_context_distance_boundaries(settings, layer, km, expected):
     result = match.match_features([radar("r", 0)], [], settings, **{layer: [context(km, 500)]})
     assert result[0]["properties"]["category"] == expected
@@ -346,7 +346,7 @@ def test_cli_real_parquet_geojson_summary_png_and_input_preservation(scene_files
     collection = json.loads((run / "match.geojson").read_text())
     summary = json.loads((run / "match.summary.json").read_text())
     assert summary == json.loads(result.stdout)
-    assert summary["counts_by_category"] == dict(matched=1, dark=1, port=1, ignored=1,
+    assert summary["counts_by_category"] == dict(matched=1, dark=0, no_ais_coverage=1, port=1, ignored=1,
         ais_only_small=2, suspected_spoofing=1, ais_only=4, unmatched_radar=0, not_observable=0)
     assert summary["radar_count"] == 4
     assert summary["ais_count"] == 8
@@ -388,11 +388,12 @@ def test_cli_config_and_missing_context(tmp_path, settings):
     run, _ = write_inputs(tmp_path, "outside_gate", with_context=False)
     config = tmp_path / "custom.yaml"
     custom = dict(settings, max_distance_m=2200, quicklook_width_inches=8)
-    config.write_text(yaml.safe_dump(dict(match=custom)))
+    config.write_text(yaml.safe_dump(dict(match=custom, ais_lookup={"window_minutes": 30})))
     result = run_cli(tmp_path, "--config", str(config))
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout)
     assert summary["counts_by_category"]["matched"] == 1
+    assert summary["counts_by_category"]["no_ais_coverage"] == 0
     assert summary["counts_by_category"]["dark"] == 0
     assert summary["thresholds"] == custom
     assert summary["config_file"] == str(config)
@@ -501,7 +502,7 @@ def test_empty_scene_keeps_provenance_and_small_png(tmp_path, empty):
     assert summary["scene_id"] == SCENE
     assert summary["acquisition_time_utc"] == TARGET.isoformat()
     assert summary["output_count"] == (0 if empty == "both" else 1)
-    assert summary["counts_by_category"]["dark"] == (1 if empty == "ais" else 0)
+    assert summary["counts_by_category"]["no_ais_coverage"] == (1 if empty == "ais" else 0)
     assert summary["counts_by_category"]["ais_only"] == (1 if empty == "radar" else 0)
     assert (run / "match.png").stat().st_size < 150000
 
