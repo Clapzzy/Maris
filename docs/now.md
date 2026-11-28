@@ -1,4 +1,4 @@
-# Now (handover, Sat 28 Nov 21:25 Sofia)
+# Now (handover, Sat 28 Nov 21:50 Sofia)
 
 The live state the command center needs beyond `hk status` and the task files. Read this, then `scripts/hk status`, then `/loop /tick`. Update it at each gate; delete what is no longer true.
 
@@ -31,7 +31,9 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 - App opened by Claude on A1F4 and 0FF7 (probe servers :8611 pid 3076273, :8612 pid 3076274; kill by PID when done). 0FF7 opens. Step 3 shows "Unverified (no AIS coverage) 101" with an honest caption; OSM credit under every map and a Pipelines OSM/ODbL credit on step 4 (link is default blue). Jargon still visible: "Top risk candidate · reasons fallback", "+0 … = 1, LOW" (not changed: ask Martin).
 - Shiptype run on both (CPU torch 2.9.1+cpu installed into .venv for `maris.classify apply`): A1F4 5 ships (4 AIS-typed, 1 xView3 "type unknown"); 0FF7 101 (75 classifier: cargo 59, tanker 14, other 2; 26 unknown). App shows "probably cargo (SAR classifier)" → task 047 renames to "probable type: cargo (experimental)"; rerun shiptype on both after merge and look again.
 - Labels: a07 returned empty again (0 features); a08 has 6 ships. `maris.evaluate` on a08 alone (dist/eval-0ff7-a08): CFAR 3 TP / 3 FP / 3 FN; xView3 2/5/4; YOLO-ft 0/0/6. 6 ships is too few for a slide. Including empty a07 counted it as ship-free sea (CFAR precision 0.052, dist/eval-0ff7-a07a08-invalid) → task 048. Superseded a07 kit moved to dist/labelkit-superseded/. Drive also has c01 and b01 returns (721/769 B, not checked, likely empty).
-- Running: 047-shiptype-label, 048-evaluate-empty-returns (Codex, detached).
+- Merged + pushed: 047 (main 2a4c810; app step 5 on 0FF7 now reads "probable type: cargo (experimental)", seen in the app; shiptype outputs regenerated, old ones in runs/<scene>/aside-shiptype-2130/), 048 (main 4b910c9; verified on real returns: a07 listed as excluded "no features", a08 numbers unchanged, superseded kit skipped).
+- Placeholder video: dist/video/maris-demo-placeholder.mp4 (91 s = A1F4 43 s + 0FF7 48 s, captions on, recorded with scripts/record_demo.sh; needs PATH=.venv/bin). Frames checked.
+- Drive returns c01 (S1C 11 Nov) and b01 (Bosphorus 18 Nov) are also empty templates. Only a08 (6 ships) has labels. Martin says more labelled ships exist: location unknown, asked.
 
 ## Merged at 21:05 (all pushed; main = f99ffc8)
 
