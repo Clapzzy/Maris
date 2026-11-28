@@ -152,6 +152,17 @@ accuracy:
   small_length_m: 25
   large_length_m: 100
 
+labelkit:
+  duplicate_center_distance_m: 5
+  duplicate_min_iou: 0.5
+  vv_db_range: [-25, 0]
+  vh_db_range: [-32, -8]
+  min_sea_fraction: 0.70
+  ais_window_minutes: 15
+  block_size_px: 512
+  selection_sample_px: 128
+  overview_factors: [2, 4, 8, 16]
+
 match:
   max_distance_m: 2000
   port_radius_m: 1000

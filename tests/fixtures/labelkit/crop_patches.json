@@ -1,0 +1,14 @@
+{
+  "bounds": [29.02, 43.02, 29.06, 43.06],
+  "source_origin_row_col": [40, 20],
+  "shape": [40, 40],
+  "background_stretched": [52, 128],
+  "patches": [
+    {"source_rows": [54, 56], "source_cols": [34, 36], "crop_rows": [14, 16], "crop_cols": [14, 16],
+     "powers": [1, 0.000630957344480193], "stretched": [255, 1]},
+    {"source_rows": [56, 58], "source_cols": [36, 38], "crop_rows": [16, 18], "crop_cols": [16, 18],
+     "powers": [0.001, 0.15848931924611134], "stretched": [1, 255]},
+    {"source_rows": [70, 74], "source_cols": [50, 54], "crop_rows": [30, 34], "crop_cols": [30, 34],
+     "powers": [0.1, 0.0031622776601683794], "stretched": [153, 75]}
+  ]
+}

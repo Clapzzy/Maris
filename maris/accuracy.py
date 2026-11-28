@@ -12,8 +12,9 @@ import time
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from shapely import get_coordinates, union_all
 from shapely.errors import GEOSException
-from shapely.geometry import shape
+from shapely.geometry import Point, shape
 import yaml
 
 from maris.match import EARTH_RADIUS_M, coordinates, distance_matrix, utc_time
@@ -81,15 +82,52 @@ def metrics(tp, fp, fn):
                 f1=2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None)
 
 
-def score_features(detections, labels, settings, label_indices=None):
+def labelled_region(areas):
+    """Validate WGS84 survey polygons; a boundary position is inside."""
+    if isinstance(areas, dict) and areas.get("type") == "FeatureCollection":
+        areas = areas.get("features")
+    if not isinstance(areas, list) or not areas:
+        raise ValueError("labelled_areas must contain nonempty area polygons")
+    polygons = []
+    for item in areas:
+        try:
+            polygon = shape(item["geometry"] if item.get("type") == "Feature" else item)
+            coords = get_coordinates(polygon)
+            if (polygon.geom_type not in ("Polygon", "MultiPolygon") or polygon.is_empty
+                    or not polygon.is_valid or polygon.area <= 0 or not np.all(np.isfinite(coords))
+                    or np.any(np.abs(coords[:, 0]) > 180) or np.any(np.abs(coords[:, 1]) > 90)):
+                raise ValueError("invalid area polygon")
+        except (GEOSException, AttributeError, KeyError, TypeError, ValueError, IndexError) as error:
+            raise ValueError("labelled_areas must be valid WGS84 polygons") from error
+        polygons.append(polygon)
+    return union_all(polygons)
+
+
+def score_features(detections, labels, settings, label_indices=None, labelled_areas=None):
     """Maximise in-gate pair count, then minimise their total haversine distance.
 
     Invalid edges have a constant cost exceeding any possible sum of valid
     edges. A rectangular Hungarian assignment therefore cannot sacrifice a
     valid pair to reduce distance. Match all labels first; when label_indices
     is supplied, score only those labels and their pairs, plus detections
-    unmatched globally. Pairs belonging to other splits are excluded.
+    unmatched globally. Pairs belonging to other splits are excluded. With
+    labelled_areas, remove outside detections first, and exclude neutral labels
+    and their pairs. Assignment indices always refer to the input collections.
     """
+    original_count = len(detections)
+    source_indices = list(range(original_count))
+    if labelled_areas is not None:
+        region = labelled_region(labelled_areas)
+        source_indices = [i for i, feature in enumerate(detections) if region.covers(Point(centre(feature)))]
+        detections = [detections[i] for i in source_indices]
+        if any(not region.covers(shape(feature["geometry"])) for feature in labels):
+            raise ValueError("labels must be inside labelled_areas")
+    classes = ([feature["properties"].get("class", "ship") for feature in labels]
+               if labelled_areas is not None else ["ship"] * len(labels))
+    if any(not isinstance(category, str) or category.strip().lower() not in ("ship", "platform", "unsure")
+           for category in classes):
+        raise ValueError("label class must be ship, platform or unsure")
+    neutral_labels = {j for j, category in enumerate(classes) if category.strip().lower() != "ship"}
     positions = [[centre(item) for item in items] for items in (detections, labels)]
     lengths = [[length_m(item) for item in items] for items in (detections, labels)]
     distances = distance_matrix(*positions)
@@ -99,6 +137,7 @@ def score_features(detections, labels, settings, label_indices=None):
     pairs = {int(i): int(j) for i, j in zip(rows, cols) if distances[i, j] <= gate}
     paired_labels = set(pairs.values())
     selected = set(range(len(labels)) if label_indices is None else label_indices)
+    selected -= neutral_labels
     counts = {name: dict(tp=0, fp=0, fn=0) for name in SIZE_CLASSES}
     sources = {outcome: dict(label=0, detection=0, unknown=0) for outcome in ("tp", "fp", "fn")}
     records = []
@@ -112,7 +151,8 @@ def score_features(detections, labels, settings, label_indices=None):
         category = size_class(value, settings)
         counts[category][outcome] += 1
         sources[outcome][source] += 1
-        records.append(dict(outcome=outcome, detection_index=detection_index, label_index=label_index,
+        records.append(dict(outcome=outcome, detection_index=source_indices[detection_index]
+                            if detection_index is not None else None, label_index=label_index,
                             size_class=category, length_m=value, length_source=source,
                             distance_m=float(distances[detection_index, label_index])
                             if outcome == "tp" else None))
@@ -125,11 +165,15 @@ def score_features(detections, labels, settings, label_indices=None):
             record("fn", label_index=j)
     tp = len(paired_labels & selected)
     fp = len(detections) - len(pairs)
-    return dict(overall=metrics(tp, fp, len(selected) - tp),
-                by_size={name: metrics(**count) for name, count in counts.items()},
-                length_sources=sources, assignments=records,
-                detection_count=tp + fp, label_count=len(selected),
-                excluded_detection_count=len(pairs) - tp)
+    report = dict(overall=metrics(tp, fp, len(selected) - tp),
+                  by_size={name: metrics(**count) for name, count in counts.items()},
+                  length_sources=sources, assignments=records,
+                  detection_count=tp + fp, label_count=len(selected),
+                  excluded_detection_count=original_count - len(detections) + len(pairs) - tp)
+    if labelled_areas is not None or neutral_labels:
+        report.update(excluded_outside_labelled_areas_count=original_count - len(detections),
+                      excluded_non_ship_detection_count=sum(j in neutral_labels for j in pairs.values()))
+    return report
 
 
 def read_collection(path):
@@ -212,6 +256,10 @@ def markdown_table(report):
         lines.append("| " + " | ".join([name] + values) + " |")
     lines += ["", report["pairing_rule"], "", report["length_rule"], "", report["split_rule"], "",
               "Undefined metrics have no denominator (JSON null; table —).", ""]
+    if "area_rule" in report:
+        lines += [report["area_rule"], "",
+                  f"Excluded outside labelled areas: {report['excluded_outside_labelled_areas_count']}; "
+                  f"excluded platform/unsure matches: {report['excluded_non_ship_detection_count']}.", ""]
     return "\n".join(lines)
 
 
@@ -273,7 +321,10 @@ def accuracy_scene(scene, labels_path, data, split="test", method="cfar", allow_
             raise ValueError("detection method disagrees with requested method")
     _, indices, split_counts = select_labels(collection, split)
     labels = collection["features"]
-    report = score_features(detections["features"], labels, settings, label_indices=indices)
+    if "labelled_areas" in collection and collection["labelled_areas"] is None:
+        raise ValueError("labelled_areas must contain nonempty area polygons")
+    report = score_features(detections["features"], labels, settings, label_indices=indices,
+                            labelled_areas=collection.get("labelled_areas"))
     for record in report["assignments"]:
         i, j = record["detection_index"], record["label_index"]
         record["detection_id"] = detections["features"][i].get("id", f"detection-{i}") if i is not None else None
@@ -296,6 +347,16 @@ def accuracy_scene(scene, labels_path, data, split="test", method="cfar", allow_
                               "Labels must cover the full evaluated scene for meaningful precision. "
                               "Split declarations are supplied by the label author; training history is not verified."),
                   runtime_seconds=time.perf_counter() - started)
+    if "labelled_areas" in collection:
+        report["labelled_areas"] = collection["labelled_areas"]
+        report["area_rule"] = ("Score only detection positions covered by labelled_areas, including boundaries. "
+                               "Outside detections are excluded before matching. Platform/unsure labels and "
+                               "their one-to-one matches contribute neither TP, FP nor FN. Only labelled "
+                               "areas require complete ship labels.")
+        report["split_rule"] = report["split_rule"].replace(
+            "Match all scene detections", "Match detections inside labelled areas").replace(
+            "Labels must cover the full evaluated scene for meaningful precision.",
+            "Labels must cover all labelled areas for meaningful precision.")
     with tempfile.TemporaryDirectory(prefix=".accuracy-", dir=run) as temporary:
         stage = Path(temporary)
         encoded = json.dumps(report, indent=2, allow_nan=False) + "\n"

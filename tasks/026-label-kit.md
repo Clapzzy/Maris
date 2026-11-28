@@ -2,13 +2,59 @@
 
 **Title.** Labelling kit for ArcGIS Pro: sea crops out, labelled ships back in, accuracy scored only inside labelled areas
 **Size.** M
-**Status.** ready
+**Status.** merged c627adf0
 **Area.** maris/labelkit.py, maris/accuracy.py (labelled-area scoring only), tests/test_labelkit.py, tests/test_accuracy.py, tests/fixtures/labelkit/
 **Secrets.** none
 
 ## Goal
 
 Teammates hand-label ships on Sentinel-1 crops in **ArcGIS Pro** (their tool; founder's decision 28 Nov 11:30, replaces Label Studio in build-plan task 015). The labels become the held-out test set for the detector decision (CFAR vs YOLO) and the only accuracy number on a slide. The kit must take minutes for a teammate to open and must round-trip without manual fixing.
+
+## Approach
+
+1. Reject supplied collection/feature splits that disagree with the manifest; demonstrate failing fixture regressions, then run `make check`.
+2. Reject duplicate polygons after reprojection using geodesic centre distance and metric overlap; test projected/WGS84 copies, shifted copies and distinct neighbours, then run `make check`.
+3. Add distinct raster patches and independently calculated crop pixels across a block boundary; prove wrong-window reads fail, leave crop export unchanged, then run `make check`.
+4. Record each Astra finding, receipts and the exact next command. Use synthetic local data only; do not regenerate real kits.
+
+## Receipts
+
+- Fixer increment 3 green: `make check` exit 0 — 824 passed in 43.52 s (log: `/home/jorobg/Coding/Maris/.hk/scratch/026-label-kit/fixer-increment-3-check.log`); `git diff --check` exit 0. All fixtures total 452 KB, below 1 MB.
+- Fixer increment 3 mutation regression: `python -B /home/jorobg/Coding/Maris/.hk/scratch/026-label-kit/wrong_window_probe.py` exit 1 — the original constant-raster crop test passed despite the injected wrong-window read; both new VV/VH spatial tests failed at the known patch pixels. Mutation is in memory only; production crop code is untouched.
+- Fixer increment 3 targeted: `python -B -m pytest -q tests/test_labelkit.py -k 'crop_known_source_patches' --disable-warnings --tb=short` exit 0 — 2 passed with the normal reader.
+- Fixer increment 2 red: `python -B -m pytest -q tests/test_labelkit.py -k 'duplicate_returns or geodesic_distance_and_overlap' --disable-warnings --tb=short` exit 1 — 4 duplicate regressions failed before the fix; 2 distinct-neighbour controls passed.
+- Fixer increment 2 green: same targeted command exit 0 — 6 passed; `make check` exit 0 — 822 passed in 44.13 s (log: `/home/jorobg/Coding/Maris/.hk/scratch/026-label-kit/fixer-increment-2-check.log`).
+- Fixer increment 1 red: `python -B -m pytest -q tests/test_labelkit.py -k 'split_disagreement' --disable-warnings` exit 1 — all 16 regressions failed before the fix (conflicting collection/feature/empty/shapefile splits were accepted).
+- Fixer increment 1 green: `make check` exit 0 — 816 passed in 51.52 s.
+- Increment 1: `make check` exit 2 (fixture width allowed only one 5 km column; corrected synthetic extent without changing expectations).
+- Increment 1: `make check` exit 0 — 659 passed in 29.41 s.
+- Increment 2: `make check` exit 0 — 673 passed in 34.22 s.
+- Increment 3 preflight: `python -B -m pytest -q -x tests/test_labelkit.py tests/test_accuracy.py --disable-warnings` exit 0 — 96 passed in 14.26 s; `git diff --check` exit 0.
+- Increment 3: `make check` exit 0 — 691 passed in 36.73 s. Hand-counted area/split/neutral exclusions, original assignment IDs, unchanged legacy scoring, and synthetic make → edited shapefile → collect → accuracy round trip all pass.
+
+## Deviations
+
+- Astra minor (constant crop fixture): fixed — a spatial fixture supplies known source patches and independent expected VV/VH output arrays across crop block boundaries at 16 and 32 pixels. The wrong-window mutation demonstrates the added coverage. Crop export is unchanged; already-sent real kits were not regenerated.
+- Astra major (coordinate-identical duplicates): fixed — after reprojection, reject pairs with WGS84 geodesic centre distance ≤5 m AND metric IoU >0.5, regardless of class, including across shapefile/GeoJSON/zip returns. Reasons report distance and IoU; distinct labels from multiple files in the same area remain accepted.
+- Mechanical edit outside area for fixer increment 2: `config.yaml` adds the two duplicate thresholds, also recorded in collection summaries. Crop export and accuracy scoring code are unchanged.
+- Astra major (split declarations): fixed — collection and feature declarations, including shapefile attributes and empty GeoJSON returns, must agree with the manifest before publication. Missing declarations still inherit it.
+- Mechanical edit outside area: `config.yaml` adds kit-specific stretch, sea/AIS thresholds and bounded-read settings.
+- Collection refuses publication on any rejected feature (with all reasons/counts printed), preventing a partially validated test set from being scored. Only returned areas are declared labelled.
+- Selection ranks a deterministic non-overlapping geodesic row grid; metric sea fraction is capped by sampled radar coverage to avoid blank crops. No real scenes were processed and no external services or dependencies were added.
+
+## Questions
+
+- None.
+
+## Next
+
+- Command center: re-review the two collection fixes and added crop fixture before using real scores. No crop regeneration is needed; real kits have already been sent out.
+- After labels return, keep only returned ship datasets (one copy per label) in the collection directory with the original manifest. An empty named ship file explicitly declares a fully surveyed empty area. Conflicting supplied splits and geometrically duplicate labels reject the entire collection with reasons.
+- Exact next data command from this worktree, once the S1D return directory is populated (not run in this fixer session):
+
+```bash
+MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.labelkit collect --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --in /home/jorobg/Coding/Maris/.hk/scratch/026-label-kit/returned-s1d --manifest dist/labelkit/S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7/manifest.json
+```
 
 ## Acceptance
 

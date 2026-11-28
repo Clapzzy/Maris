@@ -7,6 +7,7 @@ import sys
 import numpy as np
 import pytest
 import yaml
+from shapely.geometry import box, mapping
 
 from maris import accuracy
 from maris.preprocess import scene_metadata
@@ -426,3 +427,98 @@ def test_cli_bad_metadata_has_clean_error_and_no_outputs(scene_files, change, ma
     assert match in result.stderr
     assert "Traceback" not in result.stderr
     assert not list(run.glob("accuracy*"))
+
+
+def test_labelled_areas_hand_counts_neutral_split_and_original_ids(scene_files):
+    data, run, labels_path, scene = scene_files
+    fixture = json.loads((FIXTURES.parent / "labelkit" / "scoring.json").read_text())
+    labels = dict(type="FeatureCollection", **scene_metadata(scene), features=[],
+                  labelled_areas=[mapping(box(*fixture["area_bounds"]))])
+    for i, item in enumerate(fixture["labels"]):
+        label = feature(item["lat"])
+        label["id"] = f"label-{i}"
+        label["properties"].update({"class": item["class"], "split": item["split"]})
+        labels["features"].append(label)
+    labels_path.write_text(json.dumps(labels))
+    detections = [feature(lat) for lat in fixture["detections"]]
+    for i, detection in enumerate(detections):
+        detection["id"] = f"det-{i}"
+    (run / "detect.geojson").write_text(json.dumps(dict(
+        type="FeatureCollection", **scene_metadata(scene), method="cfar", features=detections)))
+    result = cli(scene, labels_path, data)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    for key, expected in fixture["expected"].items():
+        assert report["overall"][key] == pytest.approx(expected)
+    assert report["excluded_outside_labelled_areas_count"] == fixture["excluded_outside"]
+    assert report["excluded_non_ship_detection_count"] == fixture["excluded_non_ship"]
+    assert report["excluded_detection_count"] == fixture["excluded_total"]
+    assert report["detections_file_count"] == 7 and report["detection_count"] == 3
+    assert report["label_count"] == 2
+    assert report["assignments"][0]["detection_index"] == 1
+    assert report["assignments"][0]["detection_id"] == "det-1"
+    assert report["assignments"][0]["label_id"] == "label-0"
+    assert {r["detection_index"] for r in report["assignments"]} == {1, 4, 5, None}
+    markdown = (run / "accuracy_cfar.md").read_text()
+    assert "Excluded outside labelled areas: 1" in markdown
+    assert "excluded platform/unsure matches: 2" in markdown
+    assert "full evaluated scene" not in markdown
+    assert json.loads((run / "accuracy.summary.json").read_text())["excluded_detection_count"] == 4
+
+
+def test_outside_detection_cannot_steal_a_pair_inside_area():
+    areas = [mapping(box(28.9, 43, 29.1, 43.1))]
+    report = accuracy.score_features([feature(42.99999), feature(43.0004)],
+                                     [feature(43.00001)], accuracy.load_settings(), labelled_areas=areas)
+    assert report["overall"]["tp"] == 1 and report["overall"]["fp"] == 0
+    assert report["assignments"][0]["detection_index"] == 1
+    assert report["excluded_outside_labelled_areas_count"] == 1
+
+
+def test_disjoint_labelled_areas_do_not_include_the_gap():
+    areas = dict(type="FeatureCollection", features=[
+        dict(type="Feature", properties={}, geometry=mapping(box(28.9, 43, 29.1, 43.01))),
+        dict(type="Feature", properties={}, geometry=mapping(box(28.9, 43.02, 29.1, 43.03)))])
+    report = accuracy.score_features([feature(43), feature(43.015), feature(43.025)], [],
+                                     accuracy.load_settings(), labelled_areas=areas)
+    assert report["overall"]["fp"] == 2
+    assert report["excluded_detection_count"] == report["excluded_outside_labelled_areas_count"] == 1
+
+
+@pytest.mark.parametrize("category", ["platform", "UnSuRe"])
+def test_neutral_label_excludes_only_one_detection_and_never_counts_a_miss(category):
+    label = feature(43.01)
+    label["properties"]["class"] = category
+    areas = [mapping(box(28.9, 43, 29.1, 43.1))]
+    for detections, fp, excluded in (([], 0, 0), ([feature(43.01), feature(43.0101)], 1, 1)):
+        report = accuracy.score_features(detections, [label], accuracy.load_settings(), labelled_areas=areas)
+        assert (report["overall"]["tp"], report["overall"]["fp"], report["overall"]["fn"]) == (0, fp, 0)
+        assert report["label_count"] == 0
+        assert report["excluded_non_ship_detection_count"] == excluded
+
+
+@pytest.mark.parametrize("areas", [None, [], {}, [dict(type="Point", coordinates=[29, 43])],
+                                  [mapping(box(181, 43, 182, 44))]])
+def test_invalid_labelled_areas_cli_is_clean(scene_files, areas):
+    data, run, labels_path, scene = scene_files
+    collection = json.loads(labels_path.read_text())
+    collection["labelled_areas"] = areas
+    labels_path.write_text(json.dumps(collection))
+    result = cli(scene, labels_path, data)
+    assert result.returncode == 1
+    assert "labelled_areas" in result.stderr and "Traceback" not in result.stderr
+    assert not list(run.glob("accuracy*"))
+
+
+def test_label_outside_declared_survey_fails():
+    with pytest.raises(ValueError, match="inside labelled_areas"):
+        accuracy.score_features([], [feature(44)], accuracy.load_settings(),
+                                labelled_areas=[mapping(box(28.9, 43, 29.1, 43.1))])
+
+
+def test_no_labelled_areas_preserves_legacy_class_agnostic_scoring(hand):
+    _, detections, labels = hand
+    expected = accuracy.score_features(detections, labels, accuracy.load_settings())
+    for label in labels:
+        label["properties"]["class"] = "platform"
+    assert accuracy.score_features(detections, labels, accuracy.load_settings()) == expected

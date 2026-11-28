@@ -1,0 +1,5 @@
+{
+  "manifest_split": "test",
+  "matching": "test",
+  "conflicting": ["train", "validation", "val", null, ""]
+}

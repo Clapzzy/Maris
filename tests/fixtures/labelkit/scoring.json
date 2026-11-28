@@ -1,0 +1,15 @@
+{
+  "area_bounds": [28.99, 43, 29.01, 43.1],
+  "detections": [43.2, 43.01, 43.02, 43.03, 43.04, 43.0, 43.05],
+  "labels": [
+    {"lat": 43.01, "class": "ship", "split": "test"},
+    {"lat": 43.02, "class": "platform", "split": "test"},
+    {"lat": 43.03, "class": "unsure", "split": "test"},
+    {"lat": 43.06, "class": "ship", "split": "test"},
+    {"lat": 43.05, "class": "ship", "split": "train"}
+  ],
+  "expected": {"tp": 1, "fp": 2, "fn": 1, "precision": 0.3333333333333333, "recall": 0.5, "f1": 0.4},
+  "excluded_outside": 1,
+  "excluded_non_ship": 2,
+  "excluded_total": 4
+}

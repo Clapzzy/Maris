@@ -1,0 +1,10 @@
+{
+  "origin_lon_lat": [29.02, 43.02],
+  "base_bounds_m": [-60, -10, 60, 10],
+  "cases": [
+    {"name": "shifted_copy", "bounds_m": [-58, -10, 62, 10], "duplicate": true},
+    {"name": "conflicting_class_copy", "bounds_m": [-58, -10, 62, 10], "class": "platform", "duplicate": true},
+    {"name": "overlap_but_centres_over_5m", "bounds_m": [-54, -10, 66, 10], "duplicate": false},
+    {"name": "same_centre_low_overlap", "bounds_m": [-24, -10, 24, 10], "duplicate": false}
+  ]
+}
