@@ -2,7 +2,7 @@
 
 **Title.** AIS positions at a scene's acquisition time
 **Size.** S
-**Status.** merged af572f31
+**Status.** merged 64f01b9f
 **Area.** maris/ais_lookup.py, tests/test_ais_lookup.py, tests/fixtures/ais_lookup/
 **Secrets.** none
 
@@ -19,14 +19,23 @@ Matching needs, for each ship heard on AIS, where it claimed to be at the exact 
 
 ## Approach
 
-1. Increment 1: add configurable 30-minute window/5 km buffer; read task-001 SQLite in read-only mode and estimate each vessel at the target UTC time.
-2. Use nearest bracketing reports for linear interpolation; project one-sided reports using SOG/COG, and count unavailable-motion exclusions honestly.
-3. Add a tiny SQL fixture with hand-calculated eastbound, single-report, boundary, missing-motion and outside tracks; test metric footprint filtering and run `make check`.
-4. Increment 2: resolve catalogue midpoint/GeoJSON footprint or explicit time/bbox; write typed Parquet and summary with scene/time, thresholds, inputs, counts and runtime.
-5. Test the CLI against fixture catalogues, fallback arguments, empty results and invalid/missing inputs; run `make check`, update receipts and stop.
-6. Mechanical shared edits: config settings and pinned Parquet/geometry dependencies only. No live archive queries, application network calls or background jobs.
+1. Fix increment 1: search `scenes.json`, then every other `scenes*.json`; retain catalogue validation and record the catalogue actually used.
+2. Reuse the tiny catalogue fixture and failing CLI regressions for refreshed/missing current catalogues and precedence; run `make check`.
+3. Fix increment 2: when no catalogue lists the scene, use `scene_id.interval` midpoint and read only sigma0/prep raster metadata for a WGS84 bbox; print and record the fallback sources.
+4. Add tiny generated-raster regressions for the reported product, both raster names, projected CRS, metadata-only reads and invalid metadata; verify explicit overrides still work; run `make check`.
+5. Update finding dispositions, receipts and the exact command-center next command. No live data writes, network, jobs, commits or additional increments planned.
 
 ## Receipts
+
+- Fix increment 2 final `make check` — exit 0; compileall succeeded; 1073 tests passed (82.29 s). Full log: `/tmp/007-ais-at-scene-increment-2.check.log`.
+- Final `git diff --check` — exit 0. AIS lookup fixtures total 4,295 bytes; raster fixtures are generated only in temporary test directories.
+
+- Fix increment 2 red `python -B -m pytest -q tests/test_ais_lookup.py -k 'unlisted_live_product or raster_fallback'` — exit 1; all five new cases fail with the old unlisted-scene error before implementation.
+- Fix increment 2 focused `python -B -m pytest -q -x tests/test_ais_lookup.py` — exit 0; 34 passed (9.07 s). Tests cover both raster filenames, hand-calculated product midpoint, output provenance, unchanged raster bytes, projected CRS conversion, sigma0 precedence, a metadata-only proxy that forbids all pixel access, missing CRS and mismatched scene tags. Existing explicit-input and overwrite protections remain green.
+
+- Fix increment 1 `make check` — exit 0; compileall succeeded; 1068 tests passed (77.39 s). Read-only scene-resolution smoke check of the reported S1D product selects `scenes.2026-11-27.json` and midpoint `2026-11-24T04:04:49.905840+00:00`; no live AIS archive or outputs touched.
+
+- Fix increment 1 red `python -B -m pytest -q tests/test_ais_lookup.py -k 'archived_catalogue or current_catalogue'` — exit 1; two archived-catalogue cases fail with the reported unlisted-scene error, current-catalogue precedence passes.
 
 - Increment 1 initial `make check` — exit 2; 34 passed, one fixture-count assertion failed. Hand recount: shortened window has two rows for MMSI 001 and one each for 004/009/010/011/012/013 (8 total); corrected the erroneous expected count of 7.
 - Increment 1 final `make check` — exit 0; compileall succeeded; 41 tests passed (0.85 s). Tiny SQL fixture verifies hand-calculated interpolation/projection, nearest bracketing and motion fields, +/-30-minute limits, unavailable motion, static join, polygon/corner/5 km filtering, configurable thresholds and byte-unchanged archive reads.
@@ -36,6 +45,12 @@ Matching needs, for each ship heard on AIS, where it claimed to be at the exact 
 
 ## Deviations
 
+- **Fixed — live blocker, refreshed catalogue loses older products:** search `scenes.json` first, then sorted `scenes*.json` scene lists, excluding the pipeline's `*.summary.json` receipts. Record the selected catalogue in summary `input_files`. Regressions fail before the fix for absent and refreshed primary catalogues; current catalogue precedence is preserved. No 007 review/inspection file exists in this worktree; the supplied live failure is the finding source.
+- **Fixed — unlisted products require manual time/bbox:** after searching catalogues, derive the midpoint using `maris.scene_id.interval` and the WGS84 bbox from `runs/<scene>/sigma0.tif`, or `prep.tif` when sigma0 is absent. Open read-only and inspect metadata only; transform projected CRS bounds, reject missing CRS/conflicting identity tags, print the derived midpoint/bbox/source, and record `scene_source=product_name_raster_bounds` plus the raster input path. Tiny regressions fail before implementation. Explicit `--time/--bbox` remains available.
+- Fix scope: only assigned implementation/tests/fixtures and this task file changed. Reused existing pinned Rasterio; no dependency/config edits, live AIS reads, live output writes, external requests, jobs, commits or pushes. Two of three authorized increments used.
+
+Prior implementation deviations retained below for history:
+
 - Mechanical shared edits: `config.yaml` gains `ais_lookup.window_minutes` and `footprint_buffer_m`; `requirements.txt` pins PyArrow, Shapely and pyproj, installed in the shared `.venv`.
 - Initial PyArrow 21 install failed because Python 3.14 lacks its wheel/Arrow C++ build dependency. Installed and pinned the available Python-3.14 wheel, PyArrow 26.0.1; no source build needed.
 - The catalogue implementation is absent in this base. Reads the task-002 scene list (`name`, `start`, `stop`, `footprint`), also accepting `product_name`, common UTC field spellings, an explicit `mid_time`, or a `scenes` wrapper. Synthetic catalogue compatibility is tested; integration with task 002 remains a command-center follow-up.
@@ -44,12 +59,12 @@ Matching needs, for each ship heard on AIS, where it claimed to be at the exact 
 
 ## Questions
 
-- None blocking. Recommendation: integrate with task 002's actual catalogue before the first live scene run; synthetic fixtures do not establish real AIS coverage or matching accuracy.
+- None. Both supplied scene-resolution findings are fixed; no unresolved blocker or major remains.
 
 ## Next
 
-Command center: after merging, set `SCENE_ID` to an official product name in the generated `$MARIS_DATA/scenes.json`, then run this finite offline lookup against the existing archive:
+Command center: run the finite offline lookup for the reported scene; the archived catalogue now resolves its exact catalogue midpoint/footprint. If all catalogues omit a future scene, local raster metadata supplies the fallback automatically. Existing outputs remain protected against replacement.
 
-`MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.ais_lookup --scene "$SCENE_ID"`
+`MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.ais_lookup --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7`
 
-If the product is unlisted, supply its verified acquisition midpoint and footprint bbox with `--time ISO --bbox W S E N`. Inspect `runs/<scene>/ais_lookup.summary.json` and `ais_at_scene.parquet`; existing outputs are deliberately preserved/refused. No further increments are authorized or pending in this task.
+Inspect `runs/<scene>/ais_lookup.summary.json` and `ais_at_scene.parquet`, then resume the command-center pipeline. No further fixer increments are pending.

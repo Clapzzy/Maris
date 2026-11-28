@@ -9,6 +9,8 @@ import sys
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import rasterio
+from rasterio.transform import from_bounds
 from shapely.geometry import box, mapping
 
 from maris import ais_lookup as ais
@@ -121,9 +123,9 @@ def test_invalid_settings(tmp_path, settings, key, value):
         ais.load_settings(path)
 
 
-def run_cli(data, *args):
+def run_cli(data, *args, scene=SCENE):
     return subprocess.run(
-        [sys.executable, "-B", "-m", "maris.ais_lookup", "--scene", SCENE + ".SAFE", *args],
+        [sys.executable, "-B", "-m", "maris.ais_lookup", "--scene", scene + ".SAFE", *args],
         cwd=ais.ROOT, env={**os.environ, "MARIS_DATA": str(data)},
         capture_output=True, text=True, timeout=15,
     )
@@ -166,6 +168,126 @@ def test_catalogue_cli_parquet_summary_and_no_overwrite(archive):
     assert second.returncode == 2
     assert "refusing to overwrite" in second.stderr
     assert (output.read_bytes(), summary_path.read_bytes()) == saved
+
+
+@pytest.mark.parametrize("current_exists", [False, True])
+def test_archived_catalogue_cli_after_catalogue_refresh(archive, current_exists):
+    data = archive.parent.parent
+    if current_exists:
+        (data / "scenes.json").write_text("[]")
+    # Neither catalogue summary is a scene list; both must be ignored.
+    (data / "scenes.summary.json").write_text('{"count": 0}')
+    (data / "scenes.2026-11-26.summary.json").write_text('{"count": 0}')
+    (data / "scenes.2026-11-26.json").write_text("[]")
+    old = data / "scenes.2026-11-27.json"
+    old.write_bytes((FIXTURES / "scenes.json").read_bytes())
+    result = run_cli(data)
+    assert result.returncode == 0, result.stderr
+    summary = json.loads((data / "runs" / SCENE / "ais_lookup.summary.json").read_text())
+    assert summary["scene_source"] == "catalogue"
+    assert summary["acquisition_time_utc"] == "2026-11-27T20:00:00.000000+00:00"
+    assert summary["output_ships"] == 7
+    assert summary["input_files"] == [str(archive), str(ais.ROOT / "config.yaml"), str(old)]
+    second = run_cli(data, "--time", "2026-11-28T20:00:00Z",
+                     "--bbox", "29", "-1", "31", "1")
+    assert second.returncode == 2
+    assert "only allowed for unlisted scenes" in second.stderr
+
+
+def test_current_catalogue_takes_precedence_over_archives(tmp_path):
+    current = tmp_path / "scenes.json"
+    current.write_bytes((FIXTURES / "scenes.json").read_bytes())
+    old = json.loads(current.read_text())
+    old[0]["mid_time"] = "2026-11-27T19:59:59Z"
+    (tmp_path / "scenes.2026-11-27.json").write_text(json.dumps(old))
+    assert ais.resolve_scene(current, SCENE)[0] == TARGET
+
+
+def raster_fixture(data, name="sigma0.tif", *, crs="EPSG:4326", bounds=None, tags=None):
+    fixture = json.loads((FIXTURES / "unlisted_scene.json").read_text())
+    path = data / "runs" / fixture["scene"] / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(path, "w", driver="GTiff", count=1, dtype="uint8",
+                       width=2, height=2, crs=crs,
+                       transform=from_bounds(*(bounds or fixture["bbox"]), 2, 2)) as source:
+        source.update_tags(**(tags or {"scene_id": fixture["scene"]}))
+    return fixture, path
+
+
+@pytest.mark.parametrize("name", ["sigma0.tif", "prep.tif"])
+def test_unlisted_live_product_cli_uses_midpoint_and_raster_bounds(archive, name):
+    data = archive.parent.parent
+    fixture, raster = raster_fixture(data, name)
+    (data / "scenes.json").write_text("[]")
+    (data / "scenes.2026-11-27.json").write_text("[]")
+    with sqlite3.connect(archive) as db:
+        db.execute("DELETE FROM positions")
+        db.execute("INSERT INTO positions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (271000001, fixture["midpoint"], 0, 30, 0, None, None, "PositionReport"))
+    before = raster.read_bytes()
+    result = run_cli(data, scene=fixture["scene"])
+    assert result.returncode == 0, result.stderr
+    assert "derived" in result.stderr
+    assert "product name" in result.stderr
+    assert fixture["midpoint"] in result.stderr
+    assert str(raster) in result.stderr
+    directory = raster.parent
+    summary = json.loads((directory / "ais_lookup.summary.json").read_text())
+    assert summary["scene_source"] == "product_name_raster_bounds"
+    assert summary["acquisition_time_utc"] == fixture["midpoint"]
+    assert ais.shape(summary["footprint"]).bounds == pytest.approx(fixture["bbox"])
+    assert summary["input_files"] == [str(archive), str(ais.ROOT / "config.yaml"), str(raster)]
+    rows = pq.read_table(directory / "ais_at_scene.parquet").to_pylist()
+    assert len(rows) == 1
+    assert rows[0]["seconds_to_nearest_report"] == 0
+    assert rows[0]["acquisition_time_utc"] == ais.utc_time(fixture["midpoint"])
+    assert raster.read_bytes() == before
+
+
+def test_raster_fallback_transforms_bounds_without_reading_pixels(tmp_path, monkeypatch):
+    fixture = json.loads((FIXTURES / "unlisted_scene.json").read_text())
+    _, raster = raster_fixture(tmp_path, crs="EPSG:3857", bounds=fixture["mercator_bounds"])
+    # sigma0 must win even when a different prep bbox is available.
+    raster_fixture(tmp_path, "prep.tif")
+    real_open = rasterio.open
+    opened = []
+
+    class MetadataOnly:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.source.close()
+
+        def __getattr__(self, name):
+            assert name in {"bounds", "crs", "tags"}, f"non-metadata raster access: {name}"
+            return getattr(self.source, name)
+
+    def metadata_open(path, mode="r", **kwargs):
+        assert mode == "r"
+        opened.append(Path(path))
+        proxy = MetadataOnly()
+        proxy.source = real_open(path, mode, **kwargs)
+        return proxy
+
+    monkeypatch.setattr(rasterio, "open", metadata_open)
+    target, footprint, provenance = ais.resolve_scene(tmp_path / "scenes.json", fixture["scene"])
+    assert target == ais.utc_time(fixture["midpoint"])
+    assert ais.shape(footprint).bounds == pytest.approx(fixture["mercator_bbox"])
+    assert provenance == "product_name_raster_bounds"
+    assert opened == [raster]
+
+
+@pytest.mark.parametrize("invalid,expected", [
+    ({"crs": None}, "CRS"),
+    ({"tags": {"scene_id": SCENE}}, "disagrees"),
+])
+def test_raster_fallback_rejects_invalid_metadata(tmp_path, invalid, expected):
+    fixture, raster = raster_fixture(tmp_path, **invalid)
+    result = run_cli(tmp_path, scene=fixture["scene"])
+    assert result.returncode == 2
+    assert expected in result.stderr
+    assert sorted(path.name for path in raster.parent.iterdir()) == [raster.name]
 
 
 def test_fallback_cli_offset_time_and_custom_settings(archive, tmp_path):

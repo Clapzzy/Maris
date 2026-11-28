@@ -15,3 +15,9 @@ The report count includes all position messages in the inclusive time window.
 For buffer tests, 0.04 degrees beyond the equatorial east edge is 4452.8 m
 (inside 5 km); 0.05 degrees is 5566.0 m (outside). Polygon/corner tests use
 deliberately generous margins so projection distortion cannot change the answer.
+
+`unlisted_scene.json` uses the product name from the reported failure, with a
+synthetic bbox. Its 04:04:37..04:05:02 interval is 25 seconds, so the midpoint
+is 04:04:49.5 UTC. Tests generate 2x2 GeoTIFFs in temporary directories.
+The Web Mercator bounds are the hand-calculated projection of [0, 0, 1, 1]:
+x = 6378137 * pi/180; y = 6378137 * ln(tan(pi/4 + pi/360)).

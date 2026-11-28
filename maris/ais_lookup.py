@@ -11,18 +11,21 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import time
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 from pyproj import Geod, Transformer
+import rasterio
+from rasterio.warp import transform_bounds
 from shapely.geometry import Point, box, mapping, shape
 from shapely.ops import transform
 import yaml
 
 
-from maris.scene_id import canonical, data_root, run_dir
+from maris.scene_id import canonical, data_root, interval, run_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 GEOD = Geod(ellps="WGS84")
@@ -139,22 +142,58 @@ def lookup(path, target, footprint, settings):
                   "window_start_utc": start, "window_end_utc": end}
 
 
-def resolve_scene(catalogue, scene, explicit_time=None, bbox=None):
-    """Read task-002 scene fields; accept common UTC field-name spellings."""
+def scene_from_raster(data, scene):
+    """Use product time and georeferencing only; never load radar pixels."""
+    directory = run_dir(scene, data)
+    raster = next((directory / name for name in ("sigma0.tif", "prep.tif")
+                   if (directory / name).exists()), None)
+    if raster is None:
+        raise ValueError("scene is not listed and no sigma0.tif or prep.tif exists; "
+                         "supply --time ISO --bbox W S E N")
+    with rasterio.open(raster) as source:
+        if source.crs is None:
+            raise ValueError(f"{raster} has no CRS for scene bbox")
+        tags = source.tags()
+        for key in ("scene_id", "product_name"):
+            if key in tags and canonical(tags[key]) != scene:
+                raise ValueError(f"{raster} {key} disagrees with requested scene")
+        bounds = transform_bounds(source.crs, "EPSG:4326", *source.bounds)
+    footprint = mapping(box(*bounds))
+    metric_footprint(footprint)
+    start, stop = interval(scene)
+    target = start + (stop - start) / 2
+    print(f"AIS lookup: scene is not listed; derived acquisition midpoint {iso_time(target)} "
+          f"from product name and bbox {bounds} from {raster} (raster metadata only)",
+          file=sys.stderr, flush=True)
+    return target, footprint, raster
+
+
+def resolve_scene(catalogue, scene, explicit_time=None, bbox=None, *, input_files=None):
+    """Prefer current/archived catalogues, then explicit inputs or raster bounds."""
     scene = canonical(scene)
     if (explicit_time is None) != (bbox is None):
         raise ValueError("--time and --bbox must be supplied together")
-    records = []
-    if catalogue.exists():
-        with catalogue.open() as source:
+    catalogues = [catalogue] + sorted(
+        path for path in catalogue.parent.glob("scenes*.json")
+        if path != catalogue and not path.name.endswith(".summary.json")
+    )
+    found = []
+    for path in catalogues:
+        if not path.exists():
+            continue
+        with path.open() as source:
             records = json.load(source)
         if isinstance(records, dict):
             records = records["scenes"]
         if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
-            raise ValueError("scenes.json must contain a scene list")
-    found = [record for record in records if canonical(record.get("name", record.get("product_name"))) == scene]
-    if len(found) > 1:
-        raise ValueError("duplicate scene in catalogue")
+            raise ValueError(f"{path.name} must contain a scene list")
+        found = [record for record in records if canonical(record.get("name", record.get("product_name"))) == scene]
+        if len(found) > 1:
+            raise ValueError(f"duplicate scene in catalogue: {path}")
+        if found:
+            if input_files is not None:
+                input_files.append(str(path))
+            break
     if found:
         if explicit_time is not None:
             raise ValueError("--time/--bbox overrides are only allowed for unlisted scenes")
@@ -175,15 +214,18 @@ def resolve_scene(catalogue, scene, explicit_time=None, bbox=None):
             target = start + (stop - start) / 2
         footprint = record["footprint"]
         provenance = "catalogue"
-    else:
-        if explicit_time is None:
-            raise ValueError("scene is not listed; supply --time ISO --bbox W S E N")
+    elif explicit_time is not None:
         target = utc_time(explicit_time)
         west, south, east, north = bbox
         if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
             raise ValueError("invalid --bbox; expected W S E N in longitude/latitude")
         footprint = mapping(box(west, south, east, north))
         provenance = "explicit_time_bbox"
+    else:
+        target, footprint, raster = scene_from_raster(catalogue.parent, scene)
+        provenance = "product_name_raster_bounds"
+        if input_files is not None:
+            input_files.append(str(raster))
     metric_footprint(footprint)  # Validate before creating any run output.
     return target, footprint, provenance
 
@@ -202,7 +244,9 @@ def write_scene(data, scene, settings, config_path, explicit_time=None, bbox=Non
     scene = canonical(scene)
     data = Path(data).resolve()
     catalogue = data / "scenes.json"
-    target, footprint, provenance = resolve_scene(catalogue, scene, explicit_time, bbox)
+    scene_inputs = []
+    target, footprint, provenance = resolve_scene(
+        catalogue, scene, explicit_time, bbox, input_files=scene_inputs)
     archive = data / "ais" / "ais.sqlite"
     directory = run_dir(scene, data)
     parquet_path = directory / "ais_at_scene.parquet"
@@ -220,8 +264,7 @@ def write_scene(data, scene, settings, config_path, explicit_time=None, bbox=Non
     summary.update({
         "scene_id": scene, "acquisition_time_utc": iso_time(target), "scene_source": provenance,
         "footprint": footprint, "thresholds": dict(settings),
-        "input_files": [str(archive), str(Path(config_path).resolve())]
-                       + ([str(catalogue)] if provenance == "catalogue" else []),
+        "input_files": [str(archive), str(Path(config_path).resolve())] + scene_inputs,
         "output_files": [str(parquet_path)],
         "semantics": {
             "sog_cog": "nearest report; earlier wins ties; knots/degrees",
@@ -272,7 +315,8 @@ def main():
         settings = load_settings(args.config)
         data = data_root()
         summary = write_scene(data, args.scene, settings, args.config, args.time, args.bbox)
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, yaml.YAMLError) as error:
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, yaml.YAMLError,
+            rasterio.errors.RasterioError) as error:
         parser.error(f"AIS lookup: {error}")
     print(f"AIS at scene={args.scene} ships={summary['output_ships']} "
           f"interpolated={summary['counts_by_method']['interpolated']} "
