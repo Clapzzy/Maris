@@ -175,6 +175,300 @@ def test_ais_preference_is_local_to_scene_window(kit_data):
     assert area["bounds"][1] > 43.04
 
 
+CENTERS = json.loads((FIXTURES / "centers.json").read_text())
+
+
+def test_centered_make_uses_requested_points_without_ais(kit_data):
+    data, config = kit_data
+    centers = [CENTERS["interior"], [29.12, 43.07]]
+    manifest = labelkit.make_kit(SCENE, data, data / "kit", size_km=CENTERS["size_km"],
+                                 centers=centers, config_path=config)
+    assert list(manifest["areas"]) == ["a01", "a02"]
+    geod = Geod(ellps="WGS84")
+    for area, center in zip(manifest["areas"].values(), centers):
+        west, south, east, north = area["bounds"]
+        assert [(west+east)/2, (south+north)/2] == pytest.approx(center, abs=1e-8)
+        assert area["requested_center"] == center
+        assert area["sea_fraction"] == pytest.approx(1)
+        assert area["ais_positions"] == 0
+        assert geod.inv(west, south, west, north)[2] == pytest.approx(5000, rel=1e-4)
+        assert geod.inv(west, (south+north)/2, east, (south+north)/2)[2] == pytest.approx(5000, rel=1e-4)
+
+
+@pytest.mark.parametrize("case", CENTERS["edge_cases"])
+def test_centered_make_clamps_square_inside_raster(kit_data, case):
+    data, config = kit_data
+    manifest = labelkit.make_kit(SCENE, data, data / "kit", size_km=5,
+                                 centers=[case["center"]], config_path=config)
+    area = manifest["areas"]["a01"]
+    west, south, east, north = area["bounds"]
+    assert west >= 29 and south >= 43 and east <= 29.16 and north <= 43.1
+    for side in case["touch"]:
+        assert dict(west=west, south=south, east=east, north=north)[side] == pytest.approx(
+            dict(west=29, south=43, east=29.16, north=43.1)[side], abs=1e-10)
+    assert area["requested_center"] == case["center"]
+    geod = Geod(ellps="WGS84")
+    assert geod.inv(west, south, west, north)[2] == pytest.approx(5000, rel=1e-4)
+    assert geod.inv(west, (south+north)/2, east, (south+north)/2)[2] == pytest.approx(5000, rel=1e-4)
+
+
+@pytest.mark.parametrize("land_east,accepted", [(CENTERS["half_sea_land_east"], True),
+                                                (CENTERS["too_little_sea_land_east"], False)])
+def test_centered_make_reports_coastal_sea_fraction_and_rejects_under_30_percent(kit_data, land_east, accepted):
+    data, config = kit_data
+    pyogrio.raw.write(str(data / "context" / "land.gpkg"),
+                     shapely.to_wkb([box(29, 43, land_east, 43.1)]), [], [],
+                     driver="GPKG", geometry_type="Polygon", crs="EPSG:4326")
+    out = data / "kit"
+    if accepted:
+        manifest = labelkit.make_kit(SCENE, data, out, size_km=5,
+                                     centers=[CENTERS["coastal_center"]], config_path=config)
+        assert manifest["areas"]["a01"]["sea_fraction"] == pytest.approx(.5, abs=.01)
+    else:
+        with pytest.raises(ValueError, match="sea fraction.*0.30"):
+            labelkit.make_kit(SCENE, data, out, size_km=5,
+                              centers=[CENTERS["coastal_center"]], config_path=config)
+        assert not out.exists()
+
+
+@pytest.mark.parametrize("center", CENTERS["invalid_centers"] + [[float("nan"), 43], [29, float("inf")]])
+def test_centered_make_rejects_invalid_coordinates(kit_data, center):
+    data, config = kit_data
+    with pytest.raises(ValueError, match="center"):
+        labelkit.make_kit(SCENE, data, data / "kit", size_km=5, centers=[center], config_path=config)
+    assert not (data / "kit").exists()
+
+
+def test_centered_make_refuses_oversize_area(kit_data):
+    data, config = kit_data
+    with pytest.raises(ValueError, match="fit"):
+        labelkit.make_kit(SCENE, data, data / "kit", size_km=25,
+                          centers=[CENTERS["interior"]], config_path=config)
+    assert not (data / "kit").exists()
+
+
+
+def kit_snapshot(directory):
+    return {str(path.relative_to(directory)): path.read_bytes()
+            for path in directory.rglob("*") if path.is_file()}
+
+
+def test_centered_append_merges_manifest_and_preserves_prior_kits(kit_data):
+    data, config = kit_data
+    out = data / "kit"
+    original = labelkit.make_kit(SCENE, data, out, 1, 5, config_path=config)
+    before = kit_snapshot(out)
+    manifest = labelkit.make_kit(SCENE, data, out, size_km=3,
+                                 centers=[CENTERS["interior"], [29.12, 43.07]], config_path=config)
+    assert list(manifest["areas"]) == ["a01", "a02", "a03"]
+    assert manifest["areas"]["a01"] == original["areas"]["a01"]
+    assert manifest["size_km"] is None  # Sizes differ; each area reports its own.
+    assert [area["size_km"] for area in manifest["areas"].values()] == [5, 3, 3]
+    for name, content in before.items():
+        if name not in ("manifest.json", "labelkit.summary.json"):
+            assert (out / name).read_bytes() == content
+    assert json.loads((out / "manifest.json").read_text()) == manifest
+    summary = json.loads((out / "labelkit.summary.json").read_text())
+    assert summary["area_count"] == 3 and summary["added_area_ids"] == ["a02", "a03"]
+    assert summary["areas"] == manifest["areas"]
+    for name in ("a02", "a03"):
+        area = manifest["areas"][name]
+        assert (out / f"{area['prefix']}.zip").is_file()
+        assert (out / name / f"{area['prefix']}_vv.tif").is_file()
+
+
+def test_centered_append_continues_after_existing_folders_zips_and_manifest_ids(returns, kit_data):
+    _, directory, original = returns
+    data, config = kit_data
+    (directory / "a07").mkdir()
+    old_zip = directory / "S1D_20261124T040437_a09.zip"
+    old_zip.write_bytes(b"already sent to annotator")
+    before = kit_snapshot(directory)
+    manifest = labelkit.make_kit(SCENE, data, directory, size_km=5,
+                                 centers=[CENTERS["interior"]], config_path=config)
+    assert list(manifest["areas"]) == ["a01", "a02", "a10"]
+    assert {key: manifest["areas"][key] for key in original["areas"]} == original["areas"]
+    assert old_zip.read_bytes() == before[old_zip.name]
+    assert (directory / "a07").is_dir()
+
+
+@pytest.mark.parametrize("field,value", [("split", "train"), ("scene_id", "different scene"),
+                                          ("acquisition_time", "2026-11-24T05:04:37+00:00")])
+def test_centered_append_rejects_manifest_provenance_conflicts_without_changes(kit_data, field, value):
+    data, config = kit_data
+    out = data / "kit"
+    manifest = labelkit.make_kit(SCENE, data, out, 1, 5, config_path=config)
+    manifest[field] = value
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    before = kit_snapshot(out)
+    with pytest.raises(ValueError, match=field):
+        labelkit.make_kit(SCENE, data, out, size_km=5,
+                          centers=[CENTERS["interior"]], config_path=config)
+    assert kit_snapshot(out) == before
+
+
+def test_centered_append_refuses_directory_without_manifest(kit_data):
+    data, config = kit_data
+    out = data / "kit"
+    out.mkdir()
+    with pytest.raises(ValueError, match="manifest.json"):
+        labelkit.make_kit(SCENE, data, out, size_km=5,
+                          centers=[CENTERS["interior"]], config_path=config)
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("failure", ["crop", "zip", "manifest"])
+def test_centered_append_failure_preserves_existing_kit(kit_data, monkeypatch, failure):
+    data, config = kit_data
+    out = data / "kit"
+    labelkit.make_kit(SCENE, data, out, 1, 5, config_path=config)
+    before = kit_snapshot(out)
+    if failure == "crop":
+        def fail_crop(*args, **kwargs):
+            raise OSError("synthetic crop failure")
+        monkeypatch.setattr(labelkit, "crop_band", fail_crop)
+    elif failure == "zip":
+        link = labelkit.os.link
+        def fail_zip(source, target, *args, **kwargs):
+            if Path(target).parent == out and str(target).endswith("_a03.zip"):
+                raise OSError("synthetic zip failure")
+            return link(source, target, *args, **kwargs)
+        monkeypatch.setattr(labelkit.os, "link", fail_zip)
+    else:
+        replace = Path.replace
+        failed = False
+        def fail_manifest(source, target):
+            nonlocal failed
+            if Path(target) == out / "manifest.json" and not failed:
+                failed = True
+                raise OSError("synthetic manifest failure")
+            return replace(source, target)
+        monkeypatch.setattr(Path, "replace", fail_manifest)
+    with pytest.raises(OSError, match=f"synthetic {failure} failure"):
+        labelkit.make_kit(SCENE, data, out, size_km=5,
+                          centers=[CENTERS["interior"], [29.12, 43.07]], config_path=config)
+    assert kit_snapshot(out) == before
+    assert sorted(path.name for path in out.iterdir() if path.is_dir()) == ["a01"]
+
+
+def test_centered_append_refuses_concurrent_writer(kit_data):
+    data, config = kit_data
+    out = data / "kit"
+    labelkit.make_kit(SCENE, data, out, 1, 5, config_path=config)
+    (out / ".labelkit.lock").write_text("another maker")
+    before = kit_snapshot(out)
+    with pytest.raises(FileExistsError, match="lock"):
+        labelkit.make_kit(SCENE, data, out, size_km=5,
+                          centers=[CENTERS["interior"]], config_path=config)
+    assert kit_snapshot(out) == before
+
+
+
+def test_center_cli_repeated_points_append_collect_and_score(kit_data, monkeypatch, capsys):
+    data, config = kit_data
+    out = data / "kit"
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    command = ["make", "--scene", SCENE, "--size-km", "3", "--split", "test",
+               "--out", str(out), "--config", str(config)]
+    labelkit.main(command + ["--center", "29.08,43.05", "--center", "29.12,43.07"])
+    original = json.loads(capsys.readouterr().out)
+    assert list(original["areas"]) == ["a01", "a02"]
+    assert original["areas"]["a01"]["requested_center"] == [29.08, 43.05]
+    assert original["areas"]["a02"]["requested_center"] == [29.12, 43.07]
+    labelkit.main(command + ["--center", "29.04,43.05"])
+    manifest = json.loads(capsys.readouterr().out)
+    assert list(manifest["areas"]) == ["a01", "a02", "a03"]
+    assert manifest["areas"]["a01"] == original["areas"]["a01"]
+    returned = data / "returned"
+    returned.mkdir()
+    for area_id, (lon, lat) in [("a01", [29.08, 43.05]), ("a03", [29.04, 43.05])]:
+        write_geojson(returned / f"{area_id}_ships.geojson",
+                      [ship(box(lon-.0001, lat-.0001, lon+.0001, lat+.0001))])
+    labelkit.main(["collect", "--scene", SCENE, "--in", str(returned),
+                   "--manifest", str(out / "manifest.json")])
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["label_count"] == 2 and set(summary["counts_by_area"]) == {"a01", "a03"}
+    # Two ship centres match, another detection in a03 is FP; a02 was not returned.
+    detections = [dict(type="Feature", id=name, geometry=dict(type="Point", coordinates=point),
+                       properties=dict(method="cfar")) for name, point in
+                  [("old", [29.08, 43.05]), ("new", [29.04, 43.05]),
+                   ("false", [29.045, 43.05]), ("unlabelled", [29.12, 43.07])]]
+    write_geojson(data / "runs" / SCENE / "detect.geojson", detections,
+                  **scene_metadata(SCENE), method="cfar")
+    report = accuracy.accuracy_scene(SCENE, data / "labels" / f"{SCENE}.geojson", data)
+    assert tuple(report["overall"][key] for key in ("tp", "fp", "fn")) == (2, 1, 0)
+    assert report["overall"]["precision"] == pytest.approx(2/3)
+    assert report["excluded_outside_labelled_areas_count"] == 1
+
+
+@pytest.mark.parametrize("value", ["29", "29,43,0", "east,north", "nan,43", "29,inf", "181,43", "29,91"])
+def test_center_cli_rejects_invalid_lon_lat(kit_data, monkeypatch, capsys, value):
+    data, config = kit_data
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    with pytest.raises(SystemExit) as error:
+        labelkit.main(["make", "--scene", SCENE, "--center", value,
+                       "--out", str(data / "kit"), "--config", str(config)])
+    assert error.value.code == 2
+    assert "finite WGS84 LON,LAT" in capsys.readouterr().err
+    assert not (data / "kit").exists()
+
+
+def test_center_cli_refuses_both_selection_modes(kit_data, monkeypatch, capsys):
+    data, config = kit_data
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    with pytest.raises(SystemExit) as error:
+        labelkit.main(["make", "--scene", SCENE, "--areas", "1", "--center", "29.08,43.05",
+                       "--out", str(data / "kit"), "--config", str(config)])
+    assert error.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+    assert not (data / "kit").exists()
+
+
+def test_center_cli_sulina_anchorage_synthetic_raster(kit_data, monkeypatch, capsys):
+    data, config = kit_data
+    fixture = CENTERS["sulina"]
+    with rasterio.open(data / "runs" / SCENE / "sigma0.tif", "r+") as source:
+        source.transform = from_origin(*fixture["raster_origin"], .001, .001)
+    pyogrio.raw.write(str(data / "context" / "land.gpkg"),
+                     shapely.to_wkb([box(*fixture["land_bounds"])]), [], [],
+                     driver="GPKG", geometry_type="Polygon", crs="EPSG:4326")
+    monkeypatch.setenv("MARIS_DATA", str(data))
+    labelkit.main(["make", "--scene", SCENE, "--center", "29.80,45.12", "--size-km", "5",
+                   "--out", str(data / "kit"), "--config", str(config)])
+    manifest = json.loads(capsys.readouterr().out)
+    area = manifest["areas"]["a01"]
+    assert area["requested_center"] == fixture["center"]
+    west, south, east, north = area["bounds"]
+    assert [(west+east)/2, (south+north)/2] == pytest.approx(fixture["center"], abs=1e-8)
+    assert area["sea_fraction"] == 1 and area["ais_positions"] == 0
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_center_sea_floor_includes_exactly_30_percent_with_bounded_sampling(kit_data, accepted):
+    data, config = kit_data
+    settings = labelkit.settings_at(config)
+    fixture = CENTERS["sample_floor"]
+    sample = settings["selection_sample_px"] = fixture["sample_px"]
+    columns = fixture["accepted_columns" if accepted else "rejected_columns"]
+    pixels = np.full((2, sample, sample), np.nan, dtype="float32")
+    pixels[:, :, :columns] = .01  # Exactly 30/100 or 20/100 valid sea pixels.
+    with rasterio.open(data / "runs" / SCENE / "sigma0.tif") as source:
+        class SampleSource:
+            bounds = source.bounds
+            transform = source.transform
+
+            def read(self, **kwargs):
+                assert kwargs["window"] is not None
+                assert kwargs["out_shape"] == (2, sample, sample)
+                return pixels
+        if accepted:
+            selected = labelkit.centered_areas(SampleSource(), [], [], [CENTERS["interior"]], 5, settings)
+            assert selected["a01"]["sea_fraction"] == .30
+        else:
+            with pytest.raises(ValueError, match="sea fraction 0.200 below 0.30"):
+                labelkit.centered_areas(SampleSource(), [], [], [CENTERS["interior"]], 5, settings)
+
+
 @pytest.fixture
 def returns(tmp_path):
     directory = tmp_path / "returned"

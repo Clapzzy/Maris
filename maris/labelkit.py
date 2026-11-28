@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import timedelta
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import struct
 import tempfile
@@ -44,8 +45,9 @@ def settings_at(path):
         low, high = settings[key]
         if not (math.isfinite(low) and math.isfinite(high) and low < high):
             raise ValueError(f"invalid labelkit.{key}")
-    if not 0 <= settings["min_sea_fraction"] <= 1:
-        raise ValueError("invalid labelkit.min_sea_fraction")
+    for key in ("min_sea_fraction", "center_min_sea_fraction"):
+        if not 0 <= settings[key] <= 1:
+            raise ValueError(f"invalid labelkit.{key}")
     for key in ("ais_window_minutes", "block_size_px", "selection_sample_px"):
         if type(settings[key]) is not int or settings[key] <= 0:
             raise ValueError(f"invalid labelkit.{key}")
@@ -88,6 +90,52 @@ def ais_positions(data, metadata, settings):
     return points, inputs
 
 
+def area_properties(source, land, points, area, settings):
+    """Measure sea conservatively using land geometry and a bounded radar sample."""
+    window = from_bounds(*area.bounds, source.transform)
+    sample = settings["selection_sample_px"]
+    pixels = source.read(window=window, out_shape=(2, sample, sample))
+    affine = rasterio.transform.from_bounds(*area.bounds, sample, sample)
+    valid = np.all(np.isfinite(pixels) & (pixels > 0), axis=0)
+    sampled = float(sea_mask(land, valid.shape, affine, valid).mean())
+    project = project_for(area)
+    covered = shapely.union_all([polygon.intersection(area) for polygon in land
+                                if polygon.intersects(area)])
+    sea_fraction = 1 - transform(project, covered).area / transform(project, area).area
+    return dict(bounds=list(area.bounds), sea_fraction=min(sea_fraction, sampled),
+                ais_positions=sum(area.covers(p) for p in points))
+
+
+def centered_areas(source, land, points, centers, size_km, settings):
+    """Place geographic metric squares, translating edge crops into the raster."""
+    geod = Geod(ellps="WGS84")
+    west, south, east, north = source.bounds
+    selected = {}
+    for index, center in enumerate(centers, 1):
+        if (len(center) != 2 or not all(math.isfinite(value) for value in center)
+                or not (-180 <= center[0] <= 180 and -90 < center[1] < 90)):
+            raise ValueError("center must be a finite WGS84 LON,LAT pair")
+        lon, lat = center
+        half = size_km * 500
+        sizing_lat = min(max(lat, south), north)
+        dy = geod.fwd(0, sizing_lat, 0, half)[1] - geod.fwd(0, sizing_lat, 180, half)[1]
+        if not 0 < dy <= north - south:
+            raise ValueError("size-km does not fit raster latitude span")
+        bottom = min(max(lat - dy / 2, south), north - dy)
+        middle = bottom + dy / 2
+        dx = 2 * geod.fwd(0, middle, 90, half)[0]
+        if not 0 < dx <= east - west:
+            raise ValueError("size-km does not fit raster longitude span")
+        left = min(max(lon - dx / 2, west), east - dx)
+        area = area_properties(source, land, points, box(left, bottom, left + dx, bottom + dy), settings)
+        if area["sea_fraction"] < settings["center_min_sea_fraction"]:
+            raise ValueError(f"center {lon},{lat}: sea fraction {area['sea_fraction']:.3f} "
+                             f"below {settings['center_min_sea_fraction']:.2f}")
+        area.update(requested_center=list(center), size_km=size_km)
+        selected[f"a{index:02d}"] = area
+    return selected
+
+
 def select_areas(source, land, points, count, size_km, settings):
     """Rank a deterministic non-overlapping geographic grid, preferring AIS.
 
@@ -112,20 +160,9 @@ def select_areas(source, land, points, count, size_km, settings):
         x = west
         while x + dx <= east + 1e-10:
             area = box(x, y, x + dx, top)
-            window = from_bounds(*area.bounds, source.transform)
-            sample = settings["selection_sample_px"]
-            pixels = source.read(window=window, out_shape=(2, sample, sample))
-            affine = rasterio.transform.from_bounds(*area.bounds, sample, sample)
-            valid = np.all(np.isfinite(pixels) & (pixels > 0), axis=0)
-            sampled = float(sea_mask(land, valid.shape, affine, valid).mean())
-            project = project_for(area)
-            covered = shapely.union_all([polygon.intersection(area) for polygon in land
-                                        if polygon.intersects(area)])
-            sea_fraction = 1 - transform(project, covered).area / transform(project, area).area
-            fraction = min(sea_fraction, sampled)
-            if fraction >= settings["min_sea_fraction"]:
-                candidates.append(dict(bounds=list(area.bounds), sea_fraction=fraction,
-                                       ais_positions=sum(area.covers(p) for p in points)))
+            item = area_properties(source, land, points, area, settings)
+            if item["sea_fraction"] >= settings["min_sea_fraction"]:
+                candidates.append(item)
             x += dx
         y = top
     # AIS is a preference among eligible sea areas; highest sea fraction wins within it.
@@ -189,21 +226,89 @@ def annotator_readme(prefix):
 """
 
 
-def make_kit(scene, data, out, areas, size_km=25, split="test", config_path=ROOT / "config.yaml"):
+@contextmanager
+def kit_manifest(out, metadata, split, append):
+    """Lock an existing kit while checking provenance and extending its manifest."""
+    if out.is_symlink() or (out.exists() and (not append or not out.is_dir())):
+        raise FileExistsError(f"refusing to overwrite {out}")
+    if not out.exists():
+        yield {}
+        return
+    lock = out / ".labelkit.lock"
+    with lock.open("x"):
+        try:
+            path = out / "manifest.json"
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("existing output needs a regular manifest.json")
+            manifest = json.loads(path.read_text())
+            validate_provenance(manifest, metadata, "manifest")
+            if manifest.get("split") != split:
+                raise ValueError("split disagrees with existing manifest")
+            areas = manifest.get("areas")
+            if (not isinstance(areas, dict) or not areas
+                    or any(not re.fullmatch(r"a\d+", name) for name in areas)):
+                raise ValueError("invalid existing manifest areas")
+            yield manifest
+        finally:
+            lock.unlink()
+
+
+def append_kit(stage, out, selected):
+    """Publish new files exclusively; roll back additions if publication fails."""
+    names = ("labelkit.summary.json", "manifest.json")
+    previous = {}
+    for name in names:
+        path = out / name
+        if path.is_symlink():
+            raise FileExistsError(f"refusing to overwrite symlink {path}")
+        previous[name] = path.read_bytes() if path.exists() else None
+    folders, zips, replaced = [], [], []
+    try:
+        for area_id in selected:
+            folder = out / area_id
+            folder.mkdir()  # Exclusive: never replace an existing area directory.
+            folders.append(folder)
+            publish(stage / area_id, folder, [p.name for p in (stage / area_id).iterdir()])
+        zip_names = [f"{area['prefix']}.zip" for area in selected.values()]
+        publish(stage, out, zip_names)
+        zips = [out / name for name in zip_names]
+        for name in names:
+            (stage / name).replace(out / name)
+            replaced.append(name)
+    except OSError:
+        for name in reversed(replaced):
+            if previous[name] is None:
+                (out / name).unlink()
+            else:
+                (stage / name).write_bytes(previous[name])
+                (stage / name).replace(out / name)
+        for path in zips:
+            path.unlink()
+        for folder in folders:
+            shutil.rmtree(folder)
+        raise
+
+
+def make_kit(scene, data, out, areas=None, size_km=25, split="test", config_path=ROOT / "config.yaml",
+             centers=None):
     started = time.perf_counter()
     metadata, settings = scene_metadata(scene), settings_at(config_path)
-    if type(areas) is not int or areas <= 0 or not math.isfinite(size_km) or size_km <= 0:
+    if not math.isfinite(size_km) or size_km <= 0:
+        raise ValueError("areas and size-km must be positive")
+    if centers is not None:
+        if not centers or areas is not None:
+            raise ValueError("provide centers or areas, exclusively")
+    elif type(areas) is not int or areas <= 0:
         raise ValueError("areas and size-km must be positive")
     if split not in SPLITS:
         raise ValueError("invalid split")
     out = Path(out)
-    if out.exists() or out.is_symlink():
-        raise FileExistsError(f"refusing to overwrite {out}")
     source_path = Path(data) / "runs" / scene / "sigma0.tif"
     land_path = Path(data) / "context" / "land.gpkg"
     points, ais_inputs = ais_positions(data, metadata, settings)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".labelkit-", dir=out.parent) as temporary:
+    with kit_manifest(out, metadata, split, centers is not None) as previous, \
+            tempfile.TemporaryDirectory(prefix=".labelkit-", dir=out.parent) as temporary:
         stage = Path(temporary) / "kit"
         stage.mkdir()
         with rasterio.Env(GDAL_CACHEMAX=settings["block_size_px"] ** 2 * 32), rasterio.open(source_path) as source:
@@ -211,13 +316,22 @@ def make_kit(scene, data, out, areas, size_km=25, split="test", config_path=ROOT
             if source.transform.b or source.transform.d or source.transform.a <= 0 or source.transform.e >= 0:
                 raise ValueError("sigma0.tif must use a north-up grid")
             land = read_land(land_path, source.bounds)
-            selected = select_areas(source, land, points, areas, size_km, settings)
+            selected = (centered_areas(source, land, points, centers, size_km, settings)
+                        if centers is not None else select_areas(source, land, points, areas, size_km, settings))
+            used = [int(name[1:]) for name in previous.get("areas", {})]
+            if previous:
+                for path in out.iterdir():
+                    token = re.search(r"(?:^|_)(a\d+)(?=_|\.|$)", path.name, re.IGNORECASE)
+                    if token:
+                        used.append(int(token.group(1)[1:]))
+            offset = max(used, default=0)
+            selected = {f"a{i:02d}": area for i, area in enumerate(selected.values(), offset + 1)}
             short = f"{scene[:3]}_{scene.split('_')[4]}"
             for area_id, area in selected.items():
                 folder = stage / area_id
                 folder.mkdir()
                 prefix = f"{short}_{area_id}"
-                area["prefix"] = prefix
+                area.update(prefix=prefix, size_km=size_km)
                 for band, name in enumerate(("vv", "vh"), 1):
                     crop_band(source, folder / f"{prefix}_{name}.tif", area["bounds"], band,
                               settings[f"{name}_db_range"], dict(metadata, area_id=area_id), settings)
@@ -227,15 +341,22 @@ def make_kit(scene, data, out, areas, size_km=25, split="test", config_path=ROOT
                 with zipfile.ZipFile(stage / f"{prefix}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
                     for path in sorted(folder.iterdir()):
                         archive.write(path, path.name)
-        manifest = dict(type="labelkit", **metadata, split=split, size_km=size_km, areas=selected)
+        merged = {**previous.get("areas", {}), **selected}
+        sizes = {area.get("size_km", previous.get("size_km")) for area in merged.values()}
+        manifest = dict(previous, type="labelkit", **metadata, split=split,
+                        size_km=next(iter(sizes)) if len(sizes) == 1 else None, areas=merged)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        summary = dict(manifest, step="labelkit", area_count=len(selected), thresholds=settings,
+        summary = dict(manifest, step="labelkit", area_count=len(merged), added_area_ids=list(selected), thresholds=settings,
                        input_files=[str(source_path), str(land_path), *ais_inputs],
-                       selection_rule=("Non-overlapping geodesic row grid; AIS presence then sea fraction. "
+                       selection_rule=(("Requested centers clamped inside raster bounds. " if centers is not None
+                                        else "Non-overlapping geodesic row grid; AIS presence then sea fraction. ") +
                                        "Metric land area capped by sampled valid radar sea coverage."),
                        runtime_seconds=time.perf_counter() - started)
         (stage / "labelkit.summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-        stage.rename(out)
+        if previous:
+            append_kit(stage, out, selected)
+        else:
+            stage.rename(out)
     return manifest
 
 
@@ -424,12 +545,25 @@ def collect_labels(scene, data, directory, manifest_path=None):
     return summary
 
 
+def parse_center(value):
+    try:
+        lon, lat = (float(part) for part in value.split(","))
+        if math.isfinite(lon) and math.isfinite(lat) and -180 <= lon <= 180 and -90 < lat < 90:
+            return [lon, lat]
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("center must be a finite WGS84 LON,LAT pair")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     make = sub.add_parser("make")
     make.add_argument("--scene", required=True)
-    make.add_argument("--areas", required=True, type=int)
+    selection = make.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--areas", type=int, help="choose this many automatic sea areas")
+    selection.add_argument("--center", dest="centers", action="append", type=parse_center,
+                           metavar="LON,LAT", help="place one area per point; repeat to add more; append to existing kits")
     make.add_argument("--size-km", type=float, default=25)
     make.add_argument("--split", choices=SPLITS, default="test")
     make.add_argument("--out", required=True, type=Path)
@@ -444,7 +578,7 @@ def main(argv=None):
             raise ValueError("set MARIS_DATA to the shared data directory")
         if args.command == "make":
             result = make_kit(args.scene, os.environ["MARIS_DATA"], args.out, args.areas,
-                              args.size_km, args.split, args.config)
+                              args.size_km, args.split, args.config, centers=args.centers)
         else:
             result = collect_labels(args.scene, os.environ["MARIS_DATA"], args.directory, args.manifest)
         print(json.dumps(result, allow_nan=False))

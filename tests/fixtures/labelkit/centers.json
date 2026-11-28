@@ -1,0 +1,119 @@
+{
+  "size_km": 5,
+  "interior": [
+    29.08,
+    43.05
+  ],
+  "edge_cases": [
+    {
+      "center": [
+        28.9,
+        42.9
+      ],
+      "touch": [
+        "west",
+        "south"
+      ]
+    },
+    {
+      "center": [
+        29.3,
+        43.2
+      ],
+      "touch": [
+        "east",
+        "north"
+      ]
+    },
+    {
+      "center": [
+        29.001,
+        43.05
+      ],
+      "touch": [
+        "west"
+      ]
+    },
+    {
+      "center": [
+        29.08,
+        43.099
+      ],
+      "touch": [
+        "north"
+      ]
+    },
+    {
+      "center": [
+        180,
+        43.05
+      ],
+      "touch": [
+        "east"
+      ]
+    },
+    {
+      "center": [
+        -180,
+        43.05
+      ],
+      "touch": [
+        "west"
+      ]
+    },
+    {
+      "center": [
+        29.08,
+        89.99
+      ],
+      "touch": [
+        "north"
+      ]
+    }
+  ],
+  "coastal_center": [
+    29.04,
+    43.05
+  ],
+  "half_sea_land_east": 29.04,
+  "too_little_sea_land_east": 29.065,
+  "invalid_centers": [
+    [
+      181,
+      43
+    ],
+    [
+      29,
+      91
+    ],
+    [
+      29
+    ],
+    [
+      29,
+      43,
+      0
+    ]
+  ],
+  "sulina": {
+    "center": [
+      29.8,
+      45.12
+    ],
+    "raster_origin": [
+      29.72,
+      45.17
+    ],
+    "land_bounds": [
+      29.72,
+      45.07,
+      29.74,
+      45.17
+    ]
+  },
+  "sample_floor": {
+    "sample_px": 10,
+    "accepted_columns": 3,
+    "rejected_columns": 2
+  }
+}

@@ -35,3 +35,32 @@ is rejected even with a conflicting class. A 6 m shift passes the centre gate;
 a concentric 48×20 m rectangle has IoU 48/120 (=0.4) and remains distinct.
 Projected shapefile/zip copies of WGS84 polygons must also be rejected after
 reprojection. Both gates must hold: centres within 5 m, metric IoU > 0.5.
+
+`centers.json` supplies explicit point placements on the same raster. An interior
+5 km square must retain its requested centre and both geodesic side lengths;
+edge requests translate the whole square inside [29, 43, 29.16, 43.1]. The
+coastal centre 29.04,43.05 with land ending at longitude 29.04 has 50% sea
+and is accepted despite being below the automatic 70% threshold. Extending
+land east to 29.065 leaves less than 30% sea and must reject the entire kit.
+
+Append tests reuse the generated kit and snapshot every existing file. Area IDs
+continue past both manifest entries and reserved folder/zip names (a07/a09
+means the next is a10). Old areas and zip bytes survive mixed-size appends;
+scene/time/split conflicts and injected crop, zip-publication or manifest-write
+failures leave the original kit intact. A maker lock prevents concurrent merges.
+
+CLI tests repeat `--center LON,LAT`, append another point, then collect only a01
+and a03. Hand counts are TP=2, FP=1, FN=0; a detection in unreturned a02 is
+excluded. The Sulina fixture relocates the synthetic raster to 29.72–29.88°E,
+45.07–45.17°N and checks an area centred at the requested 29.80°E,45.12°N
+without any AIS log. A 10×10 bounded sample with three valid columns has
+exactly 30% sea and passes; two valid columns have 20% sea and fail. Far-out
+valid coordinates also clamp to the raster, retaining the 5 km side lengths.
+
+Point placement uses `--center` instead of `--areas` (repeat once per crop).
+Its 30% sea floor is configurable as `labelkit.center_min_sea_fraction`;
+automatic placement keeps its separate 70% floor and new-output requirement.
+Point placement appends to an existing kit only when scene/time/split agree.
+Areas report requested points, actual bounds, sea fractions and individual
+sizes; the top-level size is null when sizes differ. The merged summary gives
+the total area count and the IDs added by the current invocation.

@@ -190,6 +190,7 @@ labelkit:
   vv_db_range: [-25, 0]
   vh_db_range: [-32, -8]
   min_sea_fraction: 0.70
+  center_min_sea_fraction: 0.30
   ais_window_minutes: 15
   block_size_px: 512
   selection_sample_px: 128
