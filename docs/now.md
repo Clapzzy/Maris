@@ -65,7 +65,7 @@ The live state the command center needs beyond `hk status` and the task files. U
 Running: Codex 042 fix (ingest "Write failed" on real xView3 scenes; then run ingest + benchmark commands it gives), 043 fix (real OSM pipelines via maps.mail.ru mirror; cables stay placeholder), 044 (no "dark" without AIS coverage + gaps/loiter from own AIS log), 045 (classifier v2, gated on beating majority baseline 0.882). xv3-ingest2 failed (Write failed) → 042 fix.
 
 Claude must verify before merge (do not trust Codex receipts alone):
-1. 043: pipelines.geojson really holds OSM TurkStream/Blue Stream/CPC geometry (plot over land.gpkg), licences kept, cables still marked placeholder; rebuild context, `--force risk` both scenes, check nearest_infrastructure values changed sensibly.
+1. 043 DONE 19:05: merged+pushed 4671342; real OSM pipelines (15 segs, plausible extents), context rebuilt, risk rerun: A1F4 5 low, nearest real TurkStream ~101 km; 0FF7 101 medium, nearest placeholder Balchik–Poti cable. TODO: OSM/EMODnet attribution line in the app.
 2. 044: on 0FF7 dark → no_ais_coverage (101), A1F4 categories unchanged (4 matched, 1 unmatched_radar); gaps_ownlog.geojson events spot-check 3 MMSIs against data/ais/ais.sqlite; no future reports used; app/alerts wording says "Unverified", not dark.
 3. 045: metrics.json baseline vs model (balanced acc, macro-F1), gate result; run the A5000 command it gives; shiptype unchanged if gate fails.
 4. xv3-benchmark: read dist/benchmark/xview3.md; check counts per scene match validation.csv; note xView3 models trained on xView3 (not independent).
