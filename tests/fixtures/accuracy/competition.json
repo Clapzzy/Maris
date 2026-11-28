@@ -1,0 +1,6 @@
+{
+  "detections": [[29, 43], [29, 43.0004]],
+  "labels": [[29, 43], [29.00055, 43]],
+  "expected_pairs": [[0, 1], [1, 0]],
+  "explanation": "At 43 N, 0.0004 degrees north is about 44.48 m and 0.00055 east is about 44.73 m. The diagonal is about 63.08 m. A 50 m gate permits both cross pairs. Choosing zero plus 63.08 before gating would incorrectly leave only one pair."
+}

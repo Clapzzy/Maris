@@ -1,0 +1,8 @@
+{
+  "detections": [{"lat": 43, "length_m": 150}, {"lat": 43.01, "length_m": 20}],
+  "labels": [
+    {"lat": 43, "length_m": 150, "split": "train"},
+    {"lat": 43.01, "length_m": 20, "split": "test"}
+  ],
+  "expected": {"tp": 1, "fp": 0, "fn": 0, "misses": 0, "precision": 1, "recall": 1, "f1": 1}
+}
