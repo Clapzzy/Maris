@@ -2,7 +2,7 @@
 
 **Title.** Every ship gets a type: from AIS when matched, from size and xView3 heads when dark
 **Size.** S
-**Status.** merged bdcc8755
+**Status.** merged 5b7ee8a7
 **Area.** maris/shiptype.py, maris/risk.py (reasons text only), maris/app_data.py (type field only), tests/test_shiptype.py
 **Secrets.** none
 
