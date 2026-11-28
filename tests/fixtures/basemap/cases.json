@@ -1,0 +1,9 @@
+{
+  "note": "Hand-calculated XYZ edges: equator is row n/2; prime meridian is column n/2. At z=2 latitude atan(sinh(pi/2)) = 66.51326044311186 is row 1.",
+  "fake_tile": {"size": [256, 256], "rgb": [20, 90, 140], "format": "JPEG"},
+  "cases": [
+    {"bbox": [-180, 0, 0, 85.0511287798066], "zoom": [0, 1], "tiles": [[0, 0, 0], [1, 0, 0]]},
+    {"bbox": [0, 0, 90, 66.51326044311186], "zoom": [2, 2], "tiles": [[2, 2, 1]]},
+    {"bbox": [-1, -1, 1, 1], "zoom": [1, 1], "tiles": [[1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]]}
+  ]
+}

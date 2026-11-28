@@ -2,6 +2,15 @@
 aoi:
   bbox: [27.4, 40.9, 41.8, 46.7]
 
+basemap:
+  zoom: "5-11"
+  request_interval_seconds: 1.0  # Sequential requests, also applied to retries.
+  timeout_seconds: 30
+  max_attempts: 3
+  retry_backoff_seconds: 2.0
+  max_tile_bytes: 262144  # Conservative enforced JPEG cap; dry-run uses this bound.
+  max_total_bytes: 3000000000  # Decimal 3 GB; script forbids raising this ceiling.
+
 run:
   memory_max: 9G
   memory_swap_max: 2G

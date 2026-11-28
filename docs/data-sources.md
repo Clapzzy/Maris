@@ -6,6 +6,72 @@ task receipts; no new network verification was performed. **Not checked** marks
 missing or unresolved provenance, licence scope or required attribution wording.
 Recorded terms below do not imply that every dataset is present in a demo run.
 
+## Offline satellite basemap (task 052)
+
+Selected **EOX Sentinel-2 cloudless 2016**, layer `s2cloudless_3857`, matrix
+set `g` (EPSG:3857), JPEG, zooms 5–11. Exact HTTPS tile URL:
+`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg`.
+The upstream WMTS path is zoom/row/column; our cache is XYZ `z/x/y.jpg`.
+The [provider capabilities](https://tiles.maps.eox.at/wmts/1.0.0/WMTSCapabilities.xml)
+declare this layer **Creative Commons Attribution 4.0 International License**
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
+The [provider FAQ](https://cloudless.eox.at/documentation/faq#licensing--permitted-use)
+permits commercial embedded basemaps from the 2016 vintage. It requires credit,
+fair use and no standalone raw-tile dataset redistribution. The endpoint section
+recommends caching on-device and spacing requests. Use this cache within Maris,
+not as a separate data product. 2018+ mosaics require paid commercial permission;
+the script only supports 2016. No paid source or credential is needed.
+
+Exact visible credit, following the
+[provider licence page](https://cloudless.eox.at/documentation/license#attribution-requirement)
+and the selected layer's capabilities (year 2016):
+
+> EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)
+
+Link EOxCloudless to <https://cloudless.eox.at>, EOX IT Services GmbH to
+<https://eox.at>, retain [EOX::Maps](https://maps.eox.at/) and the CC BY 4.0 link.
+Keep credit visible in the map and exported pitch media. The 2016 mosaic is a
+historical background, not the acquisition date of radar detections. These
+basemap terms and WMTS metadata were checked online on 28 November 2026;
+the inventory below retains its earlier verification status.
+
+Run from this worktree (the default bbox and zoom also come from `config.yaml`):
+
+```sh
+python scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out /home/jorobg/Coding/Maris/data/basemap/eox-s2cloudless-2016 --dry-run
+```
+
+The dry-run uses no network and writes nothing. It prints **5312 tiles** and
+**1,392,508,928 bytes (1.39 GB)** as a conservative upper bound, not a measured
+download size. Every JPEG is limited to 262144 bytes; larger responses fail.
+Both the planned bound and actual cache bytes are guarded by a decimal 3 GB
+ceiling. Existing files count against the budget. Basemap settings are in
+`config.yaml`; the hard ceiling cannot be raised there.
+
+After reviewing the dry-run, the command center starts the real download as a job:
+
+```sh
+scripts/hk job start satellite-basemap-052 --mem 1G -- /home/jorobg/Coding/Maris/.venv/bin/python /home/jorobg/Coding/Maris-wt/052-satellite-basemap/scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out /home/jorobg/Coding/Maris/data/basemap/eox-s2cloudless-2016
+```
+
+At the configured one request/second, allow at least 89 minutes plus transfer and
+retry time. Requests are sequential, with bounded exponential retries and
+`Retry-After` handling for throttling. Rerun the same command after interruption:
+finished JPEGs are validated and skipped; partial downloads are never published.
+`source.json` identifies the provider/layer/licence and `fetch.summary.json`
+records bbox, zooms, counts, bytes, configured thresholds, time and completion.
+Unknown source directories, conflicting metadata and corrupt cached tiles fail
+without replacing imagery. Investigate them or select a fresh output directory.
+
+Open `$MARIS_DATA/basemap/preview.html` directly from disk after fetching.
+The viewer uses only sibling XYZ tiles and `_leaflet/` assets, copied from the
+already pinned `django-leaflet==0.34.0` package (Leaflet 1.9.3, BSD-2-Clause;
+copyright and licence retained in `_leaflet/LICENSE.txt`). No CDN or local server
+is needed. The map reports loaded/missing tiles and has no online tile fallback;
+disconnect networking and zoom through 5–11 before the pitch. A fixture browser
+check proves local loading; it does not establish real imagery coverage.
+
 ## Radar, AIS and reference layers
 
 | Dataset and source URL | Use and repository evidence | Licence | Attribution line |
