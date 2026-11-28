@@ -1,0 +1,44 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "S1C_IW_GRDH_1SDV_20261124T155932_20261124T155957_010481_014F2A_8B94_CO",
+      "collection": "sentinel-1-grd",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              10,
+              20
+            ],
+            [
+              10.0003,
+              20
+            ],
+            [
+              10.0003,
+              20.0003
+            ],
+            [
+              10,
+              20.0003
+            ],
+            [
+              10,
+              20
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "datetime": "2026-11-24T15:59:32Z",
+        "sar:instrument_mode": "IW",
+        "s1:polarization": "DV",
+        "s1:resolution": "HIGH"
+      }
+    }
+  ],
+  "links": []
+}

@@ -72,6 +72,7 @@ sentinelhub:
   base_url: https://sh.dataspace.copernicus.eu
   token_url: https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token
   resolution_m: 10
+  time_padding_seconds: 1  # Include whole-second Catalog timestamps for this scene.
   max_tile_pixels: 2500
   max_requests: 40
   max_retries: 6           # Retries after each tile's first HTTP 429.

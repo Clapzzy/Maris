@@ -119,7 +119,7 @@ def test_process_contract(scene, config, record):
     body = fixture_payload(scene, config, record)
     assert body["input"]["data"] == [{
         "type": "sentinel-1-grd", "dataFilter": {
-            "timeRange": {"from": "2026-11-25T15:51:29.422289Z", "to": "2026-11-25T15:51:54.420527Z"},
+            "timeRange": {"from": "2026-11-25T15:51:28.422289Z", "to": "2026-11-25T15:51:55.420527Z"},
             "acquisitionMode": "IW", "polarization": "DV", "resolution": "HIGH",
         }, "processing": {"backCoeff": "SIGMA0_ELLIPSOID", "orthorectify": True,
                           "demInstance": "COPERNICUS_30"}}]
@@ -219,8 +219,20 @@ def integration(tmp_path, config, monkeypatch):
     records = json.loads((FIXTURES / "mosaic.json").read_text())
     calls = []
 
+    catalog = json.loads((FIXTURES / "catalog.json").read_text())
+    catalog["features"][0]["properties"]["datetime"] = "2026-11-25T15:51:29Z"
+    catalog["features"][0]["id"] = PRODUCT.rsplit("_", 1)[0] + "_BEEF_CO"
+    catalog_calls = []
+
     def post(payload, timeout):
         body = json.loads(payload.data)
+        if payload.full_url.endswith("/search"):
+            catalog_calls.append(body)
+            response = Mock(headers={})
+            response.read.return_value = json.dumps(catalog).encode()
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            return response
         matches = [r for r in records if np.allclose(r["bbox"], body["input"]["bounds"]["bbox"], rtol=0, atol=1e-12)]
         assert len(matches) == 1
         assert body["output"]["width"] == body["output"]["height"] == 2
@@ -234,6 +246,8 @@ def integration(tmp_path, config, monkeypatch):
 
     opener = Mock()
     opener.open.side_effect = post
+    opener.catalog_response = catalog
+    opener.catalog_calls = catalog_calls
     monkeypatch.setattr(fetch, "build_opener", lambda *args: opener)
     return path, calls, opener
 
@@ -347,7 +361,7 @@ def test_failed_run_keeps_completed_cache_only(integration, tmp_path, monkeypatc
         fetch.main(cli_args(path))
     assert error.value.code == 2
     assert waits == [30, 60, 120, 240, 240, 240]
-    assert opener.open.call_count == 9  # Two cached successes, then seven attempts.
+    assert opener.open.call_count == 10  # Catalog, two cached successes, seven attempts.
     directory = tmp_path / "runs" / PRODUCT
     assert list(directory.iterdir()) == []
     assert len(list((tmp_path / "raw" / "sh").glob("*/response.tif"))) == 2
@@ -496,3 +510,146 @@ def test_small_bounded_quicklook(integration, tmp_path):
     fetch.main(cli_args(path))
     with Image.open(tmp_path / "runs" / PRODUCT / "fetch.png") as image:
         assert image.size == (2, 2)
+
+
+def test_scene_window_includes_rounded_catalog_timestamp(scene, config, record):
+    body = fixture_payload(scene, config, record)
+    filters = body["input"]["data"][0]["dataFilter"]
+    assert filters["timeRange"] == {
+        "from": "2026-11-25T15:51:28.422289Z", "to": "2026-11-25T15:51:55.420527Z"}
+    assert fetch.utc(filters["timeRange"]["from"]) < fetch.utc("2026-11-25T15:51:29Z")
+    assert set(filters) == {"timeRange", "acquisitionMode", "polarization", "resolution"}
+    assert scene["start_time"] == "2026-11-25T15:51:29.422289Z"
+
+
+def test_catalog_contract_and_offline_replay(monkeypatch, tmp_path, config, record):
+    catalog = json.loads((FIXTURES / "catalog.json").read_text())
+    product = catalog["features"][0]["id"].rsplit("_", 2)[0] + "_BA35"
+    scene = fetch.resolve_scene(tmp_path, product)
+    scene["start_time"] = "2026-11-24T15:59:32.123456Z"
+    opener = mock_http(monkeypatch, record)
+    opener.open.return_value.read.return_value = json.dumps(catalog).encode()
+    monkeypatch.setattr(fetch.ProcessClient, "authenticate", lambda self: Mock(session_headers={}))
+    settings = config["sentinelhub"]
+    bbox = [10, 20, 10.0003, 20.0003]
+    client = fetch.ProcessClient(settings, tmp_path / "raw")
+    assert client.catalog(scene, bbox) == catalog["features"]
+    request = opener.open.call_args.args[0]
+    assert request.full_url == fetch.BASE_URL + "/api/v1/catalog/1.0.0/search"
+    body = json.loads(request.data)
+    assert body == {
+        "collections": ["sentinel-1-grd"], "bbox": bbox,
+        "datetime": "2026-11-24T15:59:31.123456Z/2026-11-24T15:59:58Z",
+        "filter": "sar:instrument_mode='IW' AND s1:polarization='DV' AND s1:resolution='HIGH'",
+        "filter-lang": "cql2-text", "limit": 100}
+    assert client.catalog_requests == 1 and client.requests == 0
+    monkeypatch.setattr(fetch.ProcessClient, "authenticate", Mock(side_effect=AssertionError("unexpected auth")))
+    cached = fetch.ProcessClient(settings, tmp_path / "raw")
+    assert cached.catalog(scene, bbox) == catalog["features"]
+    assert cached.catalog_requests == 0 and cached.catalog_cache_hits == 1
+    assert opener.open.call_count == 1
+
+
+def test_empty_catalog_refused_before_process(integration, tmp_path, capsys):
+    path, calls, opener = integration
+    opener.catalog_response["features"] = []
+    with pytest.raises(SystemExit) as error:
+        fetch.main(cli_args(path))
+    assert error.value.code == 2
+    assert "Catalog has no matching" in capsys.readouterr().err
+    assert calls == [] and len(opener.catalog_calls) == 1
+    assert not (tmp_path / "runs").exists()
+
+
+def test_catalog_converted_id_logged(integration, tmp_path):
+    path, calls, opener = integration
+    fetch.main(cli_args(path))
+    summary = json.loads((tmp_path / "runs" / PRODUCT / "fetch.summary.json").read_text())
+    assert summary["sentinelhub_catalog_item_ids"] == [PRODUCT.rsplit("_", 1)[0] + "_BEEF_CO"]
+    assert summary["catalog_requests_made"] == 1 and summary["catalog_cache_hits"] == 0
+    assert len(opener.catalog_calls) == 1 and len(calls) == 4
+    process_window = calls[0]["input"]["data"][0]["dataFilter"]["timeRange"]
+    assert opener.catalog_calls[0]["datetime"] == process_window["from"] + "/" + process_window["to"]
+
+
+def mock_tile_pixels(monkeypatch, values):
+    original = fetch.post_process
+
+    def post(*args):
+        content, headers = original(*args)
+        with fetch.MemoryFile(content) as memory, memory.open() as source:
+            profile = source.profile
+        # Works with both the old two-band response and the explicit mask contract.
+        pixels = np.array([values[key] for key in ("vv", "vh", "mask")], dtype="float32")
+        with fetch.MemoryFile() as memory:
+            with memory.open(**profile) as target:
+                target.write(pixels[:profile["count"]])
+            return memory.read(), headers
+
+    monkeypatch.setattr(fetch, "post_process", post)
+
+
+def test_evalscript_returns_datamask(scene, config, record):
+    script = fixture_payload(scene, config, record)["evalscript"]
+    assert 'output: {bands: 3' in script
+    assert '[s.VV, s.VH, s.dataMask]' in script
+    assert '[-9999, -9999, 0]' in script
+
+
+@pytest.mark.parametrize("case", list(json.loads((FIXTURES / "empty_tiles.json").read_text())))
+def test_empty_covered_tile_refused(integration, tmp_path, monkeypatch, capsys, case):
+    path, calls, opener = integration
+    opener.catalog_response["features"][0]["geometry"] = fetch.box(9, 19, 11, 21).__geo_interface__
+    mock_tile_pixels(monkeypatch, json.loads((FIXTURES / "empty_tiles.json").read_text())[case])
+    with pytest.raises(SystemExit) as error:
+        fetch.main(cli_args(path))
+    assert error.value.code == 2
+    assert "covered tile has no positive" in capsys.readouterr().err
+    assert len(calls) == 1
+    assert list((tmp_path / "runs" / PRODUCT).iterdir()) == []
+    assert len(list((tmp_path / "raw" / "sh").glob("*/response.tif"))) == 1
+
+
+def test_empty_partial_coverage_mosaic_refused(integration, tmp_path, monkeypatch, capsys):
+    path, calls, opener = integration
+    opener.catalog_response["features"][0]["geometry"] = fetch.box(
+        10.00001, 20.00025, 10.00005, 20.00029).__geo_interface__
+    mock_tile_pixels(monkeypatch, json.loads((FIXTURES / "empty_tiles.json").read_text())["nodata"])
+    with pytest.raises(SystemExit) as error:
+        fetch.main(cli_args(path))
+    assert error.value.code == 2
+    assert "mosaic has no positive" in capsys.readouterr().err
+    assert len(calls) == 4
+    assert list((tmp_path / "runs" / PRODUCT).iterdir()) == []
+
+
+def test_datamask_applied_to_finite_sigma0(integration, tmp_path, monkeypatch):
+    path, _, _ = integration
+    mock_tile_pixels(monkeypatch, {
+        "vv": [[.01,.1],[0,-9999]], "vh": [[.001,.01],[0,-9999]], "mask": [[0,1],[1,0]]})
+    fetch.main(cli_args(path))
+    directory = tmp_path / "runs" / PRODUCT
+    with rasterio.open(directory / "sigma0.tif") as image:
+        assert np.isnan(image.read(1)[0,0])
+        assert image.read(1)[1,0] == 0  # Masked-in zero values are preserved.
+        assert image.count == 2
+    summary = json.loads((directory / "fetch.summary.json").read_text())
+    assert summary["valid_pixel_counts"] == {"VV": 8, "VH": 8}
+    assert summary["positive_pixel_counts"] == {"VV": 4, "VH": 4}
+
+
+@pytest.mark.parametrize("value", [0, float("nan")])
+def test_existing_empty_raster_refused(integration, tmp_path, monkeypatch, capsys, value):
+    path, calls, _ = integration
+    fetch.main(cli_args(path))
+    directory = tmp_path / "runs" / PRODUCT
+    with rasterio.open(directory / "sigma0.tif", "r+") as image:
+        image.write(np.full((2,4,4), value, dtype="float32"))
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+    monkeypatch.setattr(fetch.ProcessClient, "authenticate", Mock(side_effect=AssertionError("unexpected auth")))
+    with pytest.raises(SystemExit) as error:
+        fetch.main(cli_args(path))
+    assert error.value.code == 2
+    assert "existing sigma0.tif has no positive" in capsys.readouterr().err
+    assert len(calls) == 4
+    assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}

@@ -2,7 +2,7 @@
 
 **Title.** Sentinel Hub fetch of calibrated VV/VH for a hotspot at a scene time
 **Size.** S
-**Status.** merged 1caf634b
+**Status.** merged 5befe09a
 **Area.** maris/fetch_s1.py, config.yaml (sentinelhub keys), requirements.txt, tests/test_fetch_s1.py, tests/fixtures/fetch_s1/
 **Secrets.** SH_CLIENT_ID, SH_CLIENT_SECRET
 
@@ -19,17 +19,34 @@ The fastest route to a real scene for the Sat 09:00 gate: ask Sentinel Hub on CD
 - After merge the command center runs it live on the first hotspot pass inside the AIS window from `scenes.json`.
 
 ## Approach
-1. One fixer increment: preserve the server's Process HTTP error body and add a
-   regression that fails against the current error handling.
-2. Reproduce the 400 with a small request (up to six diagnostic Process POSTs),
-   record the body, and add a failing request-contract regression before fixing it.
-3. Keep the correction within fetch_s1 and its fixtures/tests; run `make check`.
-4. Run the exact requested bbox/time CLI to completion, separately from the
-   diagnostic allowance, using immutable `$MARIS_DATA/raw/sh/` caching.
-5. Inspect the real TIFF, quicklook and summary; report counts/PU/provenance and
-   update each finding, receipts and the exact cache-only rerun command.
+1. Increment 1: pad the acquisition window by the configured one second; add a
+   failing fractional-time request regression, then run `make check`.
+2. Increment 2: query/cache CDSE Catalog using the same bbox/window, accept
+   converted item ids, refuse no matches before Process, and log matched ids.
+   Prove HTTP contract, empty refusal and offline replay; run `make check`.
+3. Increment 3: return dataMask, reject empty covered tiles/empty mosaics and
+   invalid existing outputs; prove failures on tiny fixtures, run `make check`.
+4. Preserve shared raw/run data. Leave the covered-scene live rerun as an exact
+   command for the command center, with a fresh output root to avoid overwrite.
 
 ## Receipts
+- Current increment 3: `make check` — exit 0; 555 passed, 1242 third-party
+  deprecation warnings, 21.93 s; no skips or weakened tests. Full output:
+  `/home/jorobg/Coding/Maris/.hk/scratch/003-sh-fetch/fixer-increment-3.check.log`.
+- Current increment 3: ten regressions — pytest exit 1 before fixes (10 failed);
+  mask/empty-data fixes then passed all 121 fetch/scene-id tests (exit 0).
+  Red and targeted logs: assigned scratch `fixer-increment-3.{red,targeted}.log`.
+- Prepared live command dry preflight — exit 0; saved real S1C scene,
+  14.00% scene coverage, grid `[8109,7793]`, 16 tiles, padded window
+  `2026-11-24T15:59:31.351190Z/2026-11-24T15:59:58.350122Z`.
+  No authentication/network, raw downloads or run outputs. Fixture total
+  80,040 bytes, below 1 MB; `git diff --check` — exit 0.
+- Current increment 2: three Catalog regressions — exit 1 before fixes;
+  `make check` — exit 0, 545 passed (1012 deprecation warnings), 21.45 s.
+  Full output: `.hk/scratch/003-sh-fetch/fixer-increment-2.check.log` in main repo.
+- Current increment 1: fractional-time regression — exit 1 before the fix;
+  `make check` — exit 0, 542 passed (980 existing deprecation warnings), 20.60 s.
+Historical receipts (before this fixer session):
 - Fixer increment (28 Nov): before fixes,
   `python -B -m pytest -q tests/test_fetch_s1.py::test_http_failure_includes_server_body_without_caching`
   — exit 1 (HTTP error body missing); then
@@ -85,55 +102,60 @@ Previous implementation receipts (before this fixer session):
   pixels, 120 Process requests, rejected without `--force` before authentication.
 
 ## Deviations
-- FIXED — live HTTP 400: `LINEAR` was not a supported evalscript input unit.
-  VV/VH now request `LINEAR_POWER`; sigma0 coefficient, orthorectification,
-  scene interval, FLOAT32 output and 2500 px tile limit are unchanged.
-- FIXED — hidden server diagnostics: every Process HTTP exception now includes
-  the UTF-8 response body (replacement decoding for invalid bytes), without
-  caching the failed response. The real 400 fixture verifies this path.
-- No review/inspect files exist in this worktree, so there are no additional
-  review findings to classify.
-- No edits outside the assigned area except this required task log. No config
-  or dependency changes were needed.
-- User explicitly requested executing the bbox command in-session, overriding
-  the general long-job handoff. The up-to-six diagnostic POST allowance is
-  separate from the explicitly requested complete 16-tile run.
-- NOT FIXED WITH REASON — successful live TIFF contains no valid radar pixels.
-  The saved catalogue footprint barely intersects the user-specified bbox. The
-  exact command and its server responses have been preserved; neither broadening
-  the time range to another acquisition nor overwriting/relabeling the run would
-  be an honest fix. Further scene-availability/coverage work needs a separately
-  scoped acquisition/bbox/output decision. Stopping under AGENTS.md rule 7
-  because the visible result is empty and changing this run would overwrite data.
-- RECOVERED — transient HTTP 429 on the full run: cooldown and immutable-cache
-  resume completed the command; automatic retry/rate-limit policy is unchanged.
-- Earlier TIFF fixtures remain explicitly synthetic; the new 400 body is real.
+- FIXED — inspection's empty-raster blocker: Process/Catalog now use the same
+  scene interval padded by exactly one configured second. The real saved S1C
+  OData start is `2026-11-24T15:59:32.351190Z`; inspection's SH datetime is
+  `2026-11-24T15:59:32Z`, outside the previous interval. Product/acquisition
+  provenance is unchanged. Existing IW/DV/HIGH filters were already correct;
+  there was no product-id filter to remove and none was added.
+- FIXED — missing Catalog preflight: one CDSE STAC search with matching bbox,
+  time window and SDK-confirmed IW/DV/HIGH filters runs before Process. Empty
+  matches fail before Process/output creation. Converted item ids are accepted
+  and listed in `sentinelhub_catalog_item_ids`; Catalog counts and cached input
+  paths are separate from Process/PU counts. Immutable cached search responses
+  permit credential-free rebuilding, alongside the Process cache.
+- FIXED — silent no-data: Process responses explicitly include dataMask as the
+  third band. Only VV/VH are mosaicked, mask=0 becomes NaN, and valid zero
+  values remain zero. A fully Catalog-covered tile lacking positive data in
+  either band fails; a wholly empty/zero-only mosaic also fails even with
+  partial Catalog coverage. No successful run outputs are published; raw
+  responses remain available for diagnosis. Existing empty rasters are refused
+  read-only rather than accepted as completed runs.
+- NOT FIXED WITH REASON — real sea/coast quicklook verification: no live calls
+  or paid requests were made in this fixer session. AGENTS.md rule 14 assigns
+  the full live rerun to the command center. Next supplies the exact job command
+  with a fresh MARIS_DATA; both existing all-empty runs are preserved.
+- NOT FIXED WITH REASON — a verbatim recorded Catalog HTTP fixture was not
+  available locally. `catalog.json` reconstructs the item id/datetime reported
+  by inspection with explicitly synthetic geometry/properties; README states
+  this limitation. Request/body, converted ids, fractional-time boundaries,
+  empty refusal and offline replay are verified at the mock HTTP boundary.
+- Outside code area: only this required task log, check logs under assigned
+  scratch, and a fresh data root containing one unmodified real saved scene
+  record from `scenes.2026-11-27.json` for the next command. Config change is
+  limited to `sentinelhub.time_padding_seconds`; requirements are unchanged.
+- Historical HTTP fixes remain: `LINEAR_POWER` and server error bodies are
+  preserved, as are existing retry behavior and immutable raw responses.
 
 ## Questions
-- The exact command succeeded but its raster has zero valid pixels. Should HQ
-  verify Sentinel Hub availability for the scene and select a bbox well inside
-  its footprint for a separate run? **Recommended: yes; preserve this run and
-  its summary, check a tiny covered area first, and use a separate output root
-  for any changed bbox/time.** Do not feed this empty raster into the pitch.
-  This is not evidence of zero ships. Remaining diagnostic allowance was not
-  spent after finding the empty completed output.
-- The catalogue also marks this scene `in_ais_window: false`; do not represent it
-  as an AIS-covered matching/evaluation scene.
+- None required for the code fixes. The S1C rerun scene is marked
+  `in_ais_window: false`; use it for fetch/visual validation only, not AIS
+  matching or pitch evaluation. A nonempty live result is not yet verified.
 
 ## Next
-Review the completed, honest summary before choosing any further paid fetch:
+From this worktree, the command center runs the following job (do not run it
+inside an agent session). Fresh data root already contains the real scene
+record copied from `scenes.2026-11-27.json`; its bbox covers 14.00% of the scene
+footprint, above the configured 10% minimum. No output or raw response in the
+existing shared runs was changed.
 
 ```bash
-cat /home/jorobg/Coding/Maris/data/runs/S1D_IW_GRDH_1SDV_20261125T155129_20261125T155154_005626_00ACA7_80F6.SAFE/fetch.summary.json
+scripts/hk job start sh-dev2-fixed --env SH_CLIENT_ID,SH_CLIENT_SECRET -- env MARIS_DATA=/home/jorobg/Coding/Maris/data/sh-fetch-003-inspection-fix-1128T085327 python -m maris.fetch_s1 --scene S1C_IW_GRDH_1SDV_20261124T155932_20261124T155957_010481_014F2A_BA35 --bbox 27.9 42.9 28.9 43.6 --time 2026-11-24T15:59:40Z
 ```
 
-The exact requested command was run to completion (and then confirmed read-only):
-
-```bash
-python -m maris.fetch_s1 --scene S1D_IW_GRDH_1SDV_20261125T155129_20261125T155154_005626_00ACA7_80F6.SAFE --bbox 27.9 42.9 28.9 43.6 --time 2026-11-25T15:51:40+00:00
-```
-
-Outputs are under the shared `$MARIS_DATA/runs/<scene>/`: `sigma0.tif`,
-`fetch.summary.json`, `fetch.png`; raw successful responses are immutable under
-`$MARIS_DATA/raw/sh/`. No outputs were overwritten, no services/servers started,
-and no commits or pushes made. Config and requirements are unchanged.
+Expect 16 Process tiles plus one Catalog search (excluding OAuth), with the
+matched converted SH item id in `fetch.summary.json`. Inspect `sigma0.tif`
+positive pixel counts and `fetch.png` for sea and the Varna–Balchik coast. If a
+covered tile is empty, the command fails with its immutable cache path and
+publishes no outputs; preserve the evidence. Repeating this exact command uses
+completed identical outputs read-only, or cached responses after interruption.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import json
@@ -26,7 +26,7 @@ from rasterio.transform import from_bounds
 from rasterio.windows import Window, bounds as window_bounds
 import yaml
 from shapely.geometry import box, shape
-from shapely.ops import transform
+from shapely.ops import transform, unary_union
 
 from maris.scene_id import acquisition_in_interval, canonical, data_root, run_dir
 from maris.scenes import NoRedirect, iso, utc, validate_box
@@ -51,6 +51,8 @@ def load_config(path):
             raise ValueError(f"sentinelhub.{key} must be between 1 and {limit}")
     if settings["resolution_m"] != 10:
         raise ValueError("sentinelhub.resolution_m must be 10")
+    if settings["time_padding_seconds"] != 1:
+        raise ValueError("sentinelhub.time_padding_seconds must be 1")
     for key in ("timeout_seconds", "quicklook_max_pixels"):
         if type(settings[key]) is not int or settings[key] <= 0:
             raise ValueError(f"invalid sentinelhub.{key}")
@@ -165,21 +167,28 @@ def split_grid(grid, limit):
             yield window, window_bounds(window, grid.transform)
 
 
+def scene_window(scene, settings):
+    # Catalog datetimes may be rounded to seconds unlike OData acquisition times.
+    padding = timedelta(seconds=settings["time_padding_seconds"])
+    return {"from": iso(utc(scene["start_time"]) - padding),
+            "to": iso(utc(scene["stop_time"]) + padding)}
+
+
 def request_payload(scene, bbox, width, height, settings):
     nodata = settings["no_data_value"]
     evalscript = """//VERSION=3
 function setup() {
   return {input: [{bands: ["VV", "VH", "dataMask"], units: ["LINEAR_POWER", "LINEAR_POWER", "DN"]}],
-          output: {bands: 2, sampleType: "FLOAT32", nodataValue: NODATA}};
+          output: {bands: 3, sampleType: "FLOAT32", nodataValue: NODATA}};
 }
-function evaluatePixel(s) { return s.dataMask ? [s.VV, s.VH] : [NODATA, NODATA]; }
+function evaluatePixel(s) { return s.dataMask ? [s.VV, s.VH, s.dataMask] : [NODATA, NODATA, 0]; }
 """.replace("NODATA", json.dumps(nodata))
     return {
         "input": {
             "bounds": {"bbox": list(bbox),
                        "properties": {"crs": "http://www.opengis.net/def/crs/EPSG/0/4326"}},
             "data": [{"type": "sentinel-1-grd", "dataFilter": {
-                "timeRange": {"from": scene["start_time"], "to": scene["stop_time"]},
+                "timeRange": scene_window(scene, settings),
                 "acquisitionMode": "IW", "polarization": "DV", "resolution": "HIGH",
             }, "processing": {"backCoeff": "SIGMA0_ELLIPSOID", "orthorectify": True,
                               "demInstance": settings["dem_instance"]}}],
@@ -202,12 +211,14 @@ def validate_tiff(content, payload):
     transform = from_bounds(*payload["input"]["bounds"]["bbox"],
                             expected["width"], expected["height"])
     with MemoryFile(content) as memory, memory.open() as image:
-        if (image.count != 2 or list(image.dtypes) != ["float32", "float32"] or
+        if (image.count != 3 or list(image.dtypes) != ["float32"] * 3 or
                 (image.width, image.height) != (expected["width"], expected["height"]) or
                 image.crs != rasterio.crs.CRS.from_epsg(4326) or
                 not image.transform.almost_equals(transform, precision=1e-10)):
-            raise ValueError("Process TIFF does not match the requested VV/VH grid")
-        image.read()  # Decode now, so truncated compressed tiles never enter the cache.
+            raise ValueError("Process TIFF does not match the requested VV/VH/dataMask grid")
+        pixels = image.read()  # Decode before caching, including compressed tiles.
+        if not np.all(np.isin(pixels[2], [0, 1])):
+            raise ValueError("Process TIFF dataMask must contain only 0 or 1")
 
 
 class RateLimited(ValueError):
@@ -232,20 +243,24 @@ def retry_delay(retry_after, fallback):
 
 
 def post_process(payload, settings, session):
+    return post_api(payload, settings, session, "/api/v1/process", "Process", "image/tiff")
+
+
+def post_api(payload, settings, session, path, label, accept):
     try:
         headers = session.session_headers
     except Exception:
         raise ValueError("CDSE token refresh failed; check credentials and connectivity") from None
-    request = Request(settings["base_url"] + "/api/v1/process",
+    request = Request(settings["base_url"] + path,
                       data=json.dumps(payload, allow_nan=False).encode(),
                       headers={**headers, "Content-Type": "application/json",
-                               "Accept": "image/tiff"}, method="POST")
+                               "Accept": accept}, method="POST")
     try:
         with build_opener(NoRedirect()).open(request, timeout=settings["timeout_seconds"]) as response:
             return response.read(), dict(response.headers)
     except HTTPError as error:
         body = error.read().decode("utf-8", errors="replace")
-        message = (f"CDSE Process API HTTP {error.code}; response not cached; "
+        message = (f"CDSE {label} API HTTP {error.code}; response not cached; "
                    f"server response: {body}")
         if error.code == 429:
             header = next((value for key, value in (error.headers or {}).items()
@@ -253,7 +268,30 @@ def post_process(payload, settings, session):
             raise RateLimited(message, header) from None
         raise ValueError(message) from None
     except URLError:
-        raise ValueError("CDSE Process API connection failed; response not cached") from None
+        raise ValueError(f"CDSE {label} API connection failed; response not cached") from None
+
+
+def catalog_items(content, payload):
+    """Validate search results by space/time, never by the OData product suffix."""
+    result = json.loads(content)
+    if result.get("type") != "FeatureCollection" or not isinstance(result.get("features"), list):
+        raise ValueError("invalid CDSE Catalog response")
+    start, stop = map(utc, payload["datetime"].split("/"))
+    region = box(*payload["bbox"])
+    features = []
+    for feature in result["features"]:
+        footprint = shape(feature["geometry"])
+        if (not isinstance(feature.get("id"), str) or not feature["id"] or
+                footprint.geom_type not in {"Polygon", "MultiPolygon"} or
+                footprint.is_empty or not footprint.is_valid):
+            raise ValueError("invalid CDSE Catalog item id/footprint")
+        if (start <= utc(feature["properties"]["datetime"]) <= stop and
+                footprint.intersection(region).area > 0):
+            features.append(feature)
+    if not features:
+        raise ValueError("CDSE Catalog has no matching Sentinel-1 item for this bbox/time window; "
+                         "no Process requests sent")
+    return features
 
 
 class ProcessClient:
@@ -266,6 +304,44 @@ class ProcessClient:
         self.cache_hits = 0
         self.processing_units = []
         self.cache_files = []
+        self.catalog_requests = 0
+        self.catalog_cache_hits = 0
+        self.catalog_cache_file = None
+
+    def catalog(self, scene, bbox):
+        interval = scene_window(scene, self.settings)
+        payload = {"collections": ["sentinel-1-grd"], "bbox": list(bbox),
+                   "datetime": interval["from"] + "/" + interval["to"],
+                   "filter": "sar:instrument_mode='IW' AND s1:polarization='DV' AND s1:resolution='HIGH'",
+                   "filter-lang": "cql2-text", "limit": 100}
+        path = "/api/v1/catalog/1.0.0/search"
+        digest = hashlib.sha256(json.dumps({"url": self.settings["base_url"] + path,
+                                           "body": payload}, sort_keys=True).encode()).hexdigest()
+        directory = self.cache_dir / "catalog" / digest
+        target = directory / "response.json"
+        if directory.exists():
+            content = target.read_bytes()
+            features = catalog_items(content, payload)
+            self.catalog_cache_hits += 1
+        else:
+            if self.session is None:
+                self.session = self.authenticate()
+            self.catalog_requests += 1
+            content, _ = post_api(payload, self.settings, self.session, path, "Catalog", "application/json")
+            features = catalog_items(content, payload)
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".catalog-", dir=directory.parent) as temporary:
+                staged = Path(temporary) / digest
+                staged.mkdir()
+                (staged / "response.json").write_bytes(content)
+                (staged / "request.json").write_text(json.dumps(payload, indent=2) + "\n")
+                try:
+                    staged.rename(directory)
+                except FileExistsError:
+                    if target.read_bytes() != content:
+                        raise ValueError("conflicting immutable cached Catalog response") from None
+        self.catalog_cache_file = str(target)
+        return features
 
     def authenticate(self):
         from sentinelhub import SHConfig, SentinelHubSession
@@ -390,6 +466,15 @@ def check_existing(directory, identity):
                                                   precision=1e-10) or
                 image.nodata is None or not math.isnan(image.nodata)):
             raise ValueError("existing sigma0.tif disagrees with its fetch summary")
+        positive = np.zeros(2, dtype=bool)
+        for _, window in image.block_windows(1):
+            pixels = image.read(window=window)
+            positive |= np.any(np.isfinite(pixels) & (pixels > 0), axis=(1, 2))
+            if positive.all():
+                break
+        if not positive.all():
+            raise ValueError("existing sigma0.tif has no positive radar samples in one or both bands; "
+                             "preserve this run and choose another MARIS_DATA")
     with Image.open(directory / "fetch.png") as preview:
         preview.verify()
     return summary
@@ -430,11 +515,14 @@ def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time
     # The budget is checked before authentication, output creation or any API call.
     plan = plan_requests(scene, grid, settings, force)
     client = ProcessClient(settings, data_dir / "raw" / "sh")
+    items = client.catalog(scene, bbox)
+    catalog_footprint = unary_union([shape(item["geometry"]) for item in items])
     directory.mkdir(parents=True, exist_ok=True)
     published = []
     with tempfile.TemporaryDirectory(prefix=".fetch-", dir=directory) as temporary:
         stage = Path(temporary)
         valid_counts = [0, 0]
+        positive_counts = np.zeros(2, dtype="int64")
         with rasterio.open(stage / "sigma0.tif", "w", driver="GTiff", width=grid.width,
                            height=grid.height, count=2, dtype="float32", crs="EPSG:4326",
                            transform=grid.transform, nodata=np.nan, tiled=True,
@@ -450,21 +538,35 @@ def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time
             for index, (window, payload) in enumerate(plan, 1):
                 content = client.get(payload)
                 with MemoryFile(content) as memory, memory.open() as image:
-                    pixels = image.read(masked=True).filled(np.nan)
+                    pixels = image.read([1, 2], masked=True).filled(np.nan)
+                    pixels[:, image.read(3) == 0] = np.nan
                 # Also handle services omitting the nodata tag despite the evalscript.
                 pixels[pixels == settings["no_data_value"]] = np.nan
                 if np.any(np.isinf(pixels)) or np.any(pixels[np.isfinite(pixels)] < 0):
                     raise ValueError("Process TIFF contains invalid linear sigma0 values")
+                tile_positive = np.sum(np.isfinite(pixels) & (pixels > 0), axis=(1, 2))
+                if (np.any(tile_positive == 0) and
+                        catalog_footprint.covers(box(*payload["input"]["bounds"]["bbox"]))):
+                    raise ValueError(f"Catalog-covered tile has no positive radar samples in one or both "
+                                     f"bands (tile {index}/{len(plan)}); no fetch outputs published; "
+                                     f"cached response: {client.cache_files[-1]}")
+                positive_counts += tile_positive
                 mosaic.write(pixels, window=window)
                 for band in range(2):
                     valid_counts[band] += int(np.isfinite(pixels[band]).sum())
                 print(f"Tile {index}/{len(plan)}; Process requests={client.requests}; "
                       f"cache hits={client.cache_hits}", flush=True)
+        if np.any(positive_counts == 0):
+            raise ValueError("Process mosaic has no positive radar samples in one or both bands; "
+                             "no fetch outputs published; raw responses preserved")
         write_quicklook(stage / "sigma0.tif", stage / "fetch.png", scene, settings)
         known_units = [value for value in client.processing_units if value is not None]
         summary = {
             **identity, "scene_source": scene["source"], "hotspot": hotspot,
             "scene_coverage_fraction": coverage,
+            "sentinelhub_catalog_item_ids": [item["id"] for item in items],
+            "catalog_requests_made": client.catalog_requests,
+            "catalog_cache_hits": client.catalog_cache_hits,
             "coverage_method": "bbox intersection / footprint in equal-area EPSG:6933",
             "bands": ["VV", "VH"], "dtype": "float32", "crs": "EPSG:4326",
             "backscatter": "sigma0_ellipsoid", "units": "linear", "nodata": "NaN",
@@ -479,8 +581,10 @@ def fetch_scene(data_dir, product, bbox, settings, config_path, *, explicit_time
             "processing_units_complete": len(known_units) == client.requests,
             "processing_units_this_run": (sum(known_units) if len(known_units) == client.requests else None),
             "valid_pixel_counts": dict(zip(("VV", "VH"), valid_counts)),
+            "positive_pixel_counts": dict(zip(("VV", "VH"), map(int, positive_counts))),
             "total_pixels": grid.width * grid.height,
             "inputs": {"config": str(config_path), "scene": scene["source"],
+                       "cached_catalog": client.catalog_cache_file,
                        "cached_responses": client.cache_files},
             "outputs": list(OUTPUTS), "force": force,
             "generated_at": iso(datetime.now(timezone.utc)),

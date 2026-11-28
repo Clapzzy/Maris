@@ -8,7 +8,9 @@ and checks that it reaches the caller without being cached as a TIFF.
 
 `response.json` records a **synthetic**, uncompressed 2 x 2 GeoTIFF HTTP response
 as base64 (no live API call or processing units). It has EPSG:4326 bounds
-10,20,12,22, two float32 bands in VV/VH order, and -9999 nodata.
+10,20,12,22, three float32 bands in VV/VH/dataMask order, and -9999 nodata.
+The added dataMask is hand-assigned [[1,1],[1,0]]; the published sigma0
+mosaic still has only the two VV/VH bands.
 The listed pixel values are hand-assigned linear sigma0: VV 0.01, 0.1, 0,
 missing; VH 0.001, 0.01, 0, missing. The processing-unit header is synthetic.
 Tests replay these bytes through the mocked HTTP boundary.
@@ -29,3 +31,17 @@ over [10,20,10.0003,20.0003]. The tile boundaries are 10.00015 longitude and
 multiply the response fixture's nonmissing values by its index 1,2,3,4.
 The full expected mosaic is written literally in the test; no output of the
 fetcher is used as an oracle. Each mock response reports 0.125 processing units.
+
+`catalog.json` is a minimal reconstructed STAC search fixture. The converted
+S1C item id ending `_8B94_CO` and whole-second datetime are copied from the
+command center's recorded inspection in `tasks/003-sh-fetch.inspect.md`. A full
+HTTP response was not saved in this workspace; the geometry and IW/DV/HIGH
+properties are synthetic. The geometry is the same tiny rectangle as the mosaic,
+not the Black Sea footprint. Integration tests explicitly substitute the S1D
+fixture time and a different synthetic converted suffix (`_BEEF_CO`). No test
+claims that the OData name must equal the Sentinel Hub item id.
+
+`empty_tiles.json` lists hand-assigned 2 x 2 radar/mask arrays: all masked,
+all -9999, all NaN (`null`), all zero, and missing VH. These must never publish
+a successful covered tile or an entirely empty mosaic. A valid masked-in zero
+is still preserved when positive radar samples also exist.
