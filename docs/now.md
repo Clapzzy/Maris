@@ -50,3 +50,10 @@ The live state the command center needs beyond `hk status` and the task files. U
 - Task branches: answer a stopped session by editing the task file on main and resetting its branch to main (`git -C ../Maris-wt/NNN-* reset --hard main`) when the branch holds only task-file notes; otherwise the branch sync conflicts.
 - `hk spawn probe` only answers a task file's Questions section; research that writes a file needs `implement`. `hk job start` passes secrets with `--env`.
 - systemd stops a whole scope on OOM: a job started from Claude's shell lives in tmux's scope; cap jobs in their own scope.
+
+## Agenda (paused 15:15 at the founder's request: design brief first, Claude usage ~90%)
+
+1. 004 merge was in flight (calibration fix: VV noise over-subtraction). Then recalibrate 0FF7: `cd ../Maris-wt/004-grd-lab && MARIS_DATA=$PWD/../Maris/data ../Maris/scripts/hk job start grd-recal-20261124 --mem 12G --env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY -- sh ../Maris/.hk/scratch/004-grd-lab/recalibrate.sh ../Maris/.venv/bin/python`, then `maris.run --scene …0FF7 --force preprocess`.
+2. 006 merged (CFAR −15 dB floor + VH agreement: 0FF7 169 → 10, A1F4 5/5). Rerun comparisons after step 1.
+3. Codex implement 032 running (xView3 detector + hybrid CFAR→xView3 + A5000 script).
+4. Labels from the team → labelkit collect → accuracy per detector.
