@@ -2,7 +2,7 @@
 
 **Title.** Fine-tune YOLO on public Sentinel-1 ship labels, on this PC's GPU
 **Size.** M
-**Status.** merged 75f7c8a0
+**Status.** merged 2c4578d8
 **Area.** maris/yolo_train.py, requirements-yolo.txt, tests/test_yolo_train.py, data/train/ (untracked)
 **Secrets.** none
 
@@ -24,10 +24,10 @@ Founder wants YOLO to get a fair chance. Trial 024: the pretrained MeWan YOLOv8n
 
 ## Approach
 
-1. Inspect public LS-SSDD/SAR dataset sources; select an anonymous download under 10 GB and record provenance, licence, sensor, stretch and split.
-2. Increment 1: add dataset acquisition/inspection support and a tiny metadata fixture; download only if short, otherwise leave the exact bounded job command. Run `make check`.
-3. Increment 2: implement `prepare`, preserved source splits, 640 px grayscale tiles, sigma0 rendering reuse and optional histogram matching; prove boxes, split isolation and rendering on a hand-calculated fixture. Run `make check`.
-4. Increment 3: implement lazy isolated training adapter, conservative GPU settings, validation/provenance summary and fake-trainer tests; supply exact prepare and 30-minute job commands. Run `make check` and stop.
+1. One fix increment (of 3 allowed): add failing tiny regressions for zero/subpixel source boxes, post-clipping slivers, per-file summary counts and malformed-row rejection.
+2. Filter boxes below one pixel after source/tile clipping; preserve valid geometry, strict row validation and existing rounding tolerance. Put the pixel threshold in config.yaml.
+3. Run targeted regressions before/after, then `make check`; inspect the named live label and audit source rows without preparing/training.
+4. Preserve the failed incomplete output under a fresh name, check the existing handoff scripts, record findings/receipts and give the same two job commands.
 
 ## Receipts
 
@@ -38,8 +38,19 @@ Founder wants YOLO to get a fair chance. Trial 024: the pretrained MeWan YOLOv8n
 - Increment 3 targeted tests: **20 passed**, exit 0 (1.13 s), fake trainer and fake CUDA/Ultralytics only; real adapter rejects the main interpreter before importing torch. Both job scripts pass `bash -n`; prepare/train CLI help and `git diff --check` pass. Receipt: `/tmp/030-increment3-targeted-final.log`.
 - Increment 3 final `make check` → **exit 0**, **984 passed**, 2,677 existing/deprecation warnings (56.09 s). Receipt: `/tmp/030-increment3-check.log`. All 3 increments complete; no further implementation increments, commits, pushes, servers or GPU jobs started.
 
+### Live-prepare fix (one increment, 28 Nov)
+
+- Fix increment 1: `make check` → **exit 0, 1,032 passed**, 2,690 warnings, 68.88 s. Receipt: `/tmp/030-fix-make-check.log`.
+
+- No `030-yolo-finetune.review.md` or `.inspect.md` exists in this worktree; the supplied live prepare failure is the finding being fixed.
+- Before implementation: the two new filtering/summary regressions **failed**, exit 1 (`/tmp/030-fix-regression-before.log`). After implementation: all **31 YOLO tests passed**, exit 0, 1.42 s (`/tmp/030-fix-targeted.log`); includes nine malformed-row rejection cases.
+- Read-only audit of all 12,400 source rows: **60 zero-dimension rows**, **134 total drops** with the 1 px minimum. Selected VV: **6,200 rows, 30 zero-dimension + 37 other subpixel drops, 6,133 kept**, across 65 affected label files. No malformed row encountered. Receipt: `/home/jorobg/Coding/Maris/.hk/scratch/030-yolo-finetune/label-audit-fix.json`. This is an annotation audit, not a prepare run or accuracy measurement.
+- `train/labels/01_22_15_VV.txt`, **line 18**: `0 0.92578 1.00000 0.04531 0.00000`; zero height (0 px after clipping) hit the old strictly-positive normalized height check. Exactly **one** row is dropped from this file.
+- Handoff scripts: `bash -n` exit 0; `git diff --check` exit 0. No dependencies installed, downloads, GPU training or full prepare run started.
+
 ## Implementation and GPU handoff
 
+- The live-prepare fix drops source boxes below `yolo_train.min_box_size_px` (default **1 px**) in either dimension after rounding-tolerant clipping; zero-sized edge annotations are accepted and dropped. Tile fragments below the same minimum are also dropped. Summary totals `dropped_source_boxes` / `dropped_tile_boxes` and maps `dropped_source_boxes_by_file` / `dropped_tile_boxes_by_file` identify affected source-relative label paths. Maps omit zero-drop files; tile counts count fragments, source counts count rows. Negative sizes, invalid class/coordinates, nonfinite/nonnumeric/wrong-length rows and bounds beyond rounding tolerance still abort. Source files remain unchanged.
 - `prepare` defaults to the downloaded source and `prepared-vv/`, preserving the mirror's train/valid/test split and selecting only VV. Images are tiled/padded to 640 px, RGB with identical channels, without rescaling geometry. Empty label files stay as backgrounds; source rounding overshoot ≤0.00001 is clipped and counted (observed maximum 0.000005), larger errors rejected. `manifest.json` records source images/labels, their hashes, parent scene numbers and tile windows. `dataset.yaml` contains only local paths/names, no upstream download hook.
 - `--radiometry sigma0` requires bounded single-band float VV power and reuses `yolo_trial.render_tile` with config ranges checked equal. Default uint8 retains its unknown stretch. Optional `--histogram-reference /absolute/path/under/data/train/reference.json` takes `{"counts": [256 nonnegative histogram counts]}` from **training-only or unlabelled VV rendered using the fixed trial dB mapping**; never use Maris held-out scenes/labels. Matching uses a fixed discrete inverse-CDF target for every split; reference path/hash is recorded. Baseline job uses passthrough, not an invented reference histogram.
 - Training accepts a **local** `yolov8s.pt` or MeWan `.pt`; never downloads weights. Main environment remains unchanged. Real adapter requires interpreter prefix `.venv-yolo`, disables sync/integrations/auto-install, supplies a bundled local fallback font, requires an explicit CUDA index, and caps the torch allocator to 7 GiB. Defaults: batch 2, imgsz 640, workers 0, RAM cache off, AMP off (avoids a probe checkpoint download), grayscale colour jitter off. Config/CLI can change batch/device for another GPU. Epoch callback enforces requested N even though Ultralytics time mode otherwise overrides it.
@@ -58,6 +69,16 @@ Founder wants YOLO to get a fair chance. Trial 024: the pretrained MeWan YOLOv8n
 
 ## Deviations
 
+Live-prepare findings:
+
+- **Fixed — zero-size edge boxes abort prepare:** validated rows with zero width/height are dropped after clipping, alongside subpixel boxes; retained labels and original source files are covered by regression tests.
+- **Fixed — absent per-file drop receipts:** prepare summary records source and tile totals plus affected label-file counts. A hand-calculated fixture proves clipping can turn a nominal 1 px box into a subpixel box, while exactly 1 px survives.
+- **Fixed — tile clipping can leave subpixel fragments:** filter clipped fragments and record counts separately; fixture proves the resulting empty chip remains as a background.
+- **Fixed — failed output prevents rerunning the same command:** preserved incomplete output (no dataset YAML or completion summary) at `/home/jorobg/Coding/Maris/data/train/ls_ssdd_small_single/prepared-vv.failed-20261128-1252`; original output path is now absent. No source data changed or outputs overwritten.
+- No unaddressed findings. Repair mechanical edits outside area: `config.yaml` adds the 1 px threshold; existing `tests/fixtures/yolo_train/{cases.json,README.md}` gains hand-calculated cases. `requirements-yolo.txt` unchanged.
+
+Original implementation deviations:
+
 Mechanical edits outside area: `config.yaml` gains `yolo_train` rendering, tiling, rounding tolerance and conservative training defaults; added `tests/fixtures/yolo_train/{cases.json,README.md}` (hand calculations, no binary data). Scratch holds two handoff scripts. Dataset is the anonymously reachable LS-SSDD derivative described above, with no pure-background chips; not the full official release. No dependency versions changed or packages installed; existing isolated requirements suffice.
 
 ## Questions
@@ -66,7 +87,7 @@ None blocking. Recommendation: run the two jobs below in sequence on the GPU hos
 
 ## Next
 
-All three increments are green; implementation stops here. Command center runs these from this worktree, **preparation first, wait for success, then training**. Both scripts set the shared MARIS_DATA and cd to this worktree; scripts never start jobs themselves.
+The original three increments are complete. The live-prepare repair uses one of three allowed fix increments; its `make check` is green (1,032 passed), and implementation stops here. The failed output has been preserved at `prepared-vv.failed-20261128-1252`, so these unchanged commands can use the original destination. Command center runs these from this worktree, **preparation first, wait for success, then training**. Both scripts set the shared MARIS_DATA and cd to this worktree; scripts never start jobs themselves.
 
 ```bash
 scripts/hk job start yolo-ft-prepare --mem 10G -- bash /home/jorobg/Coding/Maris/.hk/scratch/030-yolo-finetune/prepare-yolo.sh

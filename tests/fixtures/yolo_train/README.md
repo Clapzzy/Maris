@@ -5,6 +5,14 @@ The 4×2 fixture has a centered 2×2 ship box: x=[1,3], y=[0,2]. Two
 2×2 tiles clip this into boxes centered at (.75,.5) and (.25,.5), each
 with normalized size (.5,1). Edge tiles pad with black without resizing.
 
+`degenerate_labels` keeps that 2×2 box and an exactly 1×1 pixel box. Six
+rows are discarded: zero width, zero height (the live 01_22_15_VV line 18),
+both zero, width .2499×4=.9996 px, height .4999×2=.9998 px, and a nominal
+1 px width clipped at x=0 to .999996 px. The last row uses permitted rounding
+overshoot of .000001. Coordinates/sizes are hand calculated on the 4×2 image.
+`tile_sliver_label` covers x=[1.5,3], y=[0,2]: clipping at x=2 discards
+the .5 px fragment, keeps the 1×2 px fragment and leaves one background tile.
+
 Sigma0 samples have VV dB [-25,-20,-10,0]; fixed [-25,0] clipping and
 rounding gives [0,51,153,255], calculated as (dB+25)*255/25.
 

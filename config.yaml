@@ -252,6 +252,7 @@ yolo_train:
   tile_size_px: 640
   max_source_pixels: 20000000
   box_rounding_tolerance: 0.00001  # Mirror labels round normalized coordinates to 5 decimals.
+  min_box_size_px: 1             # Drop source boxes/tile fragments smaller in either dimension.
   vv_db_range: [-25, 0]           # Must equal yolo_trial VV rendering for sigma0 sources.
   batch: 2                      # Conservative YOLOv8s on the 8 GiB RTX 3060 Ti.
   vram_budget_gib: 7.0           # Torch allocator cap; leave space for CUDA context/display.

@@ -176,6 +176,52 @@ def test_prepare_cli_and_config_rendering_agreement(tmp_path, monkeypatch, capsy
         train.load_settings(path)
 
 
+def test_prepare_drops_degenerate_boxes_and_records_each_source_file(tmp_path):
+    source = tiny_source(tmp_path)
+    bad = source / "train/labels/01_1_1_VV.txt"
+    bad.write_text(FIXTURE["degenerate_labels"])
+    output = tmp_path / "train/prepared"
+    result = train.prepare(source, output, tmp_path, fixture_config(tmp_path, size=4))
+    assert result["dropped_source_boxes"] == 6
+    assert result["dropped_source_boxes_by_file"] == {"train/labels/01_1_1_VV.txt": 6}
+    assert result["dropped_tile_boxes"] == 0
+    assert result["dropped_tile_boxes_by_file"] == {}
+    assert result["rounded_source_boxes_clipped"] == 1
+    assert result["counts"]["train_boxes"] == 2  # Includes the exactly 1x1 px box.
+    assert (output / "labels/train/01_1_1_VV_0_0.txt").read_text() == (
+        "0 0.5 0.25 0.5 0.5\n0 0.125 0.125 0.25 0.25\n")
+    assert json.loads((output / "prepare.summary.json").read_text()) == result
+    assert bad.read_text() == FIXTURE["degenerate_labels"]
+
+
+def test_prepare_drops_subpixel_tile_fragments_and_records_file(tmp_path):
+    source = tiny_source(tmp_path)
+    (source / "train/labels/01_1_1_VV.txt").write_text(FIXTURE["tile_sliver_label"])
+    output = tmp_path / "train/prepared"
+    result = train.prepare(source, output, tmp_path, fixture_config(tmp_path))
+    assert result["dropped_source_boxes"] == 0
+    assert result["dropped_tile_boxes"] == 1
+    assert result["dropped_tile_boxes_by_file"] == {"train/labels/01_1_1_VV.txt": 1}
+    assert result["counts"]["train_boxes"] == 1
+    assert result["counts"]["train_backgrounds"] == 1
+    labels = sorted((output / "labels/train").glob("*.txt"))
+    assert [p.read_text() for p in labels] == ["", FIXTURE["tile_sliver_expected"]]
+
+
+@pytest.mark.parametrize("row", [
+    "0 0.5 0.5 0", "ship 0.5 0.5 0 0", "1 0.5 0.5 0 0",
+    "0 nan 0.5 0 0", "0 0.5 0.5 inf 0", "0 -0.1 0.5 0 0",
+    "0 0.5 0.5 -0.1 0", "0 0.5 0.5 1.1 0", "0 0.99 0.5 0.2 0",
+])
+def test_prepare_still_aborts_on_malformed_rows(tmp_path, row):
+    source = tiny_source(tmp_path)
+    (source / "train/labels/01_1_1_VV.txt").write_text(row + "\n")
+    output = tmp_path / "train/prepared"
+    with pytest.raises(ValueError):
+        train.prepare(source, output, tmp_path, fixture_config(tmp_path))
+    assert not (output / "prepare.summary.json").exists()
+
+
 class FakeTrainer:
     def __init__(self, metric=.625):
         self.metric = metric

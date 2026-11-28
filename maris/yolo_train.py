@@ -122,6 +122,8 @@ def load_settings(config=None):
         raise ValueError("invalid VV dB range")
     if not 0 <= settings["box_rounding_tolerance"] < 1:
         raise ValueError("invalid box rounding tolerance")
+    if not np.isfinite(settings["min_box_size_px"]) or settings["min_box_size_px"] <= 0:
+        raise ValueError("invalid minimum box size")
     return settings
 
 
@@ -160,8 +162,8 @@ def read_gray(path, radiometry, settings):
     return pixels
 
 
-def read_boxes(path, width, height, tolerance):
-    boxes, rounded = [], 0
+def read_boxes(path, width, height, tolerance, min_size):
+    boxes, rounded, dropped = [], 0, 0
     for row in path.read_text().splitlines():
         if not row.strip():
             continue
@@ -169,14 +171,18 @@ def read_boxes(path, width, height, tolerance):
         if len(values) != 5 or not np.isfinite(values).all() or values[0] != 0:
             raise ValueError(f"expected class 0 and four finite normalized values: {path}")
         _, x, y, w, h = values
-        if not (0 <= x <= 1 and 0 <= y <= 1 and 0 < w <= 1 and 0 < h <= 1):
+        if not (0 <= x <= 1 and 0 <= y <= 1 and 0 <= w <= 1 and 0 <= h <= 1):
             raise ValueError(f"invalid normalized box: {path}")
         bounds = np.array([x-w/2, y-h/2, x+w/2, y+h/2])
         if np.any(bounds < -tolerance) or np.any(bounds > 1+tolerance):
             raise ValueError(f"box outside image beyond rounding tolerance: {path}")
         rounded += int(np.any((bounds < 0) | (bounds > 1)))
-        boxes.append(np.clip(bounds, 0, 1) * [width, height, width, height])
-    return boxes, rounded
+        clipped = np.clip(bounds, 0, 1) * [width, height, width, height]
+        if np.any(clipped[2:] - clipped[:2] < min_size):
+            dropped += 1
+            continue
+        boxes.append(clipped)
+    return boxes, rounded, dropped
 
 
 def match_histogram(gray, reference_counts):
@@ -195,16 +201,19 @@ def match_histogram(gray, reference_counts):
     return mapped[inverse].reshape(gray.shape)
 
 
-def tile_labels(boxes, col, row, size, width, height):
-    labels = []
+def tile_labels(boxes, col, row, size, width, height, min_size):
+    labels, dropped = [], 0
     for x1, y1, x2, y2 in boxes:
         left, top = max(x1, col), max(y1, row)
         right, bottom = min(x2, col+size, width), min(y2, row+size, height)
         if right > left and bottom > top:
+            if right-left < min_size or bottom-top < min_size:
+                dropped += 1
+                continue
             labels.append("0 " + " ".join(f"{value:.9g}" for value in (
                 ((left+right)/2-col)/size, ((top+bottom)/2-row)/size,
                 (right-left)/size, (bottom-top)/size)))
-    return labels
+    return labels, dropped
 
 
 def write_json(path, value):
@@ -241,11 +250,16 @@ def prepare(source, output, data_dir, config=None, radiometry="uint8", histogram
             requirement="fixed target from training/unlabelled VV rendered with yolo_trial; never Maris held-out labels")
     output.mkdir(parents=True)
     manifest, counts, rounded = [], Counter(), 0
+    dropped_source, dropped_tiles = Counter(), Counter()
     size = settings["tile_size_px"]
     for record in records:
         gray = read_gray(record["image"], radiometry, settings)
         height, width = gray.shape
-        boxes, adjusted = read_boxes(record["label"], width, height, settings["box_rounding_tolerance"])
+        boxes, adjusted, dropped = read_boxes(record["label"], width, height,
+            settings["box_rounding_tolerance"], settings["min_box_size_px"])
+        source_label = str(record["label"].relative_to(source))
+        if dropped:
+            dropped_source[source_label] += dropped
         rounded += adjusted
         if reference is not None:
             gray = match_histogram(gray, reference)
@@ -261,7 +275,10 @@ def prepare(source, output, data_dir, config=None, radiometry="uint8", histogram
                 tile[:window.shape[0], :window.shape[1]] = window
                 rgb = np.repeat(tile[:, :, None], 3, axis=2)
                 Image.fromarray(rgb).save(image)
-                labels = tile_labels(boxes, col, row, size, width, height)
+                labels, dropped = tile_labels(boxes, col, row, size, width, height,
+                    settings["min_box_size_px"])
+                if dropped:
+                    dropped_tiles[source_label] += dropped
                 label.write_text("\n".join(labels) + ("\n" if labels else ""))
                 counts[record["split"]] += 1
                 counts[record["split"] + "_boxes"] += len(labels)
@@ -280,6 +297,8 @@ def prepare(source, output, data_dir, config=None, radiometry="uint8", histogram
         radiometry=radiometry, rendering=("yolo_trial.render_tile: VV 10*log10 fixed clip and round"
              if radiometry == "sigma0" else "uint8 passthrough; source stretch unknown, domain mismatch remains"),
         histogram_reference=reference_metadata, rounded_source_boxes_clipped=rounded,
+        dropped_source_boxes=sum(dropped_source.values()), dropped_source_boxes_by_file=dict(dropped_source),
+        dropped_tile_boxes=sum(dropped_tiles.values()), dropped_tile_boxes_by_file=dict(dropped_tiles),
         manifest="manifest.json", dataset=str(output / "dataset.yaml"),
         runtime_seconds=round(time.monotonic()-started, 3), status="complete",
         metrics_scope="dataset validation only; not Maris held-out test accuracy")
