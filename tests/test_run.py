@@ -89,6 +89,48 @@ def test_force_preserves_downstream_files_directories_and_symlinks(fake):
     assert not list(directory.glob("grd.summary.json.prev.*"))
 
 
+@pytest.mark.parametrize("force", ["match", "risk", "app", "app_data"])
+def test_force_regenerates_demo_caches_and_preserves_previous_backups(fake, monkeypatch, force):
+    monkeypatch.setenv("FAKE_DEMO_CACHE", "1")
+    assert run.run_scene(SCENE, fake) == 0
+    directory = fake / "runs" / SCENE
+    names = json.loads((FIXTURES / "demo_cache.json").read_text())
+    original = {name: (directory / name).read_bytes() for name in names}
+    for name, content in original.items():
+        (directory / f"{name}.prev.earlier").write_bytes(content)
+    (directory / "demo-notes.txt").write_text("human notes")
+
+    assert run.run_scene(SCENE, fake, force=force) == 0
+    first = "app" if force == "app_data" else force
+    assert [call["step"] for call in calls(fake)][len(NAMES):] == NAMES[NAMES.index(first):]
+    assert summary(fake)["steps"][-1]["status"] == "ok"
+    stamp = next(directory.glob("app.summary.json.prev.*")).name.split(".prev.")[1]
+    for name, content in original.items():
+        assert (directory / f"{name}.prev.{stamp}").read_bytes() == content
+        assert (directory / f"{name}.prev.earlier").read_bytes() == content
+        assert (directory / name).is_file()
+        assert len(list(directory.glob(f"{name}.prev.*"))) == 2
+    radar = json.loads((directory / "demo-radar-focus.summary.json").read_text())
+    assert radar["signature"]["match_mtime_ns"] == (directory / "match.geojson").stat().st_mtime_ns
+    assert (directory / "demo-notes.txt").read_text() == "human notes"
+    if first != "match":
+        assert not list(directory.glob("match.geojson.prev.*"))
+
+
+def test_resume_keeps_demo_caches(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_DEMO_CACHE", "1")
+    assert run.run_scene(SCENE, fake) == 0
+    directory = fake / "runs" / SCENE
+    names = json.loads((FIXTURES / "demo_cache.json").read_text())
+    original = {name: ((directory / name).read_bytes(), (directory / name).stat().st_mtime_ns)
+                for name in names}
+    assert run.run_scene(SCENE, fake) == 0
+    assert len(calls(fake)) == len(NAMES)
+    for name, before in original.items():
+        assert ((directory / name).read_bytes(), (directory / name).stat().st_mtime_ns) == before
+        assert not list(directory.glob(f"{name}.prev.*"))
+
+
 def test_failure_stops_and_records(fake, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL", "detect")
     assert run.run_scene(SCENE, fake) == 1

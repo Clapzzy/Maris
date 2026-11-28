@@ -45,7 +45,8 @@ STEPS = (
     Step("aisgaps", ("aisgaps.geojson",)),
     Step("risk", ("risk.geojson", "risk.png")),
     Step("alerts", ("alerts",)),
-    Step("app", ("app.png",), "app_data"),
+    Step("app", ("app.png", "demo-*.png", "demo-*.json", "demo-land.geojson",
+                 "demo.summary.json"), "app_data"),
 )
 
 
@@ -216,7 +217,10 @@ def _run_scene(scene, data, run, config_path, method, force, settings, wrapper, 
             locks = (".grd.lock",) if step.name == "grd" else ()
             for name in (*step.outputs, *locks, step.summary_name,
                          f"run.{step.name}.stdout.log", f"run.{step.name}.stderr.log"):
-                preserve(run / name, stamp)
+                # App owns dynamic demo chip names as well as fixed caches.
+                # Extension-anchored globs leave earlier .prev.* backups alone.
+                for path in sorted(run.glob(name)):
+                    preserve(path, stamp)
     preserve(run / "run.summary.json", stamp)
     start, stop = interval(scene)
     document = {"scene_id": scene, "product_name": scene,
