@@ -170,6 +170,13 @@ yolo_trial:
   crop_grid_cols: 6
   crop_display_px: 160
 
+shiptype:
+  small_length_m: 15
+  service_length_m: 60
+  large_length_m: 100
+  fishing_threshold: 0.5
+  model_match_distance_m: 150
+
 # Distances are metres, speed is AIS knots, length is metres; endpoints are inclusive
 # except speed/length/offshore, whose rules say under/over.
 risk:
