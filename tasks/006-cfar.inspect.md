@@ -26,3 +26,7 @@ Action: fix 006 spawned with this evidence.
 | Match categories | FAIL → fix 008 | 7 suspected_spoofing are AIS ships in Burgas port outside the radar sea mask; 52 AIS-only at Varna port, also unobservable |
 | Risk | follows | medium 7 (the false spoofing), high 0 |
 | Recall on small ships | not checked | needs the team's labels (kit areas a01–a03 on this scene) |
+
+## YOLO vs CFAR on sea only (11:50, yolo_compare.sea-vv / sea-vh)
+
+CFAR 8 detections = 5 distinct ships (3 large, 2 small) + 3 split-response duplicates (fix 006 spawned). YOLO (MeWan v8n, VV or VH): 3 detections = the 3 large ships, 0 YOLO-only, misses both small ships. AIS ≥1 km offshore: CFAR 4/4, YOLO 3/4. n is tiny; decision waits for labels.
