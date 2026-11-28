@@ -1,0 +1,16 @@
+{
+  "west": 27.44,
+  "north": 42.50,
+  "pixel_degrees": 0.01,
+  "nodata": 255,
+  "pixels": [[1, 0, 1, 255], [1, 0, 0, 1], [1, 1, 0, 1], [1, 1, 1, 1]],
+  "positions": [
+    {"lon": 27.445, "lat": 42.495, "observable": true},
+    {"lon": 27.455, "lat": 42.485, "observable": false},
+    {"lon": 27.475, "lat": 42.495, "observable": false},
+    {"lon": 27.435, "lat": 42.485, "observable": false},
+    {"lon": 27.485, "lat": 42.485, "observable": false},
+    {"lon": 27.445, "lat": 42.505, "observable": false},
+    {"lon": 27.445, "lat": 42.455, "observable": false}
+  ]
+}

@@ -27,3 +27,13 @@ Pairing uses minimum total distance across the rectangular matrix, followed
 by rejection above 2 km. Context is applied to unpaired radar only, with
 ignore before port. Spoofing searches all unpaired radar, including context
 exclusions, as specified by the task; it is a heuristic, not proof of spoofing.
+
+mask.json specifies a 4 x 4 radar-valid sea mask near Burgas. Each cell is
+0.01 degrees; its upper-left corner is (27.44 E, 42.50 N). Only value 1 is
+observable; 0 represents exclusions (land/coast/port/AOI/footprint/nodata),
+and 255 is declared raster nodata. Positions and expected membership are
+hand-read from the grid, including outside each of the four raster edges.
+Tests build tiny temporary GeoTIFFs from this specification. At latitude
+42.485, the excluded AIS at (27.455, 42.485) is closer to radar at
+(27.4499, 42.485) than the observable AIS at (27.445, 42.495); only the
+observable AIS may participate in pairing or the nearest-AIS/dark predicate.

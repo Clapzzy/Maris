@@ -14,6 +14,9 @@ import time
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import rasterio
+from rasterio.warp import transform
+from rasterio.windows import Window
 from scipy.optimize import linear_sum_assignment
 import yaml
 
@@ -24,7 +27,7 @@ from maris.scene_id import data_root
 ROOT = Path(__file__).resolve().parents[1]
 EARTH_RADIUS_M = 6371008.8  # Mean Earth radius; spherical great-circle distances.
 CATEGORIES = ("matched", "dark", "ais_only_small", "suspected_spoofing",
-              "ais_only", "ignored", "port", "unmatched_radar")
+              "ais_only", "ignored", "port", "unmatched_radar", "not_observable")
 OUTPUTS = ("match.geojson", "match.png", "match.summary.json")
 
 
@@ -87,12 +90,37 @@ def context_points(features, layer):
     return result
 
 
-def match_features(radar, ais, settings, ports=(), ignore=()):
+def ais_observability(path, ais):
+    """Sample only AIS pixels: preprocess mask value 1 is radar-valid sea."""
+    positions = [coordinates([row["lon"], row["lat"]]) for row in ais]
+    observable = []
+    with rasterio.open(path) as mask:
+        if mask.count != 1 or mask.crs is None:
+            raise ValueError("mask.tif must have one band and a CRS")
+        if not positions:
+            return []
+        xs, ys = transform("EPSG:4326", mask.crs, *zip(*positions))
+        for x, y in zip(xs, ys):
+            if not math.isfinite(x) or not math.isfinite(y):
+                observable.append(False)
+                continue
+            row, col = mask.index(x, y)
+            if not (0 <= row < mask.height and 0 <= col < mask.width):
+                observable.append(False)
+                continue
+            pixel = mask.read(1, window=Window(col, row, 1, 1), masked=True)[0, 0]
+            observable.append(not np.ma.is_masked(pixel) and bool(pixel == 1))
+    return observable
+
+
+def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=None):
     """Minimise total great-circle distance, then reject pairs beyond the gate.
 
     Pairing precedes context classification. Only unpaired detections can be
     ignored/port/dark. A detection near AIS already assigned elsewhere is
     unmatched_radar, since silence cannot be inferred from that competition.
+    Only observable AIS participates in pairing, darkness or spoofing searches.
+    The scene CLI supplies mask membership; direct callers may supply prefiltered AIS.
     """
     radar_ids = [feature.get("id", feature["properties"].get("id")) for feature in radar]
     if (any(not isinstance(value, str) or not value for value in radar_ids)
@@ -112,6 +140,13 @@ def match_features(radar, ais, settings, ports=(), ignore=()):
         if length is not None and (type(length) not in (int, float)
                                    or not math.isfinite(length) or length <= 0):
             raise ValueError("AIS length must be positive metres or null for unknown")
+    if ais_observable is None:
+        ais_observable = [True] * len(ais)
+    if len(ais_observable) != len(ais) or any(type(value) is not bool for value in ais_observable):
+        raise ValueError("AIS observability needs one boolean per AIS row")
+    excluded_ais = [row for row, visible in zip(ais, ais_observable) if not visible]
+    ais = [row for row, visible in zip(ais, ais_observable) if visible]
+    ais_positions = [position for position, visible in zip(ais_positions, ais_observable) if visible]
     distances = distance_matrix(radar_positions, ais_positions)
     rows, cols = linear_sum_assignment(distances)
     pairs = {int(i): int(j) for i, j in zip(rows, cols)
@@ -170,6 +205,13 @@ def match_features(radar, ais, settings, ports=(), ignore=()):
         else:
             properties["category"] = "ais_only"
         features.append(dict(type="Feature", id=f"ais-{row['mmsi']}", properties=properties,
+                             geometry=dict(type="Point", coordinates=[row["lon"], row["lat"]])))
+    for row in excluded_ais:
+        features.append(dict(type="Feature", id=f"ais-{row['mmsi']}",
+                             properties=dict(row, source="ais", category="not_observable",
+                                             distance_m=None, length_unknown=row["length"] is None,
+                                             nearest_unmatched_radar_id=None,
+                                             nearest_unmatched_radar_distance_m=None),
                              geometry=dict(type="Point", coordinates=[row["lon"], row["lat"]])))
     return features
 
@@ -303,8 +345,10 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
         if (run / name).exists() or (run / name).is_symlink():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     radar, ais, metadata = read_inputs(run, metadata)
+    ais_observable = ais_observability(run / "mask.tif", ais)
     layers, context, context_paths = read_context(data)
-    features = match_features(radar, ais, settings, ports=layers["ports"], ignore=layers["ignore"])
+    features = match_features(radar, ais, settings, ports=layers["ports"], ignore=layers["ignore"],
+                              ais_observable=ais_observable)
     for feature in features:
         feature["properties"].update(metadata)
     counts = {category: sum(feature["properties"]["category"] == category for feature in features)
@@ -315,14 +359,16 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
                        item["properties"]["category"] == "ais_only_small"
                        and item["properties"]["length_unknown"] for item in features),
                    thresholds=settings, context=context,
-                   input_files=[str(run / "detect.geojson"), str(run / "ais_at_scene.parquet")]
+                   input_files=[str(run / "detect.geojson"), str(run / "ais_at_scene.parquet"),
+                                str(run / "mask.tif")]
                                + [str(path) for path in context_paths],
                    config_file=str(Path(config_path).resolve()), output_files=list(OUTPUTS),
                    pairing="Hungarian minimum total great-circle distance, then reject above max_distance_m",
                    distance_model=dict(name="spherical haversine", earth_radius_m=EARTH_RADIUS_M),
                    distance_m="Accepted pair distance; null for unpaired positions. Nearest distances have named fields.",
+                   observability_rule="Only mask.tif value 1 is observable sea; outside/zero/masked pixels are not_observable AIS, excluded from pairing and all neighbour searches.",
                    context_rule="Only unpaired radar: ignore before port; matched ships keep their pairing.",
-                   spoofing_rule="AIS length strictly above threshold; nearest of all unpaired radar within radius.",
+                   spoofing_rule="Observable AIS only, length strictly above threshold; nearest of all unpaired radar within radius.",
                    time_rule="Detection start/end agree with product name; AIS target lies in acquisition interval.",
                    interpretation="Received AIS coverage is incomplete; dark and suspected spoofing are heuristic labels, not proof.")
     with tempfile.TemporaryDirectory(prefix=".match-", dir=run) as temporary:
@@ -344,7 +390,8 @@ def main(argv=None):
     try:
         summary = match_scene(args.scene, data_root(), args.config)
         print(json.dumps(summary, allow_nan=False))
-    except (ValueError, OSError, KeyError, TypeError, pa.ArrowException) as error:
+    except (ValueError, OSError, KeyError, TypeError, pa.ArrowException,
+            rasterio.errors.RasterioError) as error:
         parser.exit(1, f"match: {error}\n")
 
 

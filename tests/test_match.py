@@ -6,9 +6,12 @@ import subprocess
 import sys
 
 from PIL import Image
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import rasterio
+from rasterio.transform import from_origin
 import yaml
 
 from maris import match
@@ -45,6 +48,97 @@ def context(km, radius):
 def case(name):
     fixture = json.loads((FIXTURES / "cases.json").read_text())[name]
     return fixture, [radar(*row) for row in fixture["radar"]], [ais(*row) for row in fixture["ais"]]
+
+
+def write_mask(path):
+    fixture = json.loads((FIXTURES / "mask.json").read_text())
+    pixels = np.array(fixture["pixels"], dtype="uint8")
+    with rasterio.open(path, "w", driver="GTiff", count=1, dtype="uint8",
+                       width=pixels.shape[1], height=pixels.shape[0], crs="EPSG:4326",
+                       nodata=fixture["nodata"], transform=from_origin(
+                           fixture["west"], fixture["north"],
+                           fixture["pixel_degrees"], fixture["pixel_degrees"])) as target:
+        target.write(pixels, 1)
+    return fixture
+
+
+def test_mask_membership_uses_only_point_windows(tmp_path, monkeypatch):
+    path = tmp_path / "mask.tif"
+    fixture = write_mask(path)
+    real_open = rasterio.open
+    reads = []
+
+    class PointReadsOnly:
+        def __init__(self, *args, **kwargs):
+            self.source = real_open(*args, **kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.source.close()
+
+        def __getattr__(self, name):
+            return getattr(self.source, name)
+
+        def read(self, *args, **kwargs):
+            window = kwargs["window"]
+            assert window.width == window.height == 1
+            assert kwargs["masked"] is True
+            reads.append(window)
+            return self.source.read(*args, **kwargs)
+
+    monkeypatch.setattr(match.rasterio, "open", PointReadsOnly)
+    assert match.ais_observability(path, fixture["positions"]) == [
+        row["observable"] for row in fixture["positions"]]
+    assert len(reads) == 3  # Only in-bounds positions read a pixel.
+    assert match.ais_observability(path, []) == []
+
+
+def test_mask_reprojects_wgs84_positions(tmp_path):
+    path = tmp_path / "mask.tif"
+    with rasterio.open(path, "w", driver="GTiff", count=1, dtype="uint8",
+                       width=1, height=1, crs="EPSG:3857",
+                       transform=from_origin(0, 1000, 1000, 1000)) as target:
+        target.write(np.ones((1, 1), dtype="uint8"), 1)
+    # At the equator .005 degrees is about 557 m; 1 degree is outside.
+    assert match.ais_observability(path, [dict(lon=.005, lat=.005), dict(lon=1, lat=1)]) == [
+        True, False]
+
+
+@pytest.mark.parametrize("observable_present", [False, True])
+def test_unobservable_ais_cannot_pair_hide_dark_or_search_spoof_neighbours(
+        tmp_path, settings, observable_present, monkeypatch):
+    path = tmp_path / "mask.tif"
+    fixture = write_mask(path)
+    detection = radar("sea", 0)
+    detection["geometry"]["coordinates"] = [27.4499, 42.485]
+    reports = [dict(mmsi=index + 1, length=length, lon=27.455, lat=42.485)
+               for index, length in enumerate([80, 20, None, 30])]
+    if observable_present:
+        reports.append(dict(mmsi=5, length=80, **{
+            key: fixture["positions"][0][key] for key in ("lon", "lat")}))
+    original_distance = match.distance_matrix
+    searches = []
+
+    def track_distances(first, second):
+        searches.append(list(second))
+        return original_distance(first, second)
+
+    monkeypatch.setattr(match, "distance_matrix", track_distances)
+    result = match.match_features([detection], reports, settings,
+                                  ais_observable=match.ais_observability(path, reports))
+    by_id = {item["id"]: item["properties"] for item in result}
+    assert by_id["sea"]["category"] == ("matched" if observable_present else "dark")
+    assert by_id["sea"]["mmsi"] == (5 if observable_present else None)
+    assert by_id["sea"].get("nearest_ais_mmsi") == (5 if observable_present else None)
+    assert all((27.455, 42.485) not in positions for positions in searches)
+    for index in range(1, 5):
+        props = by_id[f"ais-{index}"]
+        assert props["category"] == "not_observable"
+        assert props["nearest_unmatched_radar_id"] is None
+        assert props["nearest_unmatched_radar_distance_m"] is None
+        assert props["distance_m"] is None
 
 
 @pytest.mark.parametrize("name", ["categories", "competition", "global", "outside_gate"])
@@ -194,6 +288,11 @@ def write_inputs(data, name="categories", with_context=True):
         b"scene_id": SCENE.encode(), b"acquisition_time_utc": TARGET.isoformat().encode(),
         b"length_units": b"metres"})
     pq.write_table(table, run / "ais_at_scene.parquet")
+    # Existing equatorial fixtures span 0..900 km, entirely observable.
+    with rasterio.open(run / "mask.tif", "w", driver="GTiff", count=1, dtype="uint8",
+                       width=11, height=2, crs="EPSG:4326",
+                       transform=from_origin(-1, 1, 1, 1)) as target:
+        target.write(np.ones((2, 11), dtype="uint8"), 1)
     if with_context:
         (data / "context").mkdir()
         for layer in ("ports", "ignore"):
@@ -217,7 +316,7 @@ def run_cli(data, *args):
 
 def test_cli_real_parquet_geojson_summary_png_and_input_preservation(scene_files, settings):
     data, run, fixture = scene_files
-    paths = [run / "detect.geojson", run / "ais_at_scene.parquet",
+    paths = [run / "detect.geojson", run / "ais_at_scene.parquet", run / "mask.tif",
              data / "context" / "ports.geojson", data / "context" / "ignore.geojson"]
     before = {path: path.read_bytes() for path in paths}
     result = run_cli(data)
@@ -226,7 +325,7 @@ def test_cli_real_parquet_geojson_summary_png_and_input_preservation(scene_files
     summary = json.loads((run / "match.summary.json").read_text())
     assert summary == json.loads(result.stdout)
     assert summary["counts_by_category"] == dict(matched=1, dark=1, port=1, ignored=1,
-        ais_only_small=2, suspected_spoofing=1, ais_only=4, unmatched_radar=0)
+        ais_only_small=2, suspected_spoofing=1, ais_only=4, unmatched_radar=0, not_observable=0)
     assert summary["radar_count"] == 4
     assert summary["ais_count"] == 8
     assert summary["paired_count"] == 1
@@ -255,7 +354,7 @@ def test_cli_real_parquet_geojson_summary_png_and_input_preservation(scene_files
                 assert tuple(bytes.fromhex(colour)) in pixels
     assert {path: path.read_bytes() for path in paths} == before
     assert sorted(path.name for path in run.iterdir()) == sorted([
-        "detect.geojson", "ais_at_scene.parquet", *match.OUTPUTS])
+        "detect.geojson", "ais_at_scene.parquet", "mask.tif", *match.OUTPUTS])
     saved = {path: path.read_bytes() for path in run.iterdir()}
     second = run_cli(data)
     assert second.returncode == 1
@@ -276,9 +375,68 @@ def test_cli_config_and_missing_context(tmp_path, settings):
     assert summary["thresholds"] == custom
     assert summary["config_file"] == str(config)
     assert all(not item["present"] for item in summary["context"].values())
-    assert len(summary["input_files"]) == 2
+    assert len(summary["input_files"]) == 3
     with Image.open(run / "match.png") as image:
         assert image.size == (800, 600)
+
+
+def test_cli_classifies_mask_exclusions_counts_and_grey_png(tmp_path, settings):
+    run, _ = write_inputs(tmp_path, "outside_gate", with_context=False)
+    fixture = write_mask(run / "mask.tif")
+    detection_path = run / "detect.geojson"
+    document = json.loads(detection_path.read_text())
+    document["features"][0]["geometry"]["coordinates"] = [27.4499, 42.485]
+    detection_path.write_text(json.dumps(document))
+    ais_path = run / "ais_at_scene.parquet"
+    table = pq.read_table(ais_path)
+    template = table.to_pylist()[0]
+    rows = [dict(template, mmsi=index + 1, lon=position["lon"], lat=position["lat"])
+            for index, position in enumerate(fixture["positions"])]
+    pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), ais_path)
+    inputs = [detection_path, ais_path, run / "mask.tif"]
+    before = {path: path.read_bytes() for path in inputs}
+    result = run_cli(tmp_path)
+    assert result.returncode == 0, result.stderr
+    summary = json.loads(result.stdout)
+    assert summary["counts_by_category"] == {
+        key: (1 if key == "matched" else 6 if key == "not_observable" else 0)
+        for key in match.CATEGORIES}
+    assert summary["ais_count"] == 7
+    assert summary["paired_count"] == 1
+    assert summary["output_count"] == 7
+    assert summary["input_files"] == [str(path) for path in inputs]
+    features = json.loads((run / "match.geojson").read_text())["features"]
+    assert features[0]["properties"]["mmsi"] == 1
+    assert all(item["properties"]["scene_id"] == SCENE for item in features)
+    for feature in features[1:]:
+        assert feature["properties"]["category"] == "not_observable"
+        assert feature["properties"]["nearest_unmatched_radar_id"] is None
+        assert feature["properties"]["nearest_unmatched_radar_distance_m"] is None
+    colour = tuple(bytes.fromhex(settings["colours"]["not_observable"].lstrip("#")))
+    assert colour[0] == colour[1] == colour[2]
+    with Image.open(run / "match.png") as image:
+        assert colour in set(image.convert("RGB").get_flattened_data())
+    assert {path: path.read_bytes() for path in inputs} == before
+
+
+@pytest.mark.parametrize("failure", ["missing", "corrupt", "no_crs", "two_bands"])
+def test_cli_requires_valid_mask_without_publishing(tmp_path, failure):
+    run, _ = write_inputs(tmp_path, "outside_gate", with_context=False)
+    path = run / "mask.tif"
+    path.unlink()
+    if failure == "corrupt":
+        path.write_text("not a raster")
+    elif failure in {"no_crs", "two_bands"}:
+        with rasterio.open(path, "w", driver="GTiff", dtype="uint8", width=2, height=2,
+                           count=2 if failure == "two_bands" else 1,
+                           crs=None if failure == "no_crs" else "EPSG:4326",
+                           transform=from_origin(0, 1, 1, 1)) as target:
+            target.write(np.ones((target.count, 2, 2), dtype="uint8"))
+    result = run_cli(tmp_path)
+    assert result.returncode == 1
+    assert "mask.tif" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert all(not (run / name).exists() for name in match.OUTPUTS)
 
 
 @pytest.mark.parametrize("empty", ["radar", "ais", "both"])

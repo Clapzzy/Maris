@@ -214,6 +214,7 @@ match:
     ignored: '#7f7f7f'
     port: '#bcbd22'
     unmatched_radar: '#e377c2'
+    not_observable: '#808080'
 
 grd:
   resolution_m: 10

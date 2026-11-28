@@ -2,7 +2,7 @@
 
 **Title.** Match radar ships to AIS: matched, dark, AIS-only small, suspected spoofing
 **Size.** S
-**Status.** merged 05f471e1
+**Status.** merged 3ccd3e54
 **Area.** maris/match.py, config.yaml (match keys), tests/test_match.py, tests/fixtures/match/
 **Secrets.** none
 
@@ -20,14 +20,23 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Approach
 
-1. Implement configurable great-circle Hungarian pairing and category rules in `maris/match.py`.
-2. Add hand-placed fixtures for every category, global competition, the 2.1 km rejection and length boundaries; run `make check` (increment 1).
-3. Add the scene CLI, validate detect/AIS provenance, read optional port/ignore context and publish GeoJSON, summary and coloured PNG without overwrites.
-4. Exercise the real task-007 Parquet schema, empty/missing-context scenes, provenance failures, configuration and overwrite protection; run `make check` (increment 2).
-5. Pin scipy in `requirements.txt` as the mechanical dependency deviation; use no external data or services.
+1. Increment 1: add a tiny hand-specified mask fixture and failing tests for point/window reads, raster bounds/nodata/CRS, and AIS exclusion before pairing, darkness and spoof-neighbour searches.
+2. Implement mask sampling and `not_observable` classification in `maris/match.py`; add the grey colour in match config; run `make check`.
+3. Increment 2: add failing scene/CLI tests requiring `mask.tif`, summary input/count provenance and grey PNG markers; wire scene mask sampling; run `make check`.
+4. Check `risk.score_ships` with actual `not_observable` output; leave risk.py unchanged and record a Question if it rejects the category.
+5. Preserve production artifacts; no network requests or production-data writes. Record each inspection finding and exact next command.
 
 ## Receipts
 
+- Fix increment 2 `make check` — exit 0; compileall succeeded; 889 passed (63.25 s). Full output: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/observability-make-check.log`. Existing dependency deprecation warnings remain; no tests skipped or weakened.
+- Fix increment 2 red: `python -B -m pytest -q --tb=short tests/test_match.py -k 'cli_classifies_mask or cli_requires_valid_mask'` — exit 1, 5 failed before CLI integration: excluded AIS remained ais_only, and missing/corrupt/invalid masks were ignored.
+- Fix increment 2 focused `python -B -m pytest -q -x --tb=short tests/test_match.py` — exit 0; 68 passed (8.73 s). Includes required mask, summary count/input provenance, grey PNG pixels, untouched inputs, and honest errors without partial publication.
+- Real-scene preview generated in scratch only: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/observability-preview/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/`. Inputs/context are read-only symlinks to shared data. Counts: matched 4, unmatched_radar 4, not_observable 59, every other category 0. Visually checked grey markers and readable counts/provenance in match.png.
+- Risk compatibility probe using an actual preview not_observable feature and empty context — exit 1: `risk.score_ships` raises `ValueError: unknown match category` at maris/risk.py:146. No risk code changed; see Question.
+- `git diff --check` — exit 0. Fixtures total 113,673 bytes before increment 2 (well under 1 MB); GeoTIFFs are generated in temporary test directories, never committed.
+- Fix increment 1 red: `python -B -m pytest -q tests/test_match.py -k 'mask_membership or mask_reprojects or unobservable'` — exit 1, 4 failed before implementation (missing mask reader/observability API).
+- Fix increment 1 `make check` — exit 0; compileall succeeded; 884 passed (51.16 s). Tiny mask tests verify 1x1 masked reads, nodata, all raster edges, projected CRS, and exclusion before pairing, darkness and spoof-neighbour searches.
+- Read-only check of inspected S1C scene: 63 AIS, 4 observable, 59 outside mask; existing outside-mask labels are exactly 7 suspected_spoofing + 22 ais_only + 30 ais_only_small. No production output modified.
 - Previous blocked attempt: scipy import and `python -m pip install --no-index scipy` both exited 1; no local wheel was available and no increments or checks ran then.
 - Resumed: `python -c 'import scipy; print(scipy.__version__)'` — exit 0; installed version 1.18.1 pinned in requirements.txt. No install/network request needed.
 - Increment 1 `make check` — exit 0; compileall succeeded; 266 tests passed (11.20 s). Hand-placed fixtures cover all requested categories, Hungarian global minimum and competition, 2.1 km rejection, strict length boundaries, empty inputs, spherical distances, context precedence/MultiPoint, configuration and invalid inputs.
@@ -39,6 +48,11 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Deviations
 
+- FIXED — 28 Nov 11:50 Burgas finding: all 7 outside-mask suspected_spoofing positions become not_observable. Spoofing requires observable AIS; excluded AIS never enter pairing or any nearest-radar search.
+- FIXED — 28 Nov 11:50 Varna finding: all 52 outside-mask ais_only/ais_only_small positions become not_observable, regardless of ship length. Excluded AIS also cannot suppress a radar dark label or win a pairing.
+- FIXED — observable-area reporting: mask.tif is required, sampled through 1x1 masked pixel windows, and named as a summary input; not_observable has its own count and configurable grey markers/legend. The mask's value 1 is the upstream file-format contract, not a new tunable threshold.
+- NOT FIXED WITH REASON — risk.py rejects not_observable as an unknown category. The prompt explicitly forbids changing risk.py and requests a Question if it breaks; companion task 010 must handle it before pipeline rollout.
+- Fix pass stays within the assigned implementation/test/config area; only this task file is additionally updated. No dependencies changed. Existing production match outputs are preserved; the new real-scene artifacts live only in scratch. No review/inspect files for task 008 existed; the supplied 11:50 inspection is the finding source.
 - Mechanical shared edit: requirements.txt pins the installed scipy==1.18.1.
 - Added `unmatched_radar` for one-to-one competition: an unpaired radar detection with AIS within 2 km does not meet the explicit dark predicate. Preserve its nearest AIS MMSI/distance. Pairing precedes context; unpaired context detections use ignore before port. Spoofing searches all unpaired radar, including context detections, per acceptance wording.
 - Preserve both upstream time conventions: `acquisition_time`/`acquisition_end` are detection/product start/end; `acquisition_time_utc` is the AIS target. AIS rows must agree with Parquet metadata, and the target must lie inside the product's acquisition interval, allowing finer-precision catalogue midpoints. All outputs carry these fields and the product name.
@@ -46,13 +60,10 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Questions
 
-- None blocking. Dependency blocker resolved by command center: scipy 1.18.1 is installed; no download is needed.
-- Recommendation: inspect real context provenance and AIS coverage on the first prepared scene before using category counts in a pitch. No labelled accuracy evaluation was requested or claimed.
+- Blocking downstream compatibility: should task 010 explicitly accept `not_observable` and exclude these AIS features from risk scoring and ship-neighbour calculations? Recommended answer: yes; apply the exclusion before category validation and neighbour construction, retain an excluded count in the risk summary, and add an upstream matching regression. Current risk.py:146 raises `ValueError: unknown match category` on the actual new output. This fixer leaves risk.py unchanged as instructed.
 
 ## Next
 
-- No implementation increments remain. Command center: after merging, set `SCENE_ID` to an official product name whose run already contains `detect.geojson` and task-007 `ais_at_scene.parquet`; optional task-009 context belongs under `$MARIS_DATA/context/`.
-
-`MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.match --scene "$SCENE_ID"`
-
-- Inspect `runs/$SCENE_ID/match.summary.json`, `match.png` and `match.geojson`. Matching uses the full dense distance matrix; large runs have not been benchmarked. Existing outputs are deliberately preserved/refused.
+- Command center: route the blocking Question to task 010 before rolling the new matching category into the shared pipeline. Matching fixes are complete in 2 increments; no third increment is needed here.
+- After the companion risk change and regression, exact next command from this worktree: `make check`.
+- Inspect the real-scene preview's match.summary.json, match.geojson and match.png under the scratch path in Receipts. Shared production artifacts were not overwritten; a normal rerun against that run still refuses its existing outputs. Arrange a fresh run/output location through command center when rolling out both fixes.
