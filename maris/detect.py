@@ -1,4 +1,4 @@
-"""Detect ships with linear-VV CFAR and publish inspectable scene artifacts."""
+"""Detect ships with CFAR, xView3 or hybrid inference and publish scene artifacts."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def write_chips(stage, prepared, detections, settings, metadata):
         Image.fromarray(rgb).save(stage / detection["chip_path"], pnginfo=png_metadata(tags))
 
 
-def write_quicklook(stage, power, detections, settings, metadata):
+def write_quicklook(stage, power, detections, settings, metadata, method="cfar"):
     scale = min(1, settings["quicklook_max_px"] / max(power.width, power.height))
     width, height = max(1, round(power.width * scale)), max(1, round(power.height * scale))
     vv = power.read(1, out_shape=(height, width), resampling=Resampling.average)
@@ -126,8 +126,8 @@ def write_quicklook(stage, power, detections, settings, metadata):
         x = (detection["pixel_col"] + .5) * width / power.width - .5
         y = (detection["pixel_row"] + .5) * height / power.height - .5
         draw.ellipse((x-radius, y-radius, x+radius, y+radius), outline="red", width=1)
-    image.save(stage / "detect.png", pnginfo=png_metadata(dict(metadata, method="cfar",
-               count=len(detections), legend="red circles: CFAR candidates",
+    image.save(stage / "detect.png", pnginfo=png_metadata(dict(metadata, method=method,
+               count=len(detections), legend=f"red circles: {'CFAR' if method == 'cfar' else method} candidates",
                display_source="sigma0.tif band 1: VV dB", db_range=[low, high],
                resampling="area average in linear power, then 10*log10; invalid black")))
 
@@ -157,7 +157,9 @@ def publish(stage, run):
         raise
 
 
-def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
+def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar", ensemble="r34"):
+    if method in ("xview3", "hybrid"):
+        return detect_xview3(scene, data_dir, config_path, ensemble, hybrid=method == "hybrid")
     started = time.perf_counter()
     if method != "cfar":
         raise ValueError("only method cfar is available")
@@ -226,16 +228,90 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
     return summary
 
 
+def detect_xview3(scene, data_dir, config_path, ensemble="r34", *, hybrid=False):
+    """Publish the shared windowed model's results in the pipeline contract."""
+    from maris import xview3_trial as trial
+    from maris.preprocess import sigma0_to_rgb
+
+    started = time.perf_counter()
+    config = load_config(config_path)
+    settings, metadata = config["detect"], scene_metadata(scene)
+    run = run_dir(scene, data_dir)
+    trial.shared.ensure_new(run, OUTPUTS)
+    candidates, cfar_counts = None, None
+    if hybrid:
+        from contextlib import ExitStack
+        with rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024**2), ExitStack() as stack:
+            power = stack.enter_context(rasterio.open(run / "sigma0.tif"))
+            validate_input(power, metadata)
+            mask = trial.shared.open_sea_mask(stack, run, power, metadata)
+            candidates, cfar_counts = tiled_candidates(power, mask, settings)
+    features, summary = trial.infer_scene(scene, data_dir, config_path=config_path,
+                                         ensemble=ensemble, hybrid_candidates=candidates)
+    method = f"{'hybrid' if hybrid else 'xview3'}:{summary['models']}"
+    if hybrid:
+        summary.update(cfar_counts=cfar_counts, cfar_thresholds=settings,
+            length_rule="cfar+xview3: CFAR footprint length retained; xview3: maximum predicted component length; nonpositive model length=null",
+            position_rule="cfar+xview3: native CFAR position retained; xview3: centroid on warped 10m model grid",
+            confidence_rule="cfar+xview3: maximum vessel probability in radius; original CFAR contrast remains cfar_confidence_db; xview3: peak centre regression /255")
+    with rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024**2), \
+            rasterio.open(run / "sigma0.tif") as power, \
+            tempfile.TemporaryDirectory(prefix=".detect-", dir=run) as temporary:
+        stage = Path(temporary)
+        (stage / "chips").mkdir()
+        detections = []
+        size = settings["chip_size_px"]
+        for index, feature in enumerate(features, 1):
+            props = feature["properties"]
+            lon, lat = feature["geometry"]["coordinates"]
+            col, row = ~power.transform @ (lon, lat)
+            identifier = f"ship-{index:06d}"
+            props.update(id=identifier, pixel_row=row-.5, pixel_col=col-.5,
+                         chip_path=f"chips/{identifier}.png", method=method,
+                         pixel_size_m=settings["pixel_size_m"],
+                         confidence_unit=props["score_unit"])
+            props.setdefault("pixel_count", None)
+            feature["id"] = identifier
+            top, left = math.floor(row)-size//2, math.floor(col)-size//2
+            values = power.read([1, 2], window=Window(left, top, size, size),
+                                boundless=True, fill_value=float("nan"))
+            rgb, _ = sigma0_to_rgb(values, config["preprocess"])
+            Image.fromarray(rgb.transpose(1, 2, 0)).save(stage / props["chip_path"],
+                pnginfo=png_metadata(dict(metadata, method=method, detection_id=identifier,
+                                         x_offset=left, y_offset=top)))
+            detections.append(props)
+        trial.shared.write_json(stage / "detect.geojson",
+            dict(type="FeatureCollection", **metadata, features=features))
+        write_quicklook(stage, power, detections, settings, metadata, method=method)
+        lengths = [d["length_m"] for d in detections if d["length_m"] is not None]
+        edges = settings["length_histogram_edges_m"]
+        summary.update(step="detect", method=method, output_files=list(OUTPUTS),
+            inference_runtime_seconds=summary["runtime_seconds"],
+            runtime_seconds=time.perf_counter()-started,
+            peak_rss_mb=trial.shared.peak_rss_mb(summary["thresholds"]),
+            crs=power.crs.to_string(), transform=list(power.transform)[:6],
+            width=power.width, height=power.height, pixel_size_m=settings["pixel_size_m"],
+            chip_rule="native sigma0 RGB using preprocess ranges; zero-pad outside source",
+            render_thresholds=dict(detect=settings, preprocess=config["preprocess"]),
+            length_histogram=dict(edges_m=edges, counts=np.histogram(lengths, bins=edges)[0].tolist(),
+                unknown=len(detections)-len(lengths), underflow=sum(v < edges[0] for v in lengths),
+                overflow=sum(v > edges[-1] for v in lengths)))
+        trial.shared.write_json(stage / "detect.summary.json", summary)
+        publish(stage, run)
+    return summary
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scene", required=True)
-    parser.add_argument("--method", choices=["cfar"], default="cfar")
+    parser.add_argument("--method", choices=["cfar", "xview3", "hybrid"], default="cfar")
+    parser.add_argument("--ensemble", choices=["r34", "full"], default="r34")
     parser.add_argument("--config", type=Path, default=ROOT / "config.yaml")
     args = parser.parse_args(argv)
     try:
-        summary = detect(args.scene, data_root(), args.config, args.method)
+        summary = detect(args.scene, data_root(), args.config, args.method, args.ensemble)
         print(json.dumps(summary, allow_nan=False))
-    except (ValueError, OSError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
+    except (ValueError, OSError, RuntimeError, ImportError, KeyError, TypeError, rasterio.errors.RasterioError) as error:
         parser.exit(1, f"detect: {error}\n")
 
 

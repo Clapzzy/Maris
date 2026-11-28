@@ -2,7 +2,7 @@
 
 **Title.** xView3 as a pipeline detector (single model or ensemble), runnable locally or on the A5000
 **Size.** M
-**Status.** ready (start after fix 006 merges: both touch maris/detect.py)
+**Status.** merged e7d92562
 **Area.** maris/detect.py (method xview3 only), maris/xview3_trial.py, config.yaml (xview3 keys), tests/test_xview3*.py, scripts/a5000.sh
 **Secrets.** none
 
@@ -21,3 +21,66 @@ Evidence so far (tasks/006-cfar.inspect.md): on Burgas Bay (A1F4) xView3 r34 fin
 ## Decided by the command center
 
 - CFAR stays the default method until the labelled test set decides.
+
+## Approach
+1. Integrate xView3 with standard detect artifacts through the existing window/sea helpers; test fake-model schema, downstream compatibility and overwrite refusal; run `make check`.
+2. Pin public ensemble assets and average model outputs before decoding; add heatmap-based hybrid rules and hand-calculated fixture tests; run `make check`.
+3. Add bounded A5000 transfer/run/return/cleanup with fake SSH tests, preserve existing artifacts and clean only owned remote files on failure, and write real-scene job commands; run `make check`.
+
+## Receipts
+- Increment 1 `make check` (`check-1.log`): exit 2, duplicate `--ensemble` argparse flag; corrected.
+- Increment 1 `make check` (`check-1b.log`): exit 2, 1,037 passed then new integration fixture helper unpack mismatch; corrected. The targeted follow-up also exposed the fixture's default 2km AIS gate; explicitly set 50m for its hand-calculated >150m separation.
+- Increment 1 targeted xView3 pipeline tests (`targeted-1b.log`): exit 0, 3 passed; includes real match/risk/alerts/app loader.
+- Logs: `/home/jorobg/Coding/Maris/.hk/scratch/032-xview3-detector/`.
+- Increment 1 `make check` (`check-1c.log`): **exit 0, 1,108 passed**, 77.91s.
+
+- Increment 2 targeted: **exit 0, 29 passed** (`targeted-2.log`).
+- Increment 2 `make check`: **exit 0, 1,116 passed**, 80.13s (`check-2.log`).
+- Isolated torch environment: **exit 0**, all six public checkpoints strict-load and produce four 32×32 heads on a 32px CPU fixture (`check-architectures.log`); no GPU or real-scene inference run.
+
+- Increment 3 fake-SSH tests: **exit 0, 10 passed** (`targeted-3.log`); expanded xView3 suite **exit 0, 39 passed** (`targeted-3b.log`).
+- `bash -n scripts/a5000.sh`, runner `--help`, and real-scene handoff `--fixture`: **exit 0**. No real SSH/GPU/scene job started.
+- Increment 3 `make check`: **exit 0, 1,126 passed**, 89.86s (`check-3.log`).
+- Final recheck after correcting hybrid length/position provenance and including rendering in runtime/RSS: **exit 0, 1,126 passed**, 89.92s (`check-3b.log`). All three increments are green; stopped at the requested increment budget.
+
+## Deviations
+- Hybrid CLI dispatch was explicitly requested in Acceptance despite the older area label saying “method xview3 only”; CFAR math and defaults remain unchanged.
+- Mechanical dependency edit: `requirements-xview3.txt` pins timm 1.0.22 and torchvision 0.24.1 for the isolated remote runtime; main `.venv` has no torch installed.
+- New hand-calculated fixture `tests/fixtures/xview3_trial/hybrid.json` complements the existing tiny raster fixture; transport fixtures and fake SSH/rsync are under the same fixture directory.
+- GPU inference, five-ship retention and 0FF7 survivor measurements remain for the command-center job, as required for long work; CPU architecture compatibility and transport behavior are verified.
+
+## Questions
+None. Real-scene GPU validation is handed to the command center under instruction 14; no accuracy or five-ship retention claim is made before that job.
+
+## Next
+All three increments are green. Command center next runs:
+
+```sh
+scripts/hk job start xview3-032-validate --mem 10G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/032-xview3-detector/validate-real-scenes.py
+```
+
+The fixture-tested job creates a new scratch evidence data root, symlinks the two source rasters and cached models, runs r34 hybrid on A1F4 and 0FF7, then full xView3 on A1F4 in a separate root. Existing shared scene outputs are never replaced. It writes `hybrid-validation.summary.json` with current CFAR proposed/kept/removed, learned additions, historical baseline filename/count and baseline centres within 100m of retained CFAR centres; it asserts all five A1F4 baseline ships remain. Historical 0FF7=169 is recorded separately because fix 006 guards may change today's proposal count. Read the measured GPU/RSS fields before claiming memory fit; reserved-memory allocator budget excludes CUDA context. No held-out labelled metrics are claimed.
+
+Direct runner examples (require an output-free local run directory):
+
+```sh
+scripts/a5000.sh SCENE --ensemble full --gpu 0
+scripts/a5000.sh SCENE --method hybrid --gpu 1 --gpu-mem 9000
+```
+
+`--gpu-mem` is MiB; defaults are batch1, 256px tiles/64px overlap and 4800 MiB. Alias `a5000` uses its configured gorobg login. The shared remote weight cache and CUDA venv persist; exclusively owned remote scene rasters/results and per-job code/config are removed on success or failure. Existing remote scenes refuse overwrite. Dependency resolution uses PyPI and constrains torch to the existing 2.9.1+cu128 build. A failed cleanup is an explicit error naming the remote directories.
+
+## Ensemble provenance
+
+All checkpoints cached at `$MARIS_DATA/models/xview3_trial/`. Total **1,732,291,640 bytes**, below 3 GB.
+
+| Name | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `val_only_TimmUnet_nfnet_l0_99_xview` | 177598715 | `cdf825f3d6703e35e065334af77a98e4d2d017a32f620b0d3a136dfc6c782c66` |
+| `val_only_TimmUnet_resnet34_77_xview` | 96924161 | `e8996b174d0e8f352a6e4a9f7bf84f3cf5dbcb418498b4cead403aa687b8fda8` |
+| `val_only_TimmUnet_tf_efficientnetv2_l_in21k_77_xview` | 483907757 | `dd2bcea469d06cf6c496b7a0e943963d5a861aa1314937ddf9a3a705e75b5e25` |
+| `val_only_TimmUnet_tf_efficientnetv2_l_in21k_99_last` | 483907757 | `3ee0bbd777294dfb5dccd400398204c60d79d126e6e1204a079a1cd40320a66a` |
+| `val_only_TimmUnet_tf_efficientnetv2_m_in21k_99_last` | 224225497 | `66c652f2c5420edea9d90b3e51c2d670c132ec67de06e34aa03f41cd3172229d` |
+| `val_only_TimmUnet_tf_efficientnet_b7_ns_77_xview` | 265727753 | `fdbd4e1813ce8219ab0b8c22616729bdb04fc7fe1e081b96b055ed644e7bec83` |
+
+Source: [public weights release](https://github.com/selimsef/xview3_solution/releases/tag/weights). Equal per-pixel means after class sigmoid, before quantisation/components follow [upstream inference lines 60–77](https://github.com/selimsef/xview3_solution/blob/558c15a979f889851b86a797518268944866e820/inference/run_inference.py#L60-L77). No TTA. Main inference makes no network calls. Bounded public cache retrieval succeeded; API/source receipts and calculated hashes are in scratch.

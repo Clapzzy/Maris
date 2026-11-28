@@ -1,0 +1,13 @@
+{
+  "explanation": "10m model pixels. Radius 100m includes col+10, excludes col+11 and the diagonal (8,8). Thresholds are strict: .5 does not confirm, .75 does not add.",
+  "proposals": [[10, 10], [10, 50], [10, 90]],
+  "vessel_scores": [0.9, 0.5, 0.1],
+  "learned": [
+    {"row": 10, "col": 20, "score": 0.9, "is_vessel": true, "length_m": 55},
+    {"row": 10, "col": 31, "score": 0.8, "is_vessel": true, "length_m": 55},
+    {"row": 10, "col": 70, "score": 0.75, "is_vessel": true, "length_m": 55},
+    {"row": 30, "col": 10, "score": 0.99, "is_vessel": false, "length_m": 55}
+  ],
+  "expected_counts": {"cfar_proposed": 3, "cfar_kept": 1, "cfar_removed": 2, "xview3_candidates": 4, "xview3_added": 1, "xview3_overlaps_cfar": 1, "xview3_below_add_rule": 2},
+  "expected_sources": ["cfar+xview3", "xview3"]
+}

@@ -6,3 +6,7 @@
 # Pillow==13.0.0, pyarrow==26.0.1, pyogrio==0.12.1.
 # Install --no-deps into .venv-xview3, whose .pth points to that existing environment.
 timm==1.0.22
+
+# Needed by the vendored TimmUnet on the isolated A5000 runtime.
+timm==1.0.22
+torchvision==0.24.1

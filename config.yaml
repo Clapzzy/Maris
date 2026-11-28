@@ -72,6 +72,52 @@ context:
   ignore_expected_names: [Galata, Kavarna, Lebada, Midia]
 
 xview3_trial:
+  a5000_gpu: 0
+  a5000_gpu_memory_limit_mb: 4800
+  a5000_tile_size_px: 256
+  a5000_tile_overlap_px: 64
+  a5000_timeout_seconds: 3600
+  a5000_transfer_timeout_seconds: 600
+  ensemble_weights:
+  - name: val_only_TimmUnet_nfnet_l0_99_xview
+    size_bytes: 177598715
+    sha256: cdf825f3d6703e35e065334af77a98e4d2d017a32f620b0d3a136dfc6c782c66
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_nfnet_l0_99_xview
+    encoder: nfnet_l0
+    channels_last: false
+  - name: val_only_TimmUnet_resnet34_77_xview
+    size_bytes: 96924161
+    sha256: e8996b174d0e8f352a6e4a9f7bf84f3cf5dbcb418498b4cead403aa687b8fda8
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_resnet34_77_xview
+    encoder: resnet34
+    channels_last: false
+  - name: val_only_TimmUnet_tf_efficientnetv2_l_in21k_77_xview
+    size_bytes: 483907757
+    sha256: dd2bcea469d06cf6c496b7a0e943963d5a861aa1314937ddf9a3a705e75b5e25
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_tf_efficientnetv2_l_in21k_77_xview
+    encoder: tf_efficientnetv2_l_in21k
+    channels_last: true
+  - name: val_only_TimmUnet_tf_efficientnetv2_l_in21k_99_last
+    size_bytes: 483907757
+    sha256: 3ee0bbd777294dfb5dccd400398204c60d79d126e6e1204a079a1cd40320a66a
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_tf_efficientnetv2_l_in21k_99_last
+    encoder: tf_efficientnetv2_l_in21k
+    channels_last: true
+  - name: val_only_TimmUnet_tf_efficientnetv2_m_in21k_99_last
+    size_bytes: 224225497
+    sha256: 66c652f2c5420edea9d90b3e51c2d670c132ec67de06e34aa03f41cd3172229d
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_tf_efficientnetv2_m_in21k_99_last
+    encoder: tf_efficientnetv2_m_in21k
+    channels_last: true
+  - name: val_only_TimmUnet_tf_efficientnet_b7_ns_77_xview
+    size_bytes: 265727753
+    sha256: fdbd4e1813ce8219ab0b8c22616729bdb04fc7fe1e081b96b055ed644e7bec83
+    url: https://github.com/selimsef/xview3_solution/releases/download/weights/val_only_TimmUnet_tf_efficientnet_b7_ns_77_xview
+    encoder: tf_efficientnet_b7_ns
+    channels_last: false
+  hybrid_radius_m: 100
+  hybrid_keep_threshold: 0.5
+  hybrid_add_threshold: 0.75
   db_offset: 40
   db_scale: 15
   model: val_only_TimmUnet_resnet34_77_xview
@@ -82,7 +128,7 @@ xview3_trial:
   warp_memory_mb: 64
   gdal_cache_mb: 64
   peak_rss_limit_mb: 3800
-  gpu_memory_limit_mb: 7500
+  gpu_memory_limit_mb: 4800
   max_candidates: 200000
   centre_threshold: 100          # Upstream raw 0..255 centre regression, not a probability.
   centre_scale: 255

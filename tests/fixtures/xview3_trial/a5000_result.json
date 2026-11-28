@@ -1,0 +1,17 @@
+{
+  "type": "FeatureCollection",
+  "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "acquisition_time": "2026-11-28T04:21:15+00:00",
+  "acquisition_end": "2026-11-28T04:21:40+00:00",
+  "features": [{
+    "type": "Feature", "id": "ship-000001",
+    "geometry": {"type": "Point", "coordinates": [28.00205, 43.99875]},
+    "properties": {
+      "id": "ship-000001", "chip_path": "chips/ship-000001.png",
+      "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+      "acquisition_time": "2026-11-28T04:21:15+00:00",
+      "acquisition_end": "2026-11-28T04:21:40+00:00",
+      "score": 0.8, "is_vessel": true, "length_m": 55
+    }
+  }]
+}

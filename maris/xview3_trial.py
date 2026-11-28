@@ -44,8 +44,8 @@ def load_settings(path=ROOT / "config.yaml"):
                 "offshore_distance_m", "large_ship_length_m", "crop_size_m"):
         if not math.isfinite(settings[key]) or settings[key] <= 0:
             raise ValueError(f"invalid xview3_trial.{key}")
-    if settings["peak_rss_limit_mb"] >= 4096 or settings["gpu_memory_limit_mb"] >= 8192:
-        raise ValueError("memory limits must stay under 4GB RSS and 8GB GPU")
+    if settings["peak_rss_limit_mb"] >= 4096:
+        raise ValueError("RSS limit must stay under 4GB")
     for key in ("centre_threshold", "class_pixel_threshold", "vessel_mean_threshold", "fishing_mean_threshold"):
         if not 0 <= settings[key] < settings["centre_scale"]:
             raise ValueError(f"invalid xview3_trial.{key}")
@@ -58,6 +58,13 @@ def load_settings(path=ROOT / "config.yaml"):
     low, high = settings["db_range"]
     if not (math.isfinite(low) and math.isfinite(high) and low < high):
         raise ValueError("invalid comparison dB range")
+    for key in ("hybrid_keep_threshold", "hybrid_add_threshold"):
+        if not math.isfinite(settings[key]) or not 0 <= settings[key] <= 1:
+            raise ValueError(f"invalid xview3_trial.{key}")
+    if settings["hybrid_add_threshold"] <= settings["hybrid_keep_threshold"]:
+        raise ValueError("hybrid add threshold must exceed keep threshold")
+    if not math.isfinite(settings["hybrid_radius_m"]) or settings["hybrid_radius_m"] <= 0:
+        raise ValueError("invalid xview3_trial.hybrid_radius_m")
     return settings
 
 
@@ -107,10 +114,13 @@ class GPUModel:
         self.torch = torch
         torch.set_num_threads(1)
         torch.backends.cudnn.benchmark = False
+        if settings["gpu_memory_limit_mb"] * 1024**2 > torch.cuda.get_device_properties(0).total_memory:
+            raise ValueError("configured GPU memory budget exceeds selected GPU capacity")
         torch.cuda.set_per_process_memory_fraction(settings["gpu_memory_limit_mb"] * 1024**2
             / torch.cuda.get_device_properties(0).total_memory)
         torch.cuda.reset_peak_memory_stats()
-        self.model = TimmUnet(encoder="resnet34", in_chans=2, pretrained=False)
+        self.model = TimmUnet(encoder=settings.get("encoder", "resnet34"), in_chans=2,
+                             channels_last=settings.get("channels_last", False), pretrained=False)
         state = checkpoint_state(weights)
         self.model.load_state_dict(state, strict=True)
         del state
@@ -128,6 +138,76 @@ class GPUModel:
             for key in ("vessel_mask", "fishing_mask"):
                 result[key] = result[key].sigmoid()
             return {key: value[0, 0].float().cpu().numpy() for key, value in result.items()}
+
+
+class EnsembleModel:
+    """Equal per-pixel mean, after class sigmoid, before quantisation/components.
+
+    Reference: selimsef/xview3_solution at 558c15a, inference/run_inference.py
+    predict_scene_and_return_mm (lines 60-77). No TTA is applied here.
+    Model outputs are copied to CPU one at a time to bound live GPU activations.
+    """
+
+    def __init__(self, models):
+        self.models = models
+        self.gpu_name = models[0].gpu_name
+
+    @property
+    def gpu_peak_mb(self):
+        return max((getattr(model, "gpu_peak_mb", 0) or 0) for model in self.models)
+
+    def predict(self, image, settings):
+        average = {}
+        for model in self.models:
+            output = model.predict(image, settings)
+            for key in ("center_mask", "vessel_mask", "fishing_mask", "length_mask"):
+                values = np.asarray(output[key], dtype=np.float32)
+                if values.shape != image.shape[1:] or not np.isfinite(values).all():
+                    raise ValueError(f"model returned invalid {key}")
+                if key not in average:
+                    average[key] = values.copy() / len(self.models)
+                else:
+                    average[key] += values / len(self.models)
+        return average
+
+
+def ensemble_settings(settings, ensemble):
+    if ensemble not in ("r34", "full"):
+        raise ValueError("ensemble must be r34 or full")
+    if ensemble == "r34":
+        return [dict(name=settings["model"], sha256=settings["weights_sha256"], encoder="resnet34")]
+    assets = settings["ensemble_weights"]
+    if (len(assets) != 6 or len({a["name"] for a in assets}) != len(assets)
+            or sum(a["size_bytes"] for a in assets) >= 3_000_000_000):
+        raise ValueError("full ensemble must contain six distinct checkpoints under 3 GB")
+    for asset in assets:
+        if (Path(asset["name"]).name != asset["name"] or asset["size_bytes"] <= 0
+                or len(asset["sha256"]) != 64):
+            raise ValueError("invalid ensemble checkpoint manifest")
+    return assets
+
+
+def load_models(data, settings, ensemble="r34", weights=None, model=None):
+    assets = ensemble_settings(settings, ensemble)
+    if weights is not None and ensemble != "r34":
+        raise ValueError("a single weights override requires ensemble r34")
+    paths, receipts = [], []
+    # Verify every asset before allocating any model/GPU memory.
+    for asset in assets:
+        path = Path(weights) if weights else Path(data) / "models/xview3_trial" / asset["name"]
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if model is None and (digest != asset["sha256"]
+                or ("size_bytes" in asset and path.stat().st_size != asset["size_bytes"])):
+            raise ValueError(f"weights checksum/size disagrees with selected upstream checkpoint: {path.name}")
+        paths.append(path)
+        receipts.append(dict(name=asset["name"], sha256=digest, size_bytes=path.stat().st_size))
+    if model is None:
+        models = [GPUModel(path, dict(settings, encoder=asset["encoder"],
+                    channels_last=asset.get("channels_last", False)))
+                  for path, asset in zip(paths, assets)]
+        model = models[0] if len(models) == 1 else EnsembleModel(models)
+    return model, paths, receipts
 
 
 def model_grid(stack, source, mask, settings):
@@ -192,10 +272,30 @@ def deduplicate(candidates, distance):
     return kept
 
 
-def infer_windows(source, mask, model, settings):
+def probe_vessels(outputs, sea, window, probes, tree, scores, radius):
+    """Maximum raw vessel probability in metric disks, including tile overlaps."""
+    centre = [window.row_off + (window.height-1)/2,
+              window.col_off + (window.width-1)/2]
+    reach = math.hypot(window.height/2, window.width/2) + radius
+    for index in tree.query_ball_point(centre, reach):
+        row, col = probes[index] - [window.row_off, window.col_off]
+        top, bottom = max(0, math.ceil(row-radius)), min(int(window.height), math.floor(row+radius)+1)
+        left, right = max(0, math.ceil(col-radius)), min(int(window.width), math.floor(col+radius)+1)
+        if top >= bottom or left >= right:
+            continue
+        yy, xx = np.ogrid[top:bottom, left:right]
+        selected = ((yy-row)**2 + (xx-col)**2 <= radius**2) & sea[top:bottom, left:right]
+        if selected.any():
+            scores[index] = max(scores[index], float(outputs["vessel_mask"][top:bottom, left:right][selected].max()))
+
+
+def infer_windows(source, mask, model, settings, probes=None):
     candidates = []
     total = processed = skipped = 0
     size = settings["tile_size_px"]
+    probes = np.asarray([] if probes is None else probes, dtype=float).reshape(-1, 2)
+    scores = np.zeros(len(probes))
+    tree = cKDTree(probes) if len(probes) else None
     for window in shared.windows(source.width, source.height, size, settings["tile_overlap_px"]):
         total += 1
         sea = shared.read_sea(mask, window)
@@ -214,6 +314,12 @@ def infer_windows(source, mask, model, settings):
         for key in ("center_mask", "vessel_mask", "fishing_mask", "length_mask"):
             if outputs[key].shape != (size, size) or not np.isfinite(outputs[key]).all():
                 raise ValueError(f"model returned invalid {key}")
+        for key in ("vessel_mask", "fishing_mask"):
+            if np.any((outputs[key] < 0) | (outputs[key] > 1)):
+                raise ValueError(f"model returned invalid probability {key}")
+        if tree is not None:
+            probe_vessels(outputs, sea, window, probes, tree, scores,
+                          settings["hybrid_radius_m"] / settings["model_pixel_spacing_m"])
         processed += 1
         for candidate in tile_detections(outputs, settings):
             row, col = candidate["row"], candidate["col"]
@@ -226,7 +332,36 @@ def infer_windows(source, mask, model, settings):
                 raise RuntimeError("candidate memory limit exceeded; raise centre_threshold")
     return deduplicate(candidates, settings["dedup_distance_px"]), dict(
         tiles_total=total, tiles_processed=processed, tiles_skipped=skipped,
-        candidates_before_dedup=len(candidates))
+        candidates_before_dedup=len(candidates), probe_vessel_scores=scores.tolist())
+
+
+def hybrid_detections(candidates, proposals, scores, settings):
+    """Keep scored CFAR proposals; add strong learned centres outside CFAR disks."""
+    kept = []
+    for proposal, score in zip(proposals, scores):
+        if score > settings["hybrid_keep_threshold"]:
+            kept.append(dict(proposal, cfar_confidence_db=proposal["confidence"],
+                score=score, vessel_score=score, is_vessel=True, is_fishing=None,
+                source="cfar+xview3", score_unit="maximum vessel probability within hybrid radius"))
+    confirmed = len(kept)
+    tree = cKDTree([(p["row"], p["col"]) for p in proposals]) if proposals else None
+    radius = settings["hybrid_radius_m"] / settings["model_pixel_spacing_m"]
+    duplicate = below = added = 0
+    for candidate in candidates:
+        if tree is not None and tree.query_ball_point([candidate["row"], candidate["col"]], radius):
+            duplicate += 1
+        elif not candidate["is_vessel"] or candidate["score"] <= settings["hybrid_add_threshold"]:
+            below += 1
+        else:
+            kept.append(dict(candidate, source="xview3", score_unit="peak centre regression /255; uncalibrated"))
+            added += 1
+    return kept, dict(cfar_proposed=len(proposals), cfar_kept=confirmed,
+        cfar_removed=len(proposals)-confirmed, xview3_candidates=len(candidates),
+        xview3_added=added, xview3_overlaps_cfar=duplicate, xview3_below_add_rule=below,
+        cfar_unverified_kept=0, radius_m=settings["hybrid_radius_m"],
+        keep_threshold=settings["hybrid_keep_threshold"], add_threshold=settings["hybrid_add_threshold"],
+        rule="CFAR: maximum sea/valid-VV+VH vessel probability in radius strictly > keep threshold; "
+             "add: is_vessel and centre score strictly > add threshold, outside every CFAR disk; no unverified CFAR fallback")
 
 
 def detection_features(detections, source, metadata, model_name):
@@ -235,26 +370,21 @@ def detection_features(detections, source, metadata, model_name):
     for index, detection in enumerate(detections, 1):
         lon, lat = to_lonlat(*(source.transform @ (detection["col"] + .5, detection["row"] + .5)))
         identifier = f"xview3-{index:06d}"
-        properties = dict(metadata, **detection, id=identifier, lon=lon, lat=lat,
+        properties = dict(metadata, **detection)
+        properties.update(id=identifier, lon=lon, lat=lat,
             method=f"xview3:{model_name}", confidence=detection["score"],
-            score_unit="peak centre regression /255; uncalibrated", pixel_grid_crs=str(source.crs))
+            score_unit=detection.get("score_unit", "peak centre regression /255; uncalibrated"),
+            pixel_grid_crs=str(source.crs))
         features.append(dict(type="Feature", id=identifier, properties=properties,
             geometry=dict(type="Point", coordinates=[lon, lat])))
     return features
 
 
-def infer(scene, data, weights=None, config_path=ROOT / "config.yaml", model=None, *, tag=None):
+def infer_scene(scene, data, weights=None, config_path=ROOT / "config.yaml", model=None,
+                *, ensemble="r34", hybrid_candidates=None):
     started = time.perf_counter()
     metadata, settings = scene_metadata(scene), load_settings(config_path)
     run = run_dir(scene, data)
-    suffix = shared.tag_suffix(tag)
-    outputs = (f"detections_xview3{suffix}.geojson", f"detections_xview3{suffix}.summary.json")
-    shared.ensure_new(run, outputs)
-    weights = Path(weights) if weights else Path(data) / "models/xview3_trial" / settings["model"]
-    with weights.open("rb") as stream:
-        weight_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-    if model is None and weight_hash != settings["weights_sha256"]:
-        raise ValueError("weights checksum disagrees with selected upstream checkpoint")
     with rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024**2), ExitStack() as stack:
         original = stack.enter_context(rasterio.open(run / "sigma0.tif"))
         validate_input(original, metadata)
@@ -262,17 +392,34 @@ def infer(scene, data, weights=None, config_path=ROOT / "config.yaml", model=Non
             raise ValueError("sigma0.tif bands must be VV,VH")
         mask = shared.open_sea_mask(stack, run, original, metadata)
         source, sea = model_grid(stack, original, mask, settings)
-        if model is None:
-            model = GPUModel(weights, settings)
-        detections, counts = infer_windows(source, sea, model, settings)
-        features = detection_features(detections, source, metadata, settings["model"])
+        model, paths, hashes = load_models(data, settings, ensemble, weights, model)
+        proposals = None
+        if hybrid_candidates is not None:
+            to_grid = Transformer.from_crs(original.crs, source.crs, always_xy=True).transform
+            proposals = []
+            for candidate in hybrid_candidates:
+                position = original.transform @ (candidate["pixel_col"]+.5, candidate["pixel_row"]+.5)
+                col, row = ~source.transform @ to_grid(*position)
+                proposals.append(dict(candidate, row=row-.5, col=col-.5))
+        detections, counts = infer_windows(source, sea, model, settings,
+            probes=None if proposals is None else [(p["row"], p["col"]) for p in proposals])
+        scores = counts.pop("probe_vessel_scores")
+        if proposals is not None:
+            detections, counts["hybrid"] = hybrid_detections(detections, proposals, scores, settings)
+        model_name = "+".join(item["name"] for item in hashes)
+        features = detection_features(detections, source, metadata, model_name)
         # Check the original preprocess mask too, including warp boundary cases.
         kept = [f for f in features if shared.on_sea(mask, *f["geometry"]["coordinates"])]
-        summary = dict(metadata, step="xview3_trial", tag=tag, count=len(kept), **counts,
+        if proposals is not None:
+            counts["hybrid"]["final_sources"] = {
+                name: sum(f["properties"]["source"] == name for f in kept)
+                for name in ("cfar+xview3", "xview3", "cfar")}
+            counts["hybrid"]["counts_stage"] = "rules before original-mask recheck; final_sources after recheck"
+        summary = dict(metadata, step="xview3_trial", count=len(kept), **counts,
             original_mask_excluded=len(features)-len(kept), thresholds=settings,
-            input_files=[str(run / "sigma0.tif"), str(run / "mask.tif"), str(weights)],
-            output_files=list(outputs), config_file=str(Path(config_path).resolve()),
-            weights_sha256=weight_hash, gpu_name=model.gpu_name,
+            input_files=[str(run / "sigma0.tif"), str(run / "mask.tif"), *map(str, paths)],
+            config_file=str(Path(config_path).resolve()), ensemble=ensemble, models=model_name,
+            weights=hashes, weights_sha256=hashes[0]["sha256"], gpu_name=model.gpu_name,
             upstream_commit="558c15a979f889851b86a797518268944866e820",
             gpu_peak_reserved_mb=getattr(model, "gpu_peak_mb", None),
             peak_rss_mb=shared.peak_rss_mb(settings), runtime_seconds=time.perf_counter()-started,
@@ -281,15 +428,26 @@ def infer(scene, data, weights=None, config_path=ROOT / "config.yaml", model=Non
             input_conversion=f"linear sigma0 -> bilinear 10m local UTM tiles -> 10log10 -> "
                              f"(dB+{settings['db_offset']})/{settings['db_scale']}; invalid bands=0",
             memory_mode="windowed lazy warps, batch1 FP16; capped GDAL cache, warp buffers and candidate list",
-            postprocessing="per-tile upstream components; score-sorted radius dedup on 10m grid; no ensemble/TTA",
+            postprocessing="equal per-pixel model mean after class sigmoid, before quantisation; per-tile components; score-sorted radius dedup on 10m grid; no TTA",
+            ensemble_reference="https://github.com/selimsef/xview3_solution/blob/558c15a979f889851b86a797518268944866e820/inference/run_inference.py#L60-L77",
             length_rule="maximum predicted length in metres within dilated centre component; nonpositive=null",
             position_rule="component centroid in model-grid pixel indices, +0.5 to pixel centre",
             test_set_file=None, validation_status="exploratory; no held-out labelled accuracy; memory fields report this run")
-        with tempfile.TemporaryDirectory(prefix=".xview3-", dir=run) as temporary:
-            stage = Path(temporary)
-            shared.write_json(stage / outputs[0], dict(type="FeatureCollection", **metadata, features=kept))
-            shared.write_json(stage / outputs[1], summary)
-            shared.publish(stage, run, outputs)
+    return kept, summary
+
+
+def infer(scene, data, weights=None, config_path=ROOT / "config.yaml", model=None, *, tag=None):
+    run = run_dir(scene, data)
+    suffix = shared.tag_suffix(tag)
+    outputs = (f"detections_xview3{suffix}.geojson", f"detections_xview3{suffix}.summary.json")
+    shared.ensure_new(run, outputs)
+    features, summary = infer_scene(scene, data, weights, config_path, model)
+    summary.update(tag=tag, output_files=list(outputs))
+    with tempfile.TemporaryDirectory(prefix=".xview3-", dir=run) as temporary:
+        stage = Path(temporary)
+        shared.write_json(stage / outputs[0], dict(type="FeatureCollection", **scene_metadata(scene), features=features))
+        shared.write_json(stage / outputs[1], summary)
+        shared.publish(stage, run, outputs)
     return summary
 
 
