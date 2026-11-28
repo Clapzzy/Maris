@@ -59,6 +59,7 @@ def write_mask(path):
                            fixture["west"], fixture["north"],
                            fixture["pixel_degrees"], fixture["pixel_degrees"])) as target:
         target.write(pixels, 1)
+        target.update_tags(**scene_metadata(SCENE))
     return fixture
 
 
@@ -89,10 +90,10 @@ def test_mask_membership_uses_only_point_windows(tmp_path, monkeypatch):
             return self.source.read(*args, **kwargs)
 
     monkeypatch.setattr(match.rasterio, "open", PointReadsOnly)
-    assert match.ais_observability(path, fixture["positions"]) == [
+    assert match.ais_observability(path, fixture["positions"], scene_metadata(SCENE)) == [
         row["observable"] for row in fixture["positions"]]
     assert len(reads) == 3  # Only in-bounds positions read a pixel.
-    assert match.ais_observability(path, []) == []
+    assert match.ais_observability(path, [], scene_metadata(SCENE)) == []
 
 
 def test_mask_reprojects_wgs84_positions(tmp_path):
@@ -101,9 +102,10 @@ def test_mask_reprojects_wgs84_positions(tmp_path):
                        width=1, height=1, crs="EPSG:3857",
                        transform=from_origin(0, 1000, 1000, 1000)) as target:
         target.write(np.ones((1, 1), dtype="uint8"), 1)
+        target.update_tags(**scene_metadata(SCENE))
     # At the equator .005 degrees is about 557 m; 1 degree is outside.
-    assert match.ais_observability(path, [dict(lon=.005, lat=.005), dict(lon=1, lat=1)]) == [
-        True, False]
+    assert match.ais_observability(path, [dict(lon=.005, lat=.005), dict(lon=1, lat=1)],
+                                   scene_metadata(SCENE)) == [True, False]
 
 
 @pytest.mark.parametrize("observable_present", [False, True])
@@ -127,7 +129,8 @@ def test_unobservable_ais_cannot_pair_hide_dark_or_search_spoof_neighbours(
 
     monkeypatch.setattr(match, "distance_matrix", track_distances)
     result = match.match_features([detection], reports, settings,
-                                  ais_observable=match.ais_observability(path, reports))
+                                  ais_observable=match.ais_observability(
+                                      path, reports, scene_metadata(SCENE)))
     by_id = {item["id"]: item["properties"] for item in result}
     assert by_id["sea"]["category"] == ("matched" if observable_present else "dark")
     assert by_id["sea"]["mmsi"] == (5 if observable_present else None)
@@ -167,6 +170,24 @@ def test_hand_placed_categories_and_hungarian_pairing(settings, name):
     elif name == "global":
         assert [by_id[name]["mmsi"] for name in ("first", "second")] == [271000001, 271000002]
         assert sum(item["distance_m"] for item in by_id.values()) == pytest.approx(1900)
+
+
+def test_assignment_maximizes_pairs_inside_gate_before_minimizing_distance(settings):
+    fixture = json.loads((FIXTURES / "gated_assignment.json").read_text())
+    detections = [radar(str(index), east) for index, (east, _) in enumerate(fixture["radar_km"])]
+    for detection, (_, north) in zip(detections, fixture["radar_km"]):
+        detection["geometry"]["coordinates"][1] = north / KM_PER_DEGREE
+    reports = [dict(ais(271000001 + index, east, fixture["ais_length_m"]),
+                    lat=north / KM_PER_DEGREE)
+               for index, (east, north) in enumerate(fixture["ais_km"])]
+    # Raw minimum is 0 + ~2121 m, with only one feasible pair. The crossed
+    # assignment has two feasible 1500 m pairs and must win at the 2000 m gate.
+    result = match.match_features(detections, reports, settings)
+    assert len(result) == 2
+    assert [item["properties"]["category"] for item in result] == ["matched", "matched"]
+    assert [item["properties"]["mmsi"] for item in result] == fixture["expected_mmsis"]
+    assert [item["properties"]["distance_m"] for item in result] == pytest.approx(
+        fixture["expected_distances_m"])
 
 
 def test_distance_at_equator_high_latitude_and_antimeridian():
@@ -293,6 +314,7 @@ def write_inputs(data, name="categories", with_context=True):
                        width=11, height=2, crs="EPSG:4326",
                        transform=from_origin(-1, 1, 1, 1)) as target:
         target.write(np.ones((2, 11), dtype="uint8"), 1)
+        target.update_tags(**metadata)
     if with_context:
         (data / "context").mkdir()
         for layer in ("ports", "ignore"):
@@ -437,6 +459,31 @@ def test_cli_requires_valid_mask_without_publishing(tmp_path, failure):
     assert "mask.tif" in result.stderr
     assert "Traceback" not in result.stderr
     assert all(not (run / name).exists() for name in match.OUTPUTS)
+
+
+@pytest.mark.parametrize("empty_ais", [False, True])
+@pytest.mark.parametrize("failure", list(json.loads(
+    (FIXTURES / "mask_provenance.json").read_text())["invalid"]))
+def test_cli_rejects_mask_provenance_without_publishing(tmp_path, failure, empty_ais):
+    run, _ = write_inputs(tmp_path, "outside_gate", with_context=False)
+    if empty_ais:
+        path = run / "ais_at_scene.parquet"
+        pq.write_table(pq.read_table(path).slice(0, 0), path)
+    fixture = json.loads((FIXTURES / "mask_provenance.json").read_text())
+    tags = dict(fixture["valid"], **fixture["invalid"][failure])
+    path = run / "mask.tif"
+    with rasterio.open(path) as source:
+        profile, pixels = source.profile, source.read()
+    with rasterio.open(path, "w", **profile) as target:
+        target.write(pixels)
+        target.update_tags(**{key: value for key, value in tags.items() if value is not None})
+    before = path.read_bytes()
+    result = run_cli(tmp_path)
+    assert result.returncode == 1
+    assert "mask.tif" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert all(not (run / name).exists() for name in match.OUTPUTS)
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("empty", ["radar", "ais", "both"])

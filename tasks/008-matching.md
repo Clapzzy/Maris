@@ -2,7 +2,7 @@
 
 **Title.** Match radar ships to AIS: matched, dark, AIS-only small, suspected spoofing
 **Size.** S
-**Status.** merged 3ccd3e54
+**Status.** merged e65279b1
 **Area.** maris/match.py, config.yaml (match keys), tests/test_match.py, tests/fixtures/match/
 **Secrets.** none
 
@@ -20,13 +20,22 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Approach
 
-1. Increment 1: add a tiny hand-specified mask fixture and failing tests for point/window reads, raster bounds/nodata/CRS, and AIS exclusion before pairing, darkness and spoof-neighbour searches.
-2. Implement mask sampling and `not_observable` classification in `maris/match.py`; add the grey colour in match config; run `make check`.
-3. Increment 2: add failing scene/CLI tests requiring `mask.tif`, summary input/count provenance and grey PNG markers; wire scene mask sampling; run `make check`.
-4. Check `risk.score_ships` with actual `not_observable` output; leave risk.py unchanged and record a Question if it rejects the category.
-5. Preserve production artifacts; no network requests or production-data writes. Record each inspection finding and exact next command.
+1. Increment 1: add the review's hand-calculated two-pair fixture and prove it fails before changing assignment.
+2. Penalize out-of-gate edges above the total possible in-gate cost; maximize feasible pairs, then minimize their distance. Run `make check`.
+3. Increment 2: add failing mask scene/time/missing-tag regressions, including empty AIS and no output publication.
+4. Require scene metadata in mask sampling and call `preprocess.validate_tags(..., required=True)` before reading any pixels; tag valid test masks. Run `make check`.
+5. Record both majors and the task-010 blocker resolution under Deviations, update receipts and Next, and stop after these two green increments.
+6. Preserve shared production data and artifacts; no network, dependencies, commits or jobs are needed.
 
 ## Receipts
+
+- Astra fix increment 2 red: `python -B -m pytest -q --tb=short tests/test_match.py -k rejects_mask_provenance` — 12 failed before validation; copied-scene/product, wrong timestamps and missing tags were all silently accepted, including empty AIS. Log: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/astra-mask-red.log`.
+- Astra fix increment 2 focused: `python -B -m pytest -q -x --tb=short tests/test_match.py` — exit 0; 81 passed (18.73 s). Log: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/astra-match-focused.log`.
+- Astra fix increment 2 `make check` — exit 0; compileall succeeded; 956 passed (67.51 s), including existing task-010 not_observable risk regressions. Log: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/astra-mask-make-check.log`. Existing dependency deprecation warnings remain; no tests skipped or weakened.
+- Final `git diff --check` — exit 0. Only matching code/tests/fixtures and this task file changed; no config/dependency changes or shared production writes.
+
+- Astra fix increment 1 red: `python -B -m pytest -q --tb=short tests/test_match.py -k assignment_maximizes` — exit 1; the review fixture emits 3 features (one false suspected spoofer) instead of two matches before the assignment change.
+- Astra fix increment 1 `make check` — exit 0; compileall succeeded; 944 passed (59.77 s). Log: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/astra-gate-make-check.log`.
 
 - Fix increment 2 `make check` — exit 0; compileall succeeded; 889 passed (63.25 s). Full output: `/home/jorobg/Coding/Maris/.hk/scratch/008-matching/observability-make-check.log`. Existing dependency deprecation warnings remain; no tests skipped or weakened.
 - Fix increment 2 red: `python -B -m pytest -q --tb=short tests/test_match.py -k 'cli_classifies_mask or cli_requires_valid_mask'` — exit 1, 5 failed before CLI integration: excluded AIS remained ais_only, and missing/corrupt/invalid masks were ignored.
@@ -48,10 +57,15 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Deviations
 
+- FIXED — Astra major: post-assignment gating lost feasible matches and inflated spoofing. Out-of-gate assignment edges now cost `(min(matrix.shape) + 1) * max_distance_m`, exceeding any sum of in-gate costs. Hungarian maximizes feasible pair count first, then minimizes feasible distance. The review's hand-calculated fixture now produces exactly two 1500-m matches and no spoofer; existing global minimum/rectangular competition and boundary regressions remain green.
+- FIXED — Astra major: mask provenance was unchecked. `ais_observability` now requires scene metadata and invokes `preprocess.validate_tags(mask.tags(), metadata, "mask.tif", required=True)` before sampling or the empty-AIS return. Wrong scene/product/time and missing required tags fail without publishing outputs or changing the input mask. Tiny JSON fixtures generate tagged rasters only in temporary test directories.
+- FIXED UPSTREAM — Astra blocker: task 010 (main 64efcd6, already merged here) excludes not_observable before risk scoring and neighbour searches and reports excluded counts. Its matching-to-risk regressions pass in both full checks; no risk.py change needed in this fixer.
+- Current fixer: 2 of 3 increments used; no implementation outside the assigned area. This task file is the only administrative edit. Historical deviations/receipts below describe earlier passes.
+
 - FIXED — 28 Nov 11:50 Burgas finding: all 7 outside-mask suspected_spoofing positions become not_observable. Spoofing requires observable AIS; excluded AIS never enter pairing or any nearest-radar search.
 - FIXED — 28 Nov 11:50 Varna finding: all 52 outside-mask ais_only/ais_only_small positions become not_observable, regardless of ship length. Excluded AIS also cannot suppress a radar dark label or win a pairing.
 - FIXED — observable-area reporting: mask.tif is required, sampled through 1x1 masked pixel windows, and named as a summary input; not_observable has its own count and configurable grey markers/legend. The mask's value 1 is the upstream file-format contract, not a new tunable threshold.
-- NOT FIXED WITH REASON — risk.py rejects not_observable as an unknown category. The prompt explicitly forbids changing risk.py and requests a Question if it breaks; companion task 010 must handle it before pipeline rollout.
+- Historical blocker, now FIXED UPSTREAM by task 010 — the earlier risk.py rejection of not_observable is resolved; see the current Astra blocker disposition above.
 - Fix pass stays within the assigned implementation/test/config area; only this task file is additionally updated. No dependencies changed. Existing production match outputs are preserved; the new real-scene artifacts live only in scratch. No review/inspect files for task 008 existed; the supplied 11:50 inspection is the finding source.
 - Mechanical shared edit: requirements.txt pins the installed scipy==1.18.1.
 - Added `unmatched_radar` for one-to-one competition: an unpaired radar detection with AIS within 2 km does not meet the explicit dark predicate. Preserve its nearest AIS MMSI/distance. Pairing precedes context; unpaired context detections use ignore before port. Spoofing searches all unpaired radar, including context detections, per acceptance wording.
@@ -60,10 +74,10 @@ The heart of the story: which ships are on radar but silent, and which AIS signa
 
 ## Questions
 
-- Blocking downstream compatibility: should task 010 explicitly accept `not_observable` and exclude these AIS features from risk scoring and ship-neighbour calculations? Recommended answer: yes; apply the exclusion before category validation and neighbour construction, retain an excluded count in the risk summary, and add an upstream matching regression. Current risk.py:146 raises `ValueError: unknown match category` on the actual new output. This fixer leaves risk.py unchanged as instructed.
+- None open. The earlier downstream risk compatibility question was resolved by task 010; its regressions are green in this worktree.
 
 ## Next
 
-- Command center: route the blocking Question to task 010 before rolling the new matching category into the shared pipeline. Matching fixes are complete in 2 increments; no third increment is needed here.
-- After the companion risk change and regression, exact next command from this worktree: `make check`.
-- Inspect the real-scene preview's match.summary.json, match.geojson and match.png under the scratch path in Receipts. Shared production artifacts were not overwritten; a normal rerun against that run still refuses its existing outputs. Arrange a fresh run/output location through command center when rolling out both fixes.
+- Command center: review the two-major fixer and record/commit it through `hk`. Both required increments are green; no third increment or shared-data rerun is needed.
+- Exact validation command from `/home/jorobg/Coding/Maris-wt/008-matching`: `make check`.
+- Preserve existing shared production outputs; this pass only generated fixture artifacts in temporary directories and logs in the assigned scratch area.

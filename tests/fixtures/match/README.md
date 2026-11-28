@@ -23,8 +23,15 @@ greedy closest-first 100+2000=2100 m.
 Outside gate: 2.1 km is greater than the inclusive 2-km pairing threshold;
 the radar is dark, and the 100-m AIS is suspected spoofing (within 20 km).
 
-Pairing uses minimum total distance across the rectangular matrix, followed
-by rejection above 2 km. Context is applied to unpaired radar only, with
+gated_assignment.json places radar at (0, 0), (1.5, 0) km and 80-m AIS at
+(0, 0), (0, 1.5) km, using equatorial degrees for east/north offsets. The
+uncapped minimum is 0 + approximately sqrt(1.5^2 + 1.5^2) = 2.121 km;
+its second edge fails the 2-km gate. The crossed pairing has two feasible
+1.5-km edges, so both radar detections must match with no suspected spoofer.
+
+Pairing maximizes the number of pairs within 2 km, then minimizes their
+total distance. Out-of-gate costs exceed the sum of all feasible costs.
+Context is applied to unpaired radar only, with
 ignore before port. Spoofing searches all unpaired radar, including context
 exclusions, as specified by the task; it is a heuristic, not proof of spoofing.
 
@@ -37,3 +44,9 @@ Tests build tiny temporary GeoTIFFs from this specification. At latitude
 42.485, the excluded AIS at (27.455, 42.485) is closer to radar at
 (27.4499, 42.485) than the observable AIS at (27.445, 42.495); only the
 observable AIS may participate in pairing or the nearest-AIS/dark predicate.
+
+mask_provenance.json specifies required scene/time tags for the test product
+and invalid overrides: another day's scene/product/time, or missing required
+scene/time tags. A mask with any invalid override must fail before output
+publication, even with no AIS positions to sample. Test masks otherwise carry
+the requested scene metadata, as preprocess writes it.

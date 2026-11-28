@@ -1,0 +1,7 @@
+{
+  "radar_km": [[0, 0], [1.5, 0]],
+  "ais_km": [[0, 0], [0, 1.5]],
+  "ais_length_m": 80,
+  "expected_mmsis": [271000002, 271000001],
+  "expected_distances_m": [1500, 1500]
+}

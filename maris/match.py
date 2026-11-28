@@ -20,7 +20,7 @@ from rasterio.windows import Window
 from scipy.optimize import linear_sum_assignment
 import yaml
 
-from maris.preprocess import scene_metadata
+from maris.preprocess import scene_metadata, validate_tags
 from maris.scene_id import data_root
 
 
@@ -90,13 +90,14 @@ def context_points(features, layer):
     return result
 
 
-def ais_observability(path, ais):
+def ais_observability(path, ais, metadata):
     """Sample only AIS pixels: preprocess mask value 1 is radar-valid sea."""
     positions = [coordinates([row["lon"], row["lat"]]) for row in ais]
     observable = []
     with rasterio.open(path) as mask:
         if mask.count != 1 or mask.crs is None:
             raise ValueError("mask.tif must have one band and a CRS")
+        validate_tags(mask.tags(), metadata, "mask.tif", required=True)
         if not positions:
             return []
         xs, ys = transform("EPSG:4326", mask.crs, *zip(*positions))
@@ -114,7 +115,7 @@ def ais_observability(path, ais):
 
 
 def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=None):
-    """Minimise total great-circle distance, then reject pairs beyond the gate.
+    """Maximise in-gate pairs, then minimise their total great-circle distance.
 
     Pairing precedes context classification. Only unpaired detections can be
     ignored/port/dark. A detection near AIS already assigned elsewhere is
@@ -148,7 +149,12 @@ def match_features(radar, ais, settings, ports=(), ignore=(), ais_observable=Non
     ais = [row for row, visible in zip(ais, ais_observable) if visible]
     ais_positions = [position for position, visible in zip(ais_positions, ais_observable) if visible]
     distances = distance_matrix(radar_positions, ais_positions)
-    rows, cols = linear_sum_assignment(distances)
+    gate = settings["max_distance_m"]
+    # One infeasible edge costs more than every feasible edge combined.
+    # All assignments have min(shape) edges, so feasible pair count wins first.
+    penalty = (min(distances.shape) + 1) * gate
+    costs = np.where(distances <= gate, distances, penalty)
+    rows, cols = linear_sum_assignment(costs)
     pairs = {int(i): int(j) for i, j in zip(rows, cols)
              if distances[i, j] <= settings["max_distance_m"]}
     paired_ais = set(pairs.values())
@@ -345,7 +351,7 @@ def match_scene(scene, data, config_path=ROOT / "config.yaml"):
         if (run / name).exists() or (run / name).is_symlink():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     radar, ais, metadata = read_inputs(run, metadata)
-    ais_observable = ais_observability(run / "mask.tif", ais)
+    ais_observable = ais_observability(run / "mask.tif", ais, metadata)
     layers, context, context_paths = read_context(data)
     features = match_features(radar, ais, settings, ports=layers["ports"], ignore=layers["ignore"],
                               ais_observable=ais_observable)

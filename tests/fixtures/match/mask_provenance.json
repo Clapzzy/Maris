@@ -1,0 +1,14 @@
+{
+  "valid": {
+    "scene_id": "S1A_IW_GRDH_1SDV_20261127T195959_20261127T200001_061234_07ABCD_1234",
+    "acquisition_time": "2026-11-27T19:59:59Z"
+  },
+  "invalid": {
+    "wrong_scene": {"scene_id": "S1A_IW_GRDH_1SDV_20261128T195959_20261128T200001_061234_07ABCD_1234"},
+    "wrong_product": {"product_name": "S1A_IW_GRDH_1SDV_20261128T195959_20261128T200001_061234_07ABCD_1234"},
+    "wrong_time": {"acquisition_time": "2026-11-28T19:59:59Z"},
+    "wrong_utc_time": {"acquisition_time_utc": "2026-11-28T20:00:00Z"},
+    "missing_scene": {"scene_id": null},
+    "missing_time": {"acquisition_time": null}
+  }
+}
