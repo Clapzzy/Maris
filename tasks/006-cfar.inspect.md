@@ -15,3 +15,14 @@ Scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4, first
 YOLO trial (MeWan YOLOv8n, VV dB [-25,0]): 20 detections, 3 of 4 AIS ships; 17 YOLO-only, almost all on land outside the AOI (buildings, Danube barges near Ruse) because the trial does not apply the preprocess sea mask. Not a valid comparison yet.
 
 Action: fix 006 spawned with this evidence.
+
+## Re-inspection 28 Nov 11:55 after fix 006 (main 507bdee), via `maris.run --force detect`
+
+| Check | Result | Evidence |
+|---|---|---|
+| CFAR false alarms | PASS (on this scene) | 144 → 8 detections; fix session inspected all 8 chips: 0 pure speckle |
+| CFAR recall vs AIS ≥1 km offshore | PASS (n=4) | 4 of 4 |
+| detect memory | PASS | peak RSS 318 MiB (run.summary.json) |
+| Match categories | FAIL → fix 008 | 7 suspected_spoofing are AIS ships in Burgas port outside the radar sea mask; 52 AIS-only at Varna port, also unobservable |
+| Risk | follows | medium 7 (the false spoofing), high 0 |
+| Recall on small ships | not checked | needs the team's labels (kit areas a01–a03 on this scene) |
