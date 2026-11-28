@@ -2,7 +2,7 @@
 
 **Title.** xView3 as a pipeline detector (single model or ensemble), runnable locally or on the A5000
 **Size.** M
-**Status.** merged e7d92562
+**Status.** merged af80a3a1
 **Area.** maris/detect.py (method xview3 only), maris/xview3_trial.py, config.yaml (xview3 keys), tests/test_xview3*.py, scripts/a5000.sh
 **Secrets.** none
 
@@ -23,11 +23,19 @@ Evidence so far (tasks/006-cfar.inspect.md): on Burgas Bay (A1F4) xView3 r34 fin
 - CFAR stays the default method until the labelled test set decides.
 
 ## Approach
-1. Integrate xView3 with standard detect artifacts through the existing window/sea helpers; test fake-model schema, downstream compatibility and overwrite refusal; run `make check`.
-2. Pin public ensemble assets and average model outputs before decoding; add heatmap-based hybrid rules and hand-calculated fixture tests; run `make check`.
-3. Add bounded A5000 transfer/run/return/cleanup with fake SSH tests, preserve existing artifacts and clean only owned remote files on failure, and write real-scene job commands; run `make check`.
+1. Fix remote dependency setup in `scripts/a5000.sh`: probe CUDA torch and package imports, install only missing requirements while preserving CUDA torch; fake-SSH regression tests fail first; run `make check`.
+2. Default the A5000 runner to full ensemble with a 22,000 MiB cap for each free 24 GiB card; test both single-GPU selections, r34 override and unchanged detector default; run `make check`, check SSH and update the validation handoff.
 
 ## Receipts
+- Fix increment 2 `make check` (`fix-check-2.log`): **exit 0, 1,137 passed**, 97.83s. Full default, six uploads, single GPU 0/1, explicit single-checkpoint r34, memory override and the detector CLI's r34 default are covered.
+- Final `git diff --check`, `bash -n scripts/a5000.sh`, runner `--help`, and scratch validation `--fixture`: **exit 0**.
+- Read-only `ssh -oBatchMode=yes -oConnectTimeout=10 a5000 true`: **exit 255**, `Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`. No remote job started; no process stopped.
+- Fix increment 1 `make check` rerun (`fix-check-1b.log`): **exit 0, 1,135 passed**, 95.15s.
+- Fix increment 2 red regression (`fix-2-red.log`): **exit 1, 3 failed**, reproducing r34-by-default on both GPU selections and the obsolete 4,800 MiB A5000 budget.
+- Fix increment 1 red regression (`fix-1-red.log`): **exit 1, 5 failed / 9 passed** on the original runner; missing preflight, missing-only install, CUDA-index fallback and CPU-torch refusal are reproduced.
+- Fix increment 1 first targeted run (`fix-1-targeted.log`): **exit 1, 5 failed / 9 passed**; corrected the fake bootstrap argument forwarding.
+- Fix increment 1 first `make check` (`fix-check-1.log`): **exit 2, 1 failed / 1,045 passed**; corrected a fixture variable collision that hid the simulated missing dependency/install failure.
+- Fix increment 1 targeted rerun (`fix-1-targeted-b.log`): **exit 0, 14 passed**; no torch/network in tests.
 - Increment 1 `make check` (`check-1.log`): exit 2, duplicate `--ensemble` argparse flag; corrected.
 - Increment 1 `make check` (`check-1b.log`): exit 2, 1,037 passed then new integration fixture helper unpack mismatch; corrected. The targeted follow-up also exposed the fixture's default 2km AIS gate; explicitly set 50m for its hand-calculated >150m separation.
 - Increment 1 targeted xView3 pipeline tests (`targeted-1b.log`): exit 0, 3 passed; includes real match/risk/alerts/app loader.
@@ -44,31 +52,37 @@ Evidence so far (tasks/006-cfar.inspect.md): on Burgas Bay (A1F4) xView3 r34 fin
 - Final recheck after correcting hybrid length/position provenance and including rendering in runtime/RSS: **exit 0, 1,126 passed**, 89.92s (`check-3b.log`). All three increments are green; stopped at the requested increment budget.
 
 ## Deviations
+- **Fixed — task 033 Q1 / installation blocker:** no review or inspect file exists in this worktree; the user's 15:37 failure report is the finding. The remote interpreter now imports torch and checks CUDA before installing anything, probes detector package imports, skips installation when all import, and installs only missing requirements. PyPI uses `torch==2.9.1`, which accepts the existing `2.9.1+cu128` build without upgrade/reinstall flags; only absent torch is installed from the cu128 index. Existing torch without CUDA fails before installing or computing. Fake SSH executes this bootstrap with fake imports/installer.
+- **Fixed — updated A5000 ensemble/hardware finding:** runner defaults to full; `CUDA_VISIBLE_DEVICES` selects exactly one GPU per scene, tested on GPU 0 and GPU 1. A5000 cap is 22,000 MiB with batch1/256px tiles; explicit `--gpu-mem 4800` still works. The ordinary detect CLI keeps r34 and its local memory settings.
+- **Mechanical handoff edit:** scratch `validate-real-scenes.py` now passes `--ensemble r34` explicitly for its two hybrid comparison runs; its independent full-ensemble smoke run and the exact job command are preserved. The fake-SSH r34 override test covers this invocation; its arithmetic fixture passes.
+- **Not-fixed-with-reason — real validation rerun/results:** SSH fails locally on system configuration permissions before connecting, so the authorized job was not restarted here. The exact command is under Next. No new real-scene retention or memory-fit claims are made.
+- Fixer edits stay in the requested area, plus this task file, the existing fake-SSH fixture and the existing scratch handoff. No external service, dependency pin, commit or data-output change was needed.
 - Hybrid CLI dispatch was explicitly requested in Acceptance despite the older area label saying “method xview3 only”; CFAR math and defaults remain unchanged.
 - Mechanical dependency edit: `requirements-xview3.txt` pins timm 1.0.22 and torchvision 0.24.1 for the isolated remote runtime; main `.venv` has no torch installed.
 - New hand-calculated fixture `tests/fixtures/xview3_trial/hybrid.json` complements the existing tiny raster fixture; transport fixtures and fake SSH/rsync are under the same fixture directory.
 - GPU inference, five-ship retention and 0FF7 survivor measurements remain for the command-center job, as required for long work; CPU architecture compatibility and transport behavior are verified.
 
 ## Questions
-None. Real-scene GPU validation is handed to the command center under instruction 14; no accuracy or five-ship retention claim is made before that job.
+None. Task 033 Q1 is answered **yes** by the user's supplied failure receipt; the installation blocker is fixed. Run the following command from the command center with working SSH to collect real-scene evidence.
 
 ## Next
-All three increments are green. Command center next runs:
+Two fixer increments are green; no third implementation increment is needed. SSH is unavailable in this session (see Receipts). Command center runs the same validation job command:
 
 ```sh
 scripts/hk job start xview3-032-validate --mem 10G -- /home/jorobg/Coding/Maris/.venv/bin/python -B /home/jorobg/Coding/Maris/.hk/scratch/032-xview3-detector/validate-real-scenes.py
 ```
 
-The fixture-tested job creates a new scratch evidence data root, symlinks the two source rasters and cached models, runs r34 hybrid on A1F4 and 0FF7, then full xView3 on A1F4 in a separate root. Existing shared scene outputs are never replaced. It writes `hybrid-validation.summary.json` with current CFAR proposed/kept/removed, learned additions, historical baseline filename/count and baseline centres within 100m of retained CFAR centres; it asserts all five A1F4 baseline ships remain. Historical 0FF7=169 is recorded separately because fix 006 guards may change today's proposal count. Read the measured GPU/RSS fields before claiming memory fit; reserved-memory allocator budget excludes CUDA context. No held-out labelled metrics are claimed.
+The handoff creates a fresh scratch evidence root, symlinks source rasters and cached models, runs explicit r34 hybrid on A1F4 and 0FF7, then full xView3 on A1F4 in an independent root. Each invocation uses one selected GPU (default 0, `--gpu 1` selects the other card), with the scenes run sequentially. Existing shared scene outputs are preserved. It writes `hybrid-validation.summary.json` and asserts all five A1F4 historical CFAR centres remain within 100m of retained CFAR centres. Read measured GPU/RSS fields before claiming memory fit or retention; no held-out metrics are claimed. The historical 0FF7=169 count remains separate from today's CFAR proposals.
 
 Direct runner examples (require an output-free local run directory):
 
 ```sh
-scripts/a5000.sh SCENE --ensemble full --gpu 0
-scripts/a5000.sh SCENE --method hybrid --gpu 1 --gpu-mem 9000
+scripts/a5000.sh SCENE --gpu 0
+scripts/a5000.sh SCENE --method hybrid --gpu 1
+scripts/a5000.sh SCENE --ensemble r34 --gpu 1 --gpu-mem 4800
 ```
 
-`--gpu-mem` is MiB; defaults are batch1, 256px tiles/64px overlap and 4800 MiB. Alias `a5000` uses its configured gorobg login. The shared remote weight cache and CUDA venv persist; exclusively owned remote scene rasters/results and per-job code/config are removed on success or failure. Existing remote scenes refuse overwrite. Dependency resolution uses PyPI and constrains torch to the existing 2.9.1+cu128 build. A failed cleanup is an explicit error naming the remote directories.
+A5000 defaults: full ensemble, one selected GPU, 22,000 MiB torch allocator cap, batch1, 256px tiles/64px overlap. Both cards are available according to the user's update; no other user's processes were touched. The shared remote CUDA venv and weight cache persist; owned scene/work files are cleaned on success or failure. Working installed dependencies are reused; missing ones use repository pins and the public torch-version constraint. Existing remote scenes still refuse overwrite.
 
 ## Ensemble provenance
 

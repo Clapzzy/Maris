@@ -16,6 +16,43 @@ with Path(os.environ['FAKE_REMOTE_LOG']).open('a') as stream:
 if kind == 'ssh':
     command = args[-1]
     words = shlex.split(command)
+    if words[0] == '$HOME/maris/venv/bin/python' and words[1] == '-c':
+        # Execute the actual bootstrap with imports/installer replaced. No torch
+        # or network is used, and failures still exercise runner cleanup.
+        wrapper = '''import importlib, json, os, pathlib, subprocess, sys, types
+fake_missing = set(filter(None, os.environ.get('FAKE_MISSING', '').split(',')))
+fake_torch_missing = os.environ.get('FAKE_TORCH') == 'missing'
+def record(value):
+    with pathlib.Path(os.environ['FAKE_REMOTE_LOG']).open('a') as stream:
+        stream.write(json.dumps(value) + '\\n')
+def load(name):
+    record(['import', name])
+    if name in fake_missing or (name == 'torch' and fake_torch_missing):
+        raise ModuleNotFoundError(name, name=name)
+    if name == 'torch':
+        return types.SimpleNamespace(__version__='2.9.1+cu128',
+            cuda=types.SimpleNamespace(is_available=lambda: os.environ.get('FAKE_TORCH') != 'cpu'))
+    return types.SimpleNamespace()
+def install(args, **kwargs):
+    global fake_torch_missing
+    record(['install', *map(str, args)])
+    if '--constraint' in args:
+        constraint = pathlib.Path(args[args.index('--constraint')+1]).read_text()
+        record(['constraint', constraint])
+        if '+cu128' in constraint:
+            raise RuntimeError('CUDA local build cannot resolve on PyPI')
+    if os.environ.get('FAKE_REMOTE_FAIL') == 'install':
+        raise RuntimeError('fixture install failed')
+    fake_missing.clear()
+    fake_torch_missing = False
+    return types.SimpleNamespace(returncode=0)
+importlib.import_module = load
+subprocess.run = install
+exec(sys.argv.pop(1))
+'''
+        result = subprocess.run([sys.executable, '-c', wrapper, words[2], *words[3:]],
+                                env=dict(os.environ, HOME=str(home)), cwd=home)
+        sys.exit(result.returncode)
     if words[:2] == ['python3', '-c']:
         # Run only the lock acquisition/cleanup program against our fake HOME.
         result = subprocess.run([sys.executable, *words[1:]], env=dict(os.environ, HOME=str(home)), cwd=home)

@@ -73,7 +73,7 @@ context:
 
 xview3_trial:
   a5000_gpu: 0
-  a5000_gpu_memory_limit_mb: 4800
+  a5000_gpu_memory_limit_mb: 22000 # Each scene uses one free 24 GiB A5000; leave CUDA context headroom.
   a5000_tile_size_px: 256
   a5000_tile_overlap_px: 64
   a5000_timeout_seconds: 3600

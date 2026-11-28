@@ -25,7 +25,7 @@ import yaml
 def main():
     parser = argparse.ArgumentParser(description='Run xView3 on a5000; --gpu-mem is a torch allocator budget in MiB.')
     parser.add_argument('scene')
-    parser.add_argument('--ensemble', choices=['r34', 'full'], default='r34')
+    parser.add_argument('--ensemble', choices=['r34', 'full'], default='full', help='default: full on A5000')
     parser.add_argument('--method', choices=['xview3', 'hybrid'], default='xview3')
     parser.add_argument('--gpu', type=int)
     parser.add_argument('--gpu-mem', type=float)
@@ -101,6 +101,43 @@ shutil.rmtree(work)
 (lock / 'owner').unlink()
 lock.rmdir()
 '''
+    bootstrap = '''import importlib, pathlib, subprocess, sys
+home = pathlib.Path.home()
+uv = str(home / 'maris/bin/uv')
+work = home / sys.argv[1]
+def install(index, requirements, *options):
+    subprocess.run([uv, 'pip', 'install', '--python', str(home / 'maris/venv/bin/python'),
+                    '--index-url', index, '--no-cache', *options, *requirements], check=True)
+try:
+    torch = importlib.import_module('torch')
+except ModuleNotFoundError as error:
+    if error.name != 'torch':
+        raise
+    install('https://download.pytorch.org/whl/cu128', ['torch==2.9.1'])
+    importlib.invalidate_caches()
+    torch = importlib.import_module('torch')
+if torch.__version__.split('+')[0] != '2.9.1' or not torch.cuda.is_available():
+    raise RuntimeError('expected existing torch 2.9.1 with working CUDA; refusing to replace torch')
+original_torch = torch.__version__
+modules = {'pyyaml': 'yaml', 'pillow': 'PIL'}
+missing = []
+for requirement in dict.fromkeys((work / 'requirements.txt').read_text().splitlines()):
+    name = requirement.split('==')[0].lower()
+    try:
+        importlib.import_module(modules.get(name, name))
+    except ModuleNotFoundError:
+        missing.append(requirement)
+if missing:
+    # uv retains the installed CUDA build: ==2.9.1 accepts its +cu128 suffix.
+    # Do not request upgrades/reinstalls or resolve the local version on PyPI.
+    install('https://pypi.org/simple', missing, '--constraint', str(work / 'constraints.txt'))
+    importlib.invalidate_caches()
+    for requirement in missing:
+        name = requirement.split('==')[0].lower()
+        importlib.import_module(modules.get(name, name))
+if importlib.import_module('torch').__version__ != original_torch or not torch.cuda.is_available():
+    raise RuntimeError('dependency setup changed CUDA torch')
+'''
     command = lambda script: shlex.join(['python3', '-c', script, remote_scene, remote_work, remote_lock, token])
     ssh(command(acquire))
     try:
@@ -109,8 +146,8 @@ lock.rmdir()
             remote_config = stage / 'config.yaml'
             remote_config.write_text(yaml.safe_dump(config, sort_keys=False))
             trial.load_settings(remote_config)
-            # Minimal detector dependencies use existing repository pins. The
-            # CUDA torch build is constrained explicitly and never replaced.
+            # Probe the existing CUDA interpreter before installing only missing
+            # detector dependencies, using repository pins for those additions.
             wanted = {'numpy', 'scipy', 'pyyaml', 'rasterio', 'pillow', 'pyproj', 'shapely'}
             pins = {line.split('==')[0].lower(): line for line in (root / 'requirements.txt').read_text().splitlines()
                     if '==' in line and not line.lstrip().startswith('#')}
@@ -120,17 +157,15 @@ lock.rmdir()
             requirements = stage / 'requirements.txt'
             requirements.write_text('\n'.join(dependencies) + '\n')
             constraints = stage / 'constraints.txt'
-            constraints.write_text('torch==2.9.1+cu128\n')
+            constraints.write_text('torch==2.9.1\n')
             # Code is isolated for this job; shared venv and weight cache persist.
             rsync([root / 'maris', root / 'third_party', remote_config, requirements, constraints],
                   f'a5000:{remote_work}/')
             rsync([run / 'sigma0.tif', run / 'mask.tif'], f'a5000:{remote_scene}/')
             ssh('mkdir -p maris/data/models/xview3_trial')
             rsync(weights, 'a5000:maris/data/models/xview3_trial/', cached=True)
-            ssh('"$HOME/maris/bin/uv" pip install --index-url https://pypi.org/simple '
-                '--python "$HOME/maris/venv/bin/python" --no-cache '
-                f'--constraint {shlex.quote(remote_work + "/constraints.txt")} '
-                f'--requirement {shlex.quote(remote_work + "/requirements.txt")}')
+            ssh('"$HOME/maris/venv/bin/python" -c '
+                + shlex.join([bootstrap, remote_work]))
             # This is the only compute call; batch1 and tile budget come from
             # config. CUDA_VISIBLE_DEVICES selects only the requested GPU.
             execute = (f'cd {shlex.quote(remote_work)} && '

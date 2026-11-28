@@ -31,6 +31,7 @@ def test_pipeline_contract_cli_and_runner(tmp_path, monkeypatch, capsys):
     summary = json.loads(capsys.readouterr().out)
     assert summary['count'] == 2
     assert summary['step'] == 'detect'
+    assert summary['ensemble'] == 'r34'
     assert summary['method'].startswith('xview3:val_only_TimmUnet_resnet34')
     assert summary['length_histogram']['counts'] == [0, 0, 2, 0, 0, 0]
     features = json.loads((run / 'detect.geojson').read_text())['features']
