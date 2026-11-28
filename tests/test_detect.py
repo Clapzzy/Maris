@@ -118,12 +118,14 @@ def scene_files(tmp_path, planted_scene, config):
                            dtype=str(values.dtype), nodata=nodata) as target:
             target.write(values)
             target.update_tags(**scene_metadata(scene))
+    config["detect"]["tile_size_px"] = 64  # Exercise real CLI seams as well as pure CFAR.
     config_path = tmp_path / "config.yaml"
     config_path.write_text(yaml.safe_dump(config))
     return tmp_path, run, config_path, fixture, rgb
 
 
-@pytest.mark.parametrize("field,value", [("guard_radius_px", -1),
+@pytest.mark.parametrize("field,value", [("tile_size_px", 0), ("tile_size_px", 1.5),
+    ("gdal_cache_mb", 0), ("gdal_cache_mb", True), ("guard_radius_px", -1),
     ("background_radius_px", 5), ("k", 0), ("k", float("inf")),
     ("min_blob_pixels", 0), ("min_background_pixels", 10000),
     ("pixel_size_m", -10), ("chip_size_px", 0), ("chip_size_px", 2.5),
@@ -157,8 +159,13 @@ def test_cli_outputs_and_preserves_inputs(scene_files):
     assert summary["length_histogram"]["counts"] == fixture["expected_length_histogram"]
     assert summary["length_histogram"]["underflow"] == summary["length_histogram"]["overflow"] == 0
     assert summary["thresholds"] == detect.load_config(config_path)["detect"]
+    assert summary["sea_pixels"] == summary["valid_sea_pixels"] == 192 * 160
+    assert summary["tile_halo_px"] == 15
+    assert summary["memory_mode"] == "halo windows; live boundary components; bounded GDAL cache"
     assert summary["pixel_size_m"] == 10
     assert summary["runtime_seconds"] > 0
+    assert 0 < summary["peak_memory_mib"] < 3 * 1024
+    assert "process lifetime" in summary["peak_memory_method"]
     assert summary["input_files"] == [str(run / name) for name in ("sigma0.tif", "prep.tif", "mask.tif")]
     assert summary["output_files"] == list(detect.OUTPUTS)
     assert summary["scene_id"] == fixture["scene_id"]
@@ -305,3 +312,173 @@ def test_publish_failure_removes_only_own_files(tmp_path, monkeypatch):
         detect.publish(stage, run)
     assert [path.name for path in run.iterdir()] == ["detect.png"]
     assert (run / "detect.png").read_bytes() == b"existing"
+
+
+class ArrayRaster:
+    """Small fixture reader with the same window convention as rasterio."""
+
+    def __init__(self, values):
+        self.values = values
+        self.height, self.width = values.shape
+        self.reads = []
+
+    def read(self, band, *, window):
+        assert band == 1
+        self.reads.append(window)
+        return self.values[window.toslices()]
+
+
+@pytest.mark.parametrize("tile_size", [17, 32, 64])
+def test_tiled_cfar_equals_whole_array(planted_scene, config, tile_size):
+    power, sea, _ = planted_scene
+    settings = dict(config["detect"], tile_size_px=tile_size)
+    expected = cfar.candidates(power, sea, settings)
+    actual, counts = cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)
+    assert len(actual) == len(expected)
+    for got, want in zip(actual, expected):
+        assert got == pytest.approx(want, abs=1e-8)
+    assert counts == dict(sea_pixels=int(sea.sum()), valid_sea_pixels=int(sea.sum()))
+
+
+@pytest.mark.parametrize("tile_size", [16, 32])
+def test_tiled_blobs_merge_across_edges_corners_and_many_tiles(config, tile_size):
+    fixture = json.loads((FIXTURES / "seams.json").read_text())
+    power = np.full(fixture["shape"], fixture["background_power"], dtype="float32")
+    for y0, x0, y1, x1 in fixture["segments"]:
+        n = max(y1-y0, x1-x0) + 1
+        power[np.linspace(y0, y1, n, dtype=int), np.linspace(x0, x1, n, dtype=int)] = fixture["ship_power"]
+    sea = np.ones(power.shape, dtype="uint8")
+    sea[80:, 100:] = 0
+    power[90, 2:6] = [np.nan, np.inf, 0, -1]
+    settings = dict(config["detect"], tile_size_px=tile_size, guard_radius_px=2,
+                    background_radius_px=6, k=2)
+    expected = cfar.candidates(power, sea, settings)
+    assert [v["pixel_count"] for v in expected] == fixture["expected_counts"]
+    np.testing.assert_allclose([[v["pixel_row"], v["pixel_col"]] for v in expected],
+                               fixture["expected_centres"])
+    actual, counts = cfar.tiled_candidates(ArrayRaster(power), ArrayRaster(sea), settings)
+    assert len(actual) == len(expected)
+    for got, want in zip(actual, expected):
+        assert got == pytest.approx(want, abs=1e-8)
+    assert counts["sea_pixels"] == int(sea.sum())
+    assert counts["valid_sea_pixels"] == int(sea.sum()) - 4
+
+
+def test_large_scene_never_reads_a_whole_band(scene_files, config, monkeypatch):
+    import rasterio
+    from rasterio.env import get_gdal_config
+
+    data, run, config_path, fixture, _ = scene_files
+    config["detect"].update(tile_size_px=64, gdal_cache_mb=128)
+    config_path.write_text(yaml.safe_dump(config))
+    original_open = rasterio.open
+    reads = []
+
+    class EnoughWindows(Exception):
+        pass
+
+    class LargeRaster:
+        width, height, shape = 40000, 30000, (30000, 40000)
+
+        def __init__(self, path):
+            self.source = original_open(path)
+            self.name = Path(path).name
+
+        def __getattr__(self, key):
+            return getattr(self.source, key)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.source.close()
+
+        def read(self, band, *, window=None, **kwargs):
+            assert window is not None, f"whole-band read: {self.name}"
+            assert window.width <= 94 and window.height <= 94  # 64 + two 15px halos.
+            assert get_gdal_config("GDAL_CACHEMAX") == 128 * 1024**2
+            reads.append((self.name, window))
+            if len(reads) == 7:
+                raise EnoughWindows
+            return np.ones((int(window.height), int(window.width)),
+                           dtype="float32" if self.name == "sigma0.tif" else "uint8")
+
+    monkeypatch.setattr(rasterio, "open", LargeRaster)
+    with pytest.raises(EnoughWindows):
+        detect.detect(fixture["scene_id"], data, config_path)
+    assert [name for name, _ in reads[:6]] == ["sigma0.tif", "mask.tif"] * 3
+    assert reads[2][1].col_off > 0  # We traversed successive windows.
+    assert sorted(p.name for p in run.iterdir()) == ["mask.tif", "prep.tif", "sigma0.tif"]
+
+
+def test_bad_mask_in_later_tile_leaves_no_outputs(scene_files, config):
+    import rasterio
+    from rasterio.windows import Window
+
+    data, run, config_path, fixture, _ = scene_files
+    config["detect"]["tile_size_px"] = 64
+    config_path.write_text(yaml.safe_dump(config))
+    with rasterio.open(run / "mask.tif", "r+") as mask:
+        mask.write(np.array([[255]], dtype="uint8"), 1, window=Window(191, 191, 1, 1))
+    with pytest.raises(ValueError, match="1=valid sea"):
+        detect.detect(fixture["scene_id"], data, config_path)
+    assert sorted(p.name for p in run.iterdir()) == ["mask.tif", "prep.tif", "sigma0.tif"]
+
+
+def test_preprocess_reads_are_bounded_and_cache_is_capped(scene_files, config, monkeypatch):
+    import rasterio
+    from rasterio.env import get_gdal_config
+    from maris import preprocess, landmask
+
+    data, run, config_path, fixture, _ = scene_files
+    (run / "prep.tif").unlink()
+    (run / "mask.tif").unlink()
+    monkeypatch.setattr(landmask, "buffered_land", lambda *args: ([], "fixture"))
+    original_open = rasterio.open
+    reads = []
+
+    class RecordingRaster:
+        def __init__(self, path, *args, **kwargs):
+            self.source = original_open(path, *args, **kwargs)
+
+        def __getattr__(self, key):
+            return getattr(self.source, key)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.source.close()
+
+        def read(self, *args, **kwargs):
+            assert get_gdal_config("GDAL_CACHEMAX") == config["grd"]["gdal_cache_mb"] * 1024**2
+            if "out_shape" in kwargs:
+                assert max(kwargs["out_shape"][-2:]) <= config["preprocess"]["quicklook_max_px"]
+            else:
+                assert "window" in kwargs
+                window = kwargs["window"]
+                assert max(window.height, window.width) <= config["preprocess"]["tile_size_px"]
+            reads.append(kwargs)
+            return self.source.read(*args, **kwargs)
+
+    monkeypatch.setattr(rasterio, "open", RecordingRaster)
+    summary = preprocess.preprocess(fixture["scene_id"], data, config_path)
+    assert summary["counts"]["sea_pixels"] == 192 * 192
+    assert sum("out_shape" in call for call in reads) == 2  # RGB and sea outline previews.
+
+
+def test_tiled_memory_in_fresh_process():
+    import os
+    import subprocess
+    import sys
+
+    probe = (FIXTURES / "memory_probe.py").read_text()
+    result = subprocess.run([sys.executable, "-B", "-c", probe], cwd=ROOT,
+                            env=dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1"),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["count"] == 3
+    assert report["windows"] == 35
+    assert report["largest_read_px"] == 542
+    assert 0 < report["peak_memory_mib"] < 3 * 1024

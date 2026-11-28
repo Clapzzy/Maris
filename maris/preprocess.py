@@ -195,7 +195,8 @@ def preprocess(scene, data_dir, config_path=ROOT / "config.yaml"):
     for name in OUTPUTS:
         if (run / name).exists():
             raise FileExistsError(f"refusing to overwrite {run / name}")
-    with rasterio.open(input_path) as source:
+    with rasterio.Env(GDAL_CACHEMAX=config["grd"]["gdal_cache_mb"] * 1024**2), \
+            rasterio.open(input_path) as source:
         validate_input(source, metadata)
         bounds = source.bounds
         west, south, east, north = config["aoi"]["bbox"]

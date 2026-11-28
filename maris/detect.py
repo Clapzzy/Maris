@@ -7,6 +7,8 @@ import json
 import math
 import os
 from pathlib import Path
+import resource
+import sys
 import tempfile
 import time
 
@@ -18,7 +20,7 @@ from rasterio.windows import Window
 import yaml
 
 from maris.scene_id import data_root, run_dir
-from maris.cfar import candidates
+from maris.cfar import tiled_candidates
 from maris.preprocess import ROOT, png_metadata, scene_metadata, validate_input, validate_tags
 
 
@@ -30,13 +32,14 @@ def load_config(path=ROOT / "config.yaml"):
         config = yaml.safe_load(source)
     settings = config["detect"]
     for key in ("guard_radius_px", "background_radius_px", "min_background_pixels",
-                "min_blob_pixels", "chip_size_px", "quicklook_max_px", "circle_radius_px"):
+                "min_blob_pixels", "chip_size_px", "quicklook_max_px", "circle_radius_px",
+                "tile_size_px", "gdal_cache_mb"):
         if type(settings[key]) is not int or settings[key] < 0:
             raise ValueError(f"invalid detect.{key}")
     if not settings["background_radius_px"] > settings["guard_radius_px"]:
         raise ValueError("background radius must exceed guard radius")
     for key in ("min_background_pixels", "min_blob_pixels", "chip_size_px",
-                "quicklook_max_px", "circle_radius_px"):
+                "quicklook_max_px", "circle_radius_px", "tile_size_px", "gdal_cache_mb"):
         if settings[key] == 0:
             raise ValueError(f"detect.{key} must be positive")
     ring_area = ((2 * settings["background_radius_px"] + 1) ** 2
@@ -138,14 +141,11 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
         if (run / name).exists() or (run / name).is_symlink():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     inputs = [run / name for name in ("sigma0.tif", "prep.tif", "mask.tif")]
-    with rasterio.open(inputs[0]) as power, rasterio.open(inputs[1]) as prepared, \
+    with rasterio.Env(GDAL_CACHEMAX=settings["gdal_cache_mb"] * 1024**2), \
+            rasterio.open(inputs[0]) as power, rasterio.open(inputs[1]) as prepared, \
             rasterio.open(inputs[2]) as mask:
         validate_rasters(power, prepared, mask, metadata)
-        sea = mask.read(1)
-        if not np.isin(sea, [0, 1]).all():
-            raise ValueError("mask.tif must use 1=valid sea and 0=excluded")
-        vv = power.read(1)
-        detections = candidates(vv, sea, settings)
+        detections, pixel_counts = tiled_candidates(power, mask, settings)
         with tempfile.TemporaryDirectory(prefix=".detect-", dir=run) as temporary:
             stage = Path(temporary)
             write_chips(stage, prepared, detections, settings, metadata)
@@ -163,6 +163,8 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
             lengths = [item["length_m"] for item in detections]
             edges = settings["length_histogram_edges_m"]
             counts, _ = np.histogram(lengths, bins=edges)
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            peak_mib = peak / (1024**2 if sys.platform == "darwin" else 1024)
             summary = dict(metadata, step="detect", method=method, count=len(detections),
                 length_histogram=dict(edges_m=edges, counts=counts.tolist(),
                     underflow=sum(value < edges[0] for value in lengths),
@@ -171,8 +173,7 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                 input_files=[str(path) for path in inputs], output_files=list(OUTPUTS),
                 config_file=str(Path(config_path).resolve()), crs=power.crs.to_string(),
                 transform=list(power.transform)[:6], width=power.width, height=power.height,
-                sea_pixels=int(np.count_nonzero(sea)),
-                valid_sea_pixels=int(np.count_nonzero(sea.astype(bool) & np.isfinite(vv) & (vv > 0))),
+                **pixel_counts,
                 power_source="sigma0.tif band 1: native linear VV; no inversion of clipped RGB",
                 background_rule="valid positive finite sea samples in square ring; clipped at image edges",
                 threshold_rule="VV > ring mean + k * population standard deviation",
@@ -180,7 +181,10 @@ def detect(scene, data_dir, config_path=ROOT / "config.yaml", method="cfar"):
                 length_rule="longest side of minimum rotated pixel-footprint rectangle * nominal pixel_size_m",
                 confidence_rule="peak 10*log10(VV / local ring mean) over blob, in dB",
                 chip_rule="native RGB; nearest centroid pixel at size//2; zero-pad outside image",
-                memory_mode="full-raster NumPy arrays; whole-scene memory not benchmarked",
+                memory_mode="halo windows; live boundary components; bounded GDAL cache",
+                tile_halo_px=settings["background_radius_px"],
+                peak_memory_mib=round(peak_mib, 3),
+                peak_memory_method="getrusage(RUSAGE_SELF).ru_maxrss; process lifetime high-water RSS, including imports",
                 provenance="acquisition times parsed from official product name; input tags checked",
                 runtime_seconds=time.perf_counter() - started)
             (stage / "detect.summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")

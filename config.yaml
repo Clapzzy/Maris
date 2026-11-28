@@ -15,6 +15,8 @@ preprocess:
   download_timeout_seconds: 120
 
 detect:
+  tile_size_px: 512        # Core tile; reads add background-radius halos on all sides.
+  gdal_cache_mb: 128       # Bound GDAL's process-wide raster block cache.
   guard_radius_px: 5       # Exclude the centred 11 x 11 square.
   background_radius_px: 15  # Ring extends to the centred 31 x 31 square.
   k: 5
