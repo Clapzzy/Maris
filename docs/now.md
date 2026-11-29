@@ -82,3 +82,12 @@ Sun 29 Nov: golden scene chosen by 10:00 · backup video re-recorded by 12:00 ·
 - OpenSARShip_2 has malformed XML in several scenes (045 repairs 23, excludes 3 with reasons).
 - Codex receipts are not trusted: verify real-data outputs yourself before merging (Martin's rule).
 - systemd stops a whole scope on OOM: keep heavy steps in capped jobs, one full-scene step at a time.
+
+## Sun 12:50 (main 8bb7926)
+
+- Demo = new map page (web/, Figma design, 7 steps): `MARIS_DATA=$PWD/data .venv/bin/python scripts/serve_web.py --port 8700` → http://localhost:8700. Streamlit app is the fallback.
+- Demo scene 5C77 (S1D 29 Nov 04:13 UTC): 26 ships, 18 AIS-matched, 1 dark, 2 high / 16 medium / 8 low. Highs: matched ships 0.1 and 0.6 km from the Caucasus Cable System at 0.5 and 1.7 kn.
+- Real cables (055): 6 TeleGeography systems (CC BY-NC-SA 3.0, schematic); placeholder gone.
+- Labels (team, QGIS): A1F4 a01 = 6, 0FF7 a07 = 53 (+ a08 = 6). 0FF7, 55 ships, 50 m match: CFAR P 0.61 R 0.62; YOLO-ft P 0.58 R 0.53; xView3 r34 single model R 0.20. A1F4: CFAR 0/5 because offsets are 52–82 m (just over 50 m). 100 m variant not run (founder's call). Outputs in dist/eval-0ff7-v2 and dist/eval-a1f4-v2.
+- Scan (050): 4 extra 28 Nov evening scenes; nothing better than 5C77 (Novorossiysk mediums = CPC terminal, no AIS coverage). dist/scan/results.md.
+- Video: founder records it after the freeze with `scripts/record_demo.sh <scene> --captions --out dist/video/…` (web mode by default).
