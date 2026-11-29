@@ -349,6 +349,7 @@ async function initialise(){
   if(basemap){
     // Cached overview tiles fill transparent gaps at the edge of finer caches.
     L.tileLayer(basemap.url,{minNativeZoom:basemap.min_zoom,maxNativeZoom:basemap.min_zoom,minZoom:2,maxZoom:18,noWrap:true}).addTo(map);
+    if(basemap.max_zoom>10)L.tileLayer(basemap.url,{minNativeZoom:basemap.min_zoom,maxNativeZoom:10,minZoom:2,maxZoom:18,noWrap:true}).addTo(map);
     L.tileLayer(basemap.url,{minNativeZoom:basemap.min_zoom,maxNativeZoom:basemap.max_zoom,minZoom:2,maxZoom:18,noWrap:true,attribution:node('span',basemap.attribution).outerHTML}).addTo(map);
     const year=present(basemap.acquisition_year)&&!basemap.attribution.includes(String(basemap.acquisition_year))?` ${basemap.acquisition_year}`:'';
     $('basemap-credit').textContent=` · basemap ${basemap.attribution}${year}`;
