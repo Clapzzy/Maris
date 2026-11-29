@@ -9,7 +9,7 @@ from shapely.geometry import shape
 from test_viewmodel import scene_files, GEOMETRY, SCENE
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("ships_audit", ROOT / "dist/qa/057/audit.py")
+SPEC = importlib.util.spec_from_file_location("ships_audit", ROOT / "scripts/audit_shipsjson.py")
 audit = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(audit)
 FIXTURE = json.loads((ROOT / "tests/fixtures/viewmodel/audit.json").read_text())
