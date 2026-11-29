@@ -1,3 +1,0 @@
-# The CDSE geo kernel already supplies numpy, rasterio, boto3 and PyYAML.
-# Quicklook rendering is the only additional GRD dependency (not in its inventory).
-matplotlib==3.10.8

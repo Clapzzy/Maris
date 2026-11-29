@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deferred command-center job; reconstruct scan inputs before the existing A5000 launcher.
+# Deferred background job; reconstruct scan inputs before the existing A5000 launcher.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 exec "${PYTHON:-$repo/.venv/bin/python}" - "$repo" "$@" <<'PY'

@@ -1,0 +1,188 @@
+{
+  "classes": [
+    "cargo",
+    "tanker",
+    "fishing",
+    "other"
+  ],
+  "confusion_matrix": [
+    [
+      237,
+      117,
+      0,
+      29
+    ],
+    [
+      7,
+      10,
+      0,
+      13
+    ],
+    [
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      5,
+      0,
+      13
+    ]
+  ],
+  "confusion_axes": "rows=true, columns=predicted",
+  "per_class": {
+    "cargo": {
+      "precision": 0.9673469387755103,
+      "recall": 0.618798955613577,
+      "support": 383
+    },
+    "tanker": {
+      "precision": 0.07518796992481203,
+      "recall": 0.3333333333333333,
+      "support": 30
+    },
+    "fishing": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "support": 2
+    },
+    "other": {
+      "precision": 0.23214285714285715,
+      "recall": 0.6842105263157895,
+      "support": 19
+    }
+  },
+  "test_accuracy": 0.5990783410138248,
+  "test_count": 434,
+  "fit": {
+    "history": [
+      {
+        "epoch": 1,
+        "val_accuracy": 0.6534296028880866
+      },
+      {
+        "epoch": 2,
+        "val_accuracy": 0.5451263537906137
+      },
+      {
+        "epoch": 3,
+        "val_accuracy": 0.5631768953068592
+      },
+      {
+        "epoch": 4,
+        "val_accuracy": 0.5487364620938628
+      },
+      {
+        "epoch": 5,
+        "val_accuracy": 0.47653429602888087
+      }
+    ],
+    "best_val_accuracy": 0.6534296028880866,
+    "initialization": "torchvision ResNet18 IMAGENET1K_V1",
+    "train_class_weight": "inverse training frequency",
+    "device": "cuda:0"
+  },
+  "test_set_file": "/home/jorobg/Coding/Maris/data/train/opensarship/prepared/test.json",
+  "test_set_sha256": "e67a74c7bf771b22e613fc98f34dcedb00ca3b5060082ade4aa15495572a90a0",
+  "prepare_summary_sha256": "e88e4a68661a407d428f1d3cbae59e47cdd155eee8ec1245151049c67e1425fb",
+  "input_files": [
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared/train.json",
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared/val.json",
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared/test.json"
+  ],
+  "model_sha256": "f01c8aa60a35010b06bc0d46d9d7c46a2e1979c3b1abbdf4f25fe10398dc2cd0",
+  "thresholds": {
+    "model_run": "opensarship-v1-041",
+    "max_scene_archive_bytes": 200000000,
+    "max_source_pixels": 1000000,
+    "source_band_order": [
+      "VH",
+      "VV"
+    ],
+    "split_fractions": [
+      0.7,
+      0.15,
+      0.15
+    ],
+    "split_attempts": 1000,
+    "seed": 41,
+    "epochs": 20,
+    "batch_size": 64,
+    "workers": 2,
+    "learning_rate": 0.0003,
+    "patience": 4,
+    "max_train_seconds": 2400,
+    "imagenet_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "imagenet_std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "a5000_gpu": 1,
+    "transfer_timeout_seconds": 600,
+    "job_timeout_seconds": 2700,
+    "source_url": "https://opensar.sjtu.edu.cn/openSAR/OpenSARShip_1.zip",
+    "source_bytes": 915975292,
+    "download_timeout_seconds": 120,
+    "chip_size_px": 64,
+    "render": {
+      "vv_db_range": [
+        -25,
+        0
+      ],
+      "vh_db_range": [
+        -32,
+        -5
+      ],
+      "difference_db_range": [
+        0,
+        30
+      ]
+    }
+  },
+  "source_scenes": {
+    "train": [
+      "S1A_IW_GRDH_1SDV_20150823T221233_20150823T221258_007396_00A2CA_54D0",
+      "S1A_IW_GRDH_1SDV_20150916T221233_20150916T221258_007746_00AC44_BA63",
+      "S1A_IW_GRDH_1SDV_20150928T221239_20150928T221304_007921_00B100_32A3",
+      "S1A_IW_GRDH_1SDV_20151010T221234_20151010T221259_008096_00B5A1_5C25",
+      "S1A_IW_GRDH_1SDV_20160102T221226_20160102T221251_009321_00D788_F5BA",
+      "S1A_IW_GRDH_1SDV_20160126T221225_20160126T221250_009671_00E1AF_228F",
+      "S1A_IW_GRDH_1SDV_20160219T221225_20160219T221250_010021_00EBE1_C9D5",
+      "S1A_IW_GRDH_1SDV_20160328T095421_20160328T095446_010568_00FB64_215C",
+      "S1A_IW_GRDH_1SDV_20160405T102459_20160405T102528_010685_00FED5_97D5",
+      "S1A_IW_GRDH_1SDV_20160419T221227_20160419T221252_010896_01052F_69E2",
+      "S1A_IW_GRDH_1SDV_20160513T221231_20160513T221256_011246_011040_617A",
+      "S1A_IW_GRDH_1SDV_20160525T221231_20160525T221256_011421_0115FD_6054",
+      "S1A_IW_GRDH_1SDV_20160606T221232_20160606T221257_011596_011B8A_E6B1",
+      "S1A_IW_GRDH_1SDV_20160630T221233_20160630T221258_011946_012696_1AA1",
+      "S1A_IW_GRDH_1SDV_20160712T221240_20160712T221305_012121_012C5B_8569",
+      "S1A_IW_GRDH_1SDV_20160817T221236_20160817T221301_012646_013D9A_4929"
+    ],
+    "val": [
+      "S1A_IW_GRDH_1SDV_20160114T221226_20160114T221251_009496_00DC88_46B2",
+      "S1A_IW_GRDH_1SDV_20160523T102501_20160523T102530_011385_0114CC_4FED",
+      "S1A_IW_GRDH_1SDV_20161018T095407_20161018T095432_013543_015ACD_AB15"
+    ],
+    "test": [
+      "S1A_IW_GRDH_1SDV_20160302T221225_20160302T221250_010196_00F0D2_D0C8",
+      "S1A_IW_GRDH_1SDV_20160326T221226_20160326T221251_010546_00FAC9_4D44",
+      "S1A_IW_GRDH_1SDV_20160407T221226_20160407T221251_010721_00FFEA_ADBD"
+    ]
+  },
+  "limitations": [
+    "AIS type label noise",
+    "China port scenes; Black Sea domain shift unmeasured",
+    "Scene separation does not guarantee separation of individual vessels",
+    "Older metadata lacks polarisation fields; configured band-order fallback"
+  ],
+  "runtime_seconds": 18.11210228100026,
+  "remote_test_set_file": "/home/gorobg/maris/.classify-29b77b8628d14de5bf73b300b9f2b744/data/train/prepared/test.json",
+  "training_location": "a5000 GPU 1"
+}

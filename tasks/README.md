@@ -1,1 +1,0 @@
-One file per task: `NNN-name.md` (created by `scripts/hk new`). Reviews land in `NNN-name.review.md`, inspections in `NNN-name.inspect.md`. A task's live copy is in its worktree (`../maris-wt/NNN-name/tasks/`) until it is merged.

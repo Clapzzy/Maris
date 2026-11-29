@@ -665,7 +665,7 @@ def train(prepared, output, data_dir, config_path=ROOT / 'config.yaml', trainer_
 
 
 def fetch_source(destination, data_dir, config_path=ROOT / 'config.yaml'):
-    """One public GET, cached without replacement; run only as a command-center job."""
+    """One public GET, cached without replacement; run only as a background job."""
     import os
     import tempfile
     import urllib.request

@@ -34,7 +34,7 @@ fetcher is used as an oracle. Each mock response reports 0.125 processing units.
 
 `catalog.json` is a minimal reconstructed STAC search fixture. The converted
 S1C item id ending `_8B94_CO` and whole-second datetime are copied from the
-command center's recorded inspection in `tasks/003-sh-fetch.inspect.md`. A full
+the team's recorded inspection. A full
 HTTP response was not saved in this workspace; the geometry and IW/DV/HIGH
 properties are synthetic. The geometry is the same tiny rectangle as the mosaic,
 not the Black Sea footprint. Integration tests explicitly substitute the S1D

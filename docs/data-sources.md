@@ -39,7 +39,7 @@ the inventory below retains its earlier verification status.
 Run from this worktree (the default bbox and zoom also come from `config.yaml`):
 
 ```sh
-python scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out /home/jorobg/Coding/Maris/data/basemap/eox-s2cloudless-2016 --dry-run
+python scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out data/basemap/eox-s2cloudless-2016 --dry-run
 ```
 
 The dry-run uses no network and writes nothing. It prints **5312 tiles** and
@@ -49,10 +49,10 @@ Both the planned bound and actual cache bytes are guarded by a decimal 3 GB
 ceiling. Existing files count against the budget. Basemap settings are in
 `config.yaml`; the hard ceiling cannot be raised there.
 
-After reviewing the dry-run, the command center starts the real download as a job:
+After reviewing the dry-run, start the real download:
 
 ```sh
-scripts/hk job start satellite-basemap-052 --mem 1G -- /home/jorobg/Coding/Maris/.venv/bin/python /home/jorobg/Coding/Maris-wt/052-satellite-basemap/scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out /home/jorobg/Coding/Maris/data/basemap/eox-s2cloudless-2016
+python ./scripts/basemap.py fetch --bbox 27.4 40.9 41.8 46.7 --zoom 5-11 --out data/basemap/eox-s2cloudless-2016
 ```
 
 At the configured one request/second, allow at least 89 minutes plus transfer and
@@ -135,7 +135,7 @@ the checkpoint/code licence is not a licence for that imagery.
 | [Archived cable illustration](../data_sources/cables-before-telegeography-9771395dfb6f68287fc36c740b64f07a689ea247ddac1543a8a5c1c4cc4e0973.geojson) | Explicit data licence **not checked**. | “Maris illustrative Balchik–Poti route; approximate endpoints.” Preserved for history; not used by the active context build. |
 | [Port points](../data_sources/ports.geojson) | Explicit data licence **not checked**. | “Maris approximate port locations.” Eight placeholder points; upstream coordinate provenance **not checked**. |
 | [Zones](../data_sources/zones.geojson) | Explicit data licence **not checked**. | “Maris placeholder zones.” Currently empty; it supplies no verified war-affected/thin-AIS boundaries. |
-| Manual held-out labels: [label-kit contract](../tasks/026-label-kit.md), `$MARIS_DATA/labels/` | Annotation redistribution licence and annotator attribution **not checked**; record with each returned set. | “Maris manual radar labels, single annotator; source product and labelled area recorded in the evaluation.” Never use them for model training or edit detections to fit labels. |
+| Manual held-out labels: label-kit contract (`maris/labelkit.py`), `$MARIS_DATA/labels/` | Annotation redistribution licence and annotator attribution **not checked**; record with each returned set. | “Maris manual radar labels, single annotator; source product and labelled area recorded in the evaluation.” Never use them for model training or edit detections to fit labels. |
 | [Test fixtures](../tests/fixtures/) | Separate fixture redistribution terms **not checked**; source credits remain applicable to recorded excerpts. | “Maris synthetic test fixtures”; GRD XML excerpts credit Copernicus Sentinel-1, recorded GFW responses credit Global Fishing Watch. Fixture READMEs identify synthetic versus recorded inputs. These are not pitch evaluation labels. |
 
 Incoming researcher files replace a context layer's bundled inputs. Their
@@ -163,13 +163,13 @@ remain with the existing matching configuration, including its own AIS window.
 From the task worktree, prepare a new plan without overwriting an older plan:
 
 ```bash
-MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.scan plan --out dist/scan/plan.ready.json
+MARIS_DATA=data python -m maris.scan plan --out dist/scan/plan.ready.json
 ```
 
-The command center starts the long job; the implementer does not download scenes:
+Start the long job in the background:
 
 ```bash
-MARIS_DATA=/home/jorobg/Coding/Maris/data scripts/hk job start scene-scan --mem 9G --env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY -- /home/jorobg/Coding/Maris/.venv/bin/python -m maris.scan run --plan /home/jorobg/Coding/Maris-wt/050-scene-scan/dist/scan/plan.ready.json
+MARIS_DATA=data python -m maris.scan run --plan ./dist/scan/plan.ready.json
 ```
 
 Add `--limit N` after the plan path to bound newly attempted scenes. Each scene
@@ -204,7 +204,7 @@ metrics or evidence of intentional AIS shutdown.
 
 The scan never probes SSH. Each scene's `run.summary.json.pending_a5000.command`
 is an exact deferred `scripts/a5000_scan.sh` launcher for both Hybrid and xView3.
-The command center may wrap that saved command in a separate `hk job start`
+You may wrap that saved command in a background job
 with the same two S3 environment variables. Because cleanup removes model
 inputs, this explicit GPU job downloads/rebuilds them in isolated
 `data/detectors/{hybrid,xview3}` roots, one method at a time, invokes the existing

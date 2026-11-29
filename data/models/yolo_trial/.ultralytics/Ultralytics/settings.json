@@ -1,0 +1,19 @@
+{
+  "settings_version": "0.0.8",
+  "datasets_dir": "/home/jorobg/Coding/Maris-wt/datasets",
+  "weights_dir": "/home/jorobg/Coding/Maris-wt/024-yolo-trial/weights",
+  "runs_dir": "/home/jorobg/Coding/Maris-wt/024-yolo-trial/runs",
+  "uuid": "d2cbd45b887e857cf2228c8afd726f87af05caee8f2023e94396c2f411a48d42",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "mlflow": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

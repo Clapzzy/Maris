@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 const require=createRequire(import.meta.url);
-const {chromium}=require(process.env.MARIS_PLAYWRIGHT||'/home/jorobg/Coding/Maris/node_modules/playwright');
+const {chromium}=require(process.env.MARIS_PLAYWRIGHT||'playwright');
 const [data,output,mode='layout',origin='http://maris.local']=process.argv.slice(2);
 assert.ok(['layout','interactions','ais-interactions','regression-card','regression-dot','regression-history','regression-race','regression-labels','regression-risk','regression-ais'].includes(mode),`Unknown QA mode: ${mode}`);
 mkdirSync(output,{recursive:true});

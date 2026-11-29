@@ -1,0 +1,19 @@
+{
+  "step": "landmask",
+  "land_polygons": 776,
+  "input_files": [
+    "/home/jorobg/Coding/Maris/data/raw/land-polygons-split-4326.zip"
+  ],
+  "output_files": [
+    "/home/jorobg/Coding/Maris/data/context/land.gpkg"
+  ],
+  "source": "https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip",
+  "aoi_bbox": [
+    27.4,
+    40.9,
+    41.8,
+    46.7
+  ],
+  "attribution": "\u00a9 OpenStreetMap contributors, ODbL",
+  "runtime_seconds": 47.51040139199904
+}

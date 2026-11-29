@@ -1,2 +1,0 @@
-#!/bin/sh
-exec "$(dirname "$0")/../.venv/bin/python" -B "$(dirname "$0")/hk.py" "$@"

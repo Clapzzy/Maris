@@ -1,0 +1,11 @@
+{
+  "source": "eox-s2cloudless-2016",
+  "layer": "s2cloudless_3857",
+  "acquisition_year": 2016,
+  "tile_url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+  "licence": "CC BY 4.0",
+  "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+  "terms_url": "https://cloudless.eox.at/documentation/faq",
+  "attribution": "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)",
+  "layout": "XYZ z/x/y.jpg; upstream WMTS z/y/x"
+}

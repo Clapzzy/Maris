@@ -1,0 +1,364 @@
+{
+  "classes": [
+    "cargo",
+    "tanker",
+    "other"
+  ],
+  "confusion_matrix": [
+    [
+      459,
+      213,
+      97
+    ],
+    [
+      50,
+      100,
+      46
+    ],
+    [
+      10,
+      17,
+      40
+    ]
+  ],
+  "confusion_axes": "rows=true, columns=predicted",
+  "per_class": {
+    "cargo": {
+      "precision": 0.884393063583815,
+      "recall": 0.5968790637191157,
+      "f1": 0.7127329192546584,
+      "support": 769
+    },
+    "tanker": {
+      "precision": 0.30303030303030304,
+      "recall": 0.5102040816326531,
+      "f1": 0.38022813688212925,
+      "support": 196
+    },
+    "other": {
+      "precision": 0.2185792349726776,
+      "recall": 0.5970149253731343,
+      "f1": 0.32,
+      "support": 67
+    }
+  },
+  "balanced_accuracy": 0.5680326902416343,
+  "macro_f1": 0.4709870187122626,
+  "test_accuracy": 0.5804263565891473,
+  "test_count": 1032,
+  "baseline": {
+    "classes": [
+      "cargo",
+      "tanker",
+      "other"
+    ],
+    "confusion_matrix": [
+      [
+        769,
+        0,
+        0
+      ],
+      [
+        196,
+        0,
+        0
+      ],
+      [
+        67,
+        0,
+        0
+      ]
+    ],
+    "confusion_axes": "rows=true, columns=predicted",
+    "per_class": {
+      "cargo": {
+        "precision": 0.7451550387596899,
+        "recall": 1.0,
+        "f1": 0.8539700166574126,
+        "support": 769
+      },
+      "tanker": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 196
+      },
+      "other": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 67
+      }
+    },
+    "balanced_accuracy": 0.3333333333333333,
+    "macro_f1": 0.28465667221913754,
+    "test_accuracy": 0.7451550387596899,
+    "test_count": 1032,
+    "majority_class": "cargo",
+    "selection": "training frequency; ties use frozen class order",
+    "training_class_counts": {
+      "cargo": 4131,
+      "tanker": 1072,
+      "other": 415
+    }
+  },
+  "majority_class_baseline_accuracy": 0.7451550387596899,
+  "class_policy": {
+    "classes": [
+      "cargo",
+      "tanker",
+      "other"
+    ],
+    "label_mapping": {
+      "cargo": "cargo",
+      "tanker": "tanker",
+      "fishing": "other",
+      "other": "other"
+    },
+    "original_test_counts": {
+      "cargo": 769,
+      "other": 59,
+      "tanker": 196,
+      "fishing": 8
+    },
+    "min_test_chips": 30,
+    "selection": "test support only; frozen before training",
+    "single_class": false
+  },
+  "shipping_gate": {
+    "passed": true,
+    "required_balanced_accuracy_gain": 0.1,
+    "balanced_accuracy_gain": 0.23469935690830096,
+    "macro_f1_gain": 0.18633034649312508,
+    "reason": "Held-out balanced accuracy and macro-F1 beat the majority baseline"
+  },
+  "fit": {
+    "history": [
+      {
+        "epoch": 1,
+        "val_accuracy": 0.394,
+        "val_balanced_accuracy": 0.44002298027277886,
+        "val_macro_f1": 0.3520128340919771
+      },
+      {
+        "epoch": 2,
+        "val_accuracy": 0.507,
+        "val_balanced_accuracy": 0.501376157492193,
+        "val_macro_f1": 0.41900713231950126
+      },
+      {
+        "epoch": 3,
+        "val_accuracy": 0.535,
+        "val_balanced_accuracy": 0.49995200460148076,
+        "val_macro_f1": 0.43631537029302975
+      },
+      {
+        "epoch": 4,
+        "val_accuracy": 0.572,
+        "val_balanced_accuracy": 0.5309119125718643,
+        "val_macro_f1": 0.4771077920060365
+      },
+      {
+        "epoch": 5,
+        "val_accuracy": 0.518,
+        "val_balanced_accuracy": 0.5460104672836341,
+        "val_macro_f1": 0.44240768255602547
+      },
+      {
+        "epoch": 6,
+        "val_accuracy": 0.503,
+        "val_balanced_accuracy": 0.5161764570225489,
+        "val_macro_f1": 0.454671765804737
+      },
+      {
+        "epoch": 7,
+        "val_accuracy": 0.586,
+        "val_balanced_accuracy": 0.5414134088670752,
+        "val_macro_f1": 0.4925484881630397
+      },
+      {
+        "epoch": 8,
+        "val_accuracy": 0.552,
+        "val_balanced_accuracy": 0.5648768371330821,
+        "val_macro_f1": 0.4737161730730863
+      },
+      {
+        "epoch": 9,
+        "val_accuracy": 0.534,
+        "val_balanced_accuracy": 0.5726994630701319,
+        "val_macro_f1": 0.47643588378653395
+      },
+      {
+        "epoch": 10,
+        "val_accuracy": 0.536,
+        "val_balanced_accuracy": 0.5052706218781964,
+        "val_macro_f1": 0.39143644319464993
+      },
+      {
+        "epoch": 11,
+        "val_accuracy": 0.578,
+        "val_balanced_accuracy": 0.5782748245278463,
+        "val_macro_f1": 0.49880505103181155
+      },
+      {
+        "epoch": 12,
+        "val_accuracy": 0.566,
+        "val_balanced_accuracy": 0.5527444740176408,
+        "val_macro_f1": 0.45899302283997256
+      },
+      {
+        "epoch": 13,
+        "val_accuracy": 0.502,
+        "val_balanced_accuracy": 0.5422873646483638,
+        "val_macro_f1": 0.43400666348292605
+      },
+      {
+        "epoch": 14,
+        "val_accuracy": 0.614,
+        "val_balanced_accuracy": 0.5752714086880082,
+        "val_macro_f1": 0.5183925429895342
+      },
+      {
+        "epoch": 15,
+        "val_accuracy": 0.541,
+        "val_balanced_accuracy": 0.5333417169275348,
+        "val_macro_f1": 0.4793101643071354
+      }
+    ],
+    "best_val_balanced_accuracy": 0.5782748245278463,
+    "best_epoch": 11,
+    "early_stopping_metric": "balanced_accuracy",
+    "initialization": "torchvision ResNet18 IMAGENET1K_V1",
+    "train_class_weight": "inverse training frequency",
+    "device": "cuda:0"
+  },
+  "test_set_file": "/home/jorobg/Coding/Maris/data/train/opensarship/prepared-v2-045/test.json",
+  "test_set_sha256": "8a58ce35111d1a56ded2dd55f172b63d244b77b7ff8aad97a662f6cd0b866b12",
+  "prepare_summary_sha256": "b8823cb9e8452c59ff9e63cdf14b79630e003a064c7f38913bfb9b33a167e7a0",
+  "input_files": [
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared-v2-045/train.json",
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared-v2-045/val.json",
+    "/home/jorobg/Coding/Maris/data/train/opensarship/prepared-v2-045/test.json"
+  ],
+  "model_sha256": "32f9078a14a15d7419434cc3cc45a646f1fd799c84523f2c3dbc62079e4e1546",
+  "thresholds": {
+    "model_run": "opensarship-v2-045",
+    "max_scene_archive_bytes": 200000000,
+    "max_source_pixels": 1000000,
+    "source_band_order": [
+      "VH",
+      "VV"
+    ],
+    "split_fractions": [
+      0.7,
+      0.15,
+      0.15
+    ],
+    "split_attempts": 1000,
+    "min_test_chips": 30,
+    "seed": 41,
+    "epochs": 20,
+    "batch_size": 64,
+    "workers": 2,
+    "learning_rate": 0.0003,
+    "patience": 4,
+    "flip_probability": 0.5,
+    "rotation_degrees": 10,
+    "speckle_std": 0.12,
+    "min_balanced_accuracy_gain": 0.1,
+    "max_train_seconds": 2400,
+    "imagenet_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "imagenet_std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "a5000_gpu": 1,
+    "transfer_timeout_seconds": 600,
+    "job_timeout_seconds": 2700,
+    "source_url": "https://opensar.sjtu.edu.cn/openSAR/OpenSARShip_1.zip",
+    "source_bytes": 915975292,
+    "download_timeout_seconds": 120,
+    "chip_size_px": 64,
+    "render": {
+      "vv_db_range": [
+        -25,
+        0
+      ],
+      "vh_db_range": [
+        -32,
+        -5
+      ],
+      "difference_db_range": [
+        0,
+        30
+      ]
+    }
+  },
+  "source_scenes": {
+    "train": [
+      "S1A_IW_GRDH_1SDV_20150627T224728_20150627T224757_006565_008BD1_3BAB",
+      "S1A_IW_GRDH_1SDV_20150823T221233_20150823T221258_007396_00A2CA_54D0",
+      "S1A_IW_GRDH_1SDV_20151010T221234_20151010T221259_008096_00B5A1_5C25",
+      "S1A_IW_GRDH_1SDV_20151020T102506_20151020T102535_008235_00B97C_D3E9",
+      "S1A_IW_GRDH_1SDV_20160102T221226_20160102T221251_009321_00D788_F5BA",
+      "S1A_IW_GRDH_1SDV_20160114T221226_20160114T221251_009496_00DC88_46B2",
+      "S1A_IW_GRDH_1SDV_20160116T095421_20160116T095446_009518_00DD1D_3A0D",
+      "S1A_IW_GRDH_1SDV_20160126T221225_20160126T221250_009671_00E1AF_228F",
+      "S1A_IW_GRDH_1SDV_20160131T101646_20160131T101715_009737_00E392_36F7",
+      "S1A_IW_GRDH_1SDV_20160209T095420_20160209T095445_009868_00E747_CE65",
+      "S1A_IW_GRDH_1SDV_20160219T221225_20160219T221250_010021_00EBE1_C9D5",
+      "S1A_IW_GRDH_1SDV_20160302T221225_20160302T221250_010196_00F0D2_D0C8",
+      "S1A_IW_GRDH_1SDV_20160304T095420_20160304T095445_010218_00F169_8B68",
+      "S1A_IW_GRDH_1SDV_20160324T102458_20160324T102527_010510_00F9BF_9F22",
+      "S1A_IW_GRDH_1SDV_20160326T221226_20160326T221251_010546_00FAC9_4D44",
+      "S1A_IW_GRDH_1SDV_20160328T095356_20160328T095421_010568_00FB64_4F25",
+      "S1A_IW_GRDH_1SDV_20160328T095421_20160328T095446_010568_00FB64_215C",
+      "S1A_IW_GRDH_1SDV_20160328T112449_20160328T112514_010568_00FB6C_1853",
+      "S1A_IW_GRDH_1SDV_20160407T221226_20160407T221251_010721_00FFEA_ADBD",
+      "S1A_IW_GRDH_1SDV_20160429T102500_20160429T102529_011035_01098C_82E0",
+      "S1A_IW_GRDH_1SDV_20160511T102500_20160511T102530_011210_010F14_D8FA",
+      "S1A_IW_GRDH_1SDV_20160513T221231_20160513T221256_011246_011040_617A",
+      "S1A_IW_GRDH_1SDV_20160515T095426_20160515T095451_011268_0110F6_CE9B",
+      "S1A_IW_GRDH_1SDV_20160518T084127_20160518T084152_011311_011260_84AB",
+      "S1A_IW_GRDH_1SDV_20160525T221231_20160525T221256_011421_0115FD_6054",
+      "S1A_IW_GRDH_1SDV_20160606T221232_20160606T221257_011596_011B8A_E6B1",
+      "S1A_IW_GRDH_1SDV_20160609T224735_20160609T224804_011640_011CF2_48EC",
+      "S1A_IW_GRDH_1SDV_20160630T221233_20160630T221258_011946_012696_1AA1",
+      "S1A_IW_GRDH_1SDV_20160712T221240_20160712T221305_012121_012C5B_8569",
+      "S1A_IW_GRDH_1SDV_20160817T221236_20160817T221301_012646_013D9A_4929",
+      "S1A_IW_GRDH_1SDV_20161018T095407_20161018T095432_013543_015ACD_AB15"
+    ],
+    "val": [
+      "S1A_IW_GRDH_1SDV_20150708T095424_20150708T095449_006718_008FE4_6186",
+      "S1A_IW_GRDH_1SDV_20150902T102505_20150902T102534_007535_00A699_2D00",
+      "S1A_IW_GRDH_1SDV_20150914T102506_20150914T102535_007710_00AB4B_C8F8",
+      "S1A_IW_GRDH_1SDV_20150926T102506_20150926T102535_007885_00AFF9_393E",
+      "S1A_IW_GRDH_1SDV_20151008T102506_20151008T102535_008060_00B4A7_A1F1",
+      "S1A_IW_GRDH_1SDV_20160312T102458_20160312T102527_010335_00F4DB_BC60",
+      "S1A_IW_GRDH_1SDV_20160703T224737_20160703T224806_011990_012809_27B1"
+    ],
+    "test": [
+      "S1A_IW_GRDH_1SDV_20150825T095427_20150825T095452_007418_00A360_4AFF",
+      "S1A_IW_GRDH_1SDV_20150916T221233_20150916T221258_007746_00AC44_BA63",
+      "S1A_IW_GRDH_1SDV_20150928T221239_20150928T221304_007921_00B100_32A3",
+      "S1A_IW_GRDH_1SDV_20160405T102459_20160405T102528_010685_00FED5_97D5",
+      "S1A_IW_GRDH_1SDV_20160419T221227_20160419T221252_010896_01052F_69E2",
+      "S1A_IW_GRDH_1SDV_20160421T095422_20160421T095447_010918_0105DD_19CF",
+      "S1A_IW_GRDH_1SDV_20160523T102501_20160523T102530_011385_0114CC_4FED"
+    ]
+  },
+  "limitations": [
+    "AIS type label noise",
+    "China port scenes; Black Sea domain shift unmeasured",
+    "Scene separation does not guarantee separation of individual vessels",
+    "Older metadata lacks polarisation fields; configured band-order fallback"
+  ],
+  "runtime_seconds": 83.16577870399851,
+  "remote_test_set_file": "/home/gorobg/maris/.classify-cc2507cb134b48668ad4fb520d9e7231/data/train/prepared/test.json",
+  "training_location": "a5000 GPU 1"
+}

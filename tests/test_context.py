@@ -1039,7 +1039,7 @@ def test_bundled_pipeline_routes_cached_source_geometry_and_provenance(config):
 
     root = context.ROOT / config['context']['placeholder_dir']
     doc = json.loads((root / 'pipelines.geojson').read_bytes())
-    # IDs and endpoints read directly from command center's complete raw OSM reply.
+    # IDs and endpoints read directly from team's complete raw OSM reply.
     expected_ids = {174153770, 174153771, 650756465, 653266283, 802869198, 802869199,
                     802869200, 853859602, 853882120, 853882121, 853882122, 853882123,
                     853882124, 853942519, 853942520}

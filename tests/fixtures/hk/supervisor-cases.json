@@ -1,7 +1,0 @@
-[
-  {"name": "one-success", "restart": false, "exits": [0], "restarts": 0, "sleeps": []},
-  {"name": "one-failure", "restart": false, "exits": [7], "restarts": 0, "sleeps": []},
-  {"name": "restart-after-success", "restart": true, "exits": [0, 127], "restarts": 1, "sleeps": [10]},
-  {"name": "restart-after-failure-and-success", "restart": true, "exits": [7, 0, 127], "restarts": 2, "sleeps": [10, 20]},
-  {"name": "missing-executable", "restart": true, "exits": [127], "restarts": 0, "sleeps": []}
-]

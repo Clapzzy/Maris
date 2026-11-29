@@ -79,7 +79,7 @@ EMODnet attribution and CC BY terms for its records. **App follow-up outside thi
 area:** add “EMODnet Human Activities (CC BY 4.0); © OpenStreetMap contributors
 (ODbL)” with these links to the source line when displaying these layers.
 
-**Current retrieval result (2026-11-28):** command center obtained a complete OSM
+**Current retrieval result (2026-11-28):** the team obtained a complete OSM
 response from the mail.ru Overpass mirror: 26 ways plus relation/8214463 without
 members. Offline preparation skips that relation and retains **15 real pipeline
 features**: Blue Stream (1), TurkStream (9), CPC (3), Краснодарский край — Крым
@@ -102,7 +102,7 @@ Bundles retain the actual mirror request (including its 180 s query timeout), ra
 SHA256s, source IDs/tags, licences, OSM base timestamp and fetch times derived from
 the original cached response file mtimes in UTC. Replay preparation time is separate.
 The original cache is unchanged at
-`/home/jorobg/Coding/Maris/.hk/scratch/043-real-routes/review-data/raw/context/routes/fetch-f3ada7af/`.
+`<review scratch, not published>`.
 The offline replay and reviewed quicklook are recorded in task 043's receipts.
 
 `--build` remains offline and reports real names/source counts, missing expected
@@ -117,7 +117,7 @@ route. Missing source names do not establish complete geographic absence.
 To retrieve in a clean review directory (no existing context/risk outputs replaced):
 
 ```sh
-MARIS_DATA=/home/jorobg/Coding/Maris/.hk/scratch/043-real-routes/review-fixed-live python -m maris.context --refresh-routes --build
+MARIS_DATA=<review scratch, not published> python -m maris.context --refresh-routes --build
 ```
 
 Each refresh makes two WFS GETs and tries the configured `routes_overpass_url`
@@ -136,15 +136,15 @@ inputs in either incoming layer prevent publishing both. Output staging uses
 `context/incoming/{cables,pipelines}/sources.geojson`. Review coverage before copying
 these prepared files to the committed bundles; incoming files take precedence over
 bundles, so preserve/remove obsolete researcher inputs deliberately. A second
-refresh uses a clean review directory. Longer downloads belong in command-center jobs.
+refresh uses a clean review directory. Run longer downloads in the background.
 
-After the bundled route changes are integrated, command center can rebuild
+After the bundled route changes are integrated, the team can rebuild
 shared static context and regenerate risk plus downstream outputs on both scenes:
 
 ```sh
-MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.context --build
-MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --force risk
-MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.run --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --force risk
+MARIS_DATA=data python -m maris.context --build
+MARIS_DATA=data python -m maris.run --scene S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --force risk
+MARIS_DATA=data python -m maris.run --scene S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7 --force risk
 ```
 
 ## Marine Regions EEZs
@@ -182,7 +182,7 @@ configured state is required. The prepared file must fit `context.eez_max_bytes`
 existing file is never overwritten. Other incoming EEZ files are still combined
 normally, so use a clean incoming directory for a refresh. Change the bbox,
 simplification or WFS settings in `config.yaml`, not in code. A broader query taking
-more than a few minutes should be run by the command center as a job.
+more than a few minutes should run in the background.
 
 
 ## Fixed offshore structures (ignore list)

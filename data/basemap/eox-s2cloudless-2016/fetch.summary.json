@@ -1,0 +1,57 @@
+{
+  "source": "eox-s2cloudless-2016",
+  "layer": "s2cloudless_3857",
+  "acquisition_year": 2016,
+  "tile_url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+  "licence": "CC BY 4.0",
+  "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+  "terms_url": "https://cloudless.eox.at/documentation/faq",
+  "attribution": "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016)",
+  "bbox": [
+    27.4,
+    40.9,
+    41.8,
+    46.7
+  ],
+  "zoom": [
+    5,
+    11
+  ],
+  "tiles_by_zoom": {
+    "5": 4,
+    "6": 12,
+    "7": 24,
+    "8": 77,
+    "9": 286,
+    "10": 1008,
+    "11": 3901
+  },
+  "tile_count": 5312,
+  "max_tile_bytes": 262144,
+  "total_max_bytes": 1392508928,
+  "size_note": "Conservative upper bound, not measured bytes; no network requests in dry-run.",
+  "max_total_bytes": 3000000000,
+  "within_limit": true,
+  "request_interval_seconds": 1.0,
+  "minimum_request_seconds": 5311.0,
+  "cached_tiles": 3716,
+  "cache_bytes": 36300630,
+  "remaining_tiles": 1596,
+  "cache_total_max_bytes": 454682454,
+  "started_utc": "2026-11-29T09:40:32.951982+00:00",
+  "complete": false,
+  "no_data_tiles": [],
+  "downloaded_tiles": 0,
+  "skipped_tiles": 0,
+  "downloaded_bytes": 0,
+  "runtime_seconds": 0.0,
+  "thresholds": {
+    "zoom": "5-11",
+    "request_interval_seconds": 1.0,
+    "timeout_seconds": 30,
+    "max_attempts": 3,
+    "retry_backoff_seconds": 2.0,
+    "max_tile_bytes": 262144,
+    "max_total_bytes": 3000000000
+  }
+}

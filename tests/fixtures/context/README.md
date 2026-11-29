@@ -36,5 +36,5 @@ The fixture explicitly supplies rfs_year=2008; installation or start dates alone
 
 `routes-memberless-osm.json` is synthetic: Blue Stream way/101 has exactly three
 vertices (0,0.5), (1,1), (2,0.5), and relation/8214463 has no members key, matching
-the structure of the command-center failure. The way must survive unchanged;
+the structure of the recorded failure. The way must survive unchanged;
 the relation must be recorded as skipped. Empty members is equivalent to absent.

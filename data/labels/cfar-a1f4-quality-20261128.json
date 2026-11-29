@@ -1,0 +1,41 @@
+{
+  "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "detection_file": "/home/jorobg/Coding/Maris/data/cfar-quality-006-20261128/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/detect.geojson",
+  "review_image": "/home/jorobg/Coding/Maris/.hk/scratch/006-cfar/after-all-chips.png",
+  "label_method": "Codex visual inspection of every native RGB chip at 3x nearest magnification",
+  "scope": "Same-scene tuning/inspection only; not a held-out precision estimate. Visible ship responses can split a vessel into several detections.",
+  "labels": [
+    {
+      "detection_id": "ship-000001",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000002",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000003",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000004",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000005",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000006",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000007",
+      "label": "visible_ship_response"
+    },
+    {
+      "detection_id": "ship-000008",
+      "label": "visible_ship_response"
+    }
+  ]
+}

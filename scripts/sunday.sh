@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start as a separate command-center job alongside sunday-batch.
+# Start as a separate background job alongside sunday-batch.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 exec "${PYTHON:-$repo/.venv/bin/python}" - "$repo" "$@" <<'PY'

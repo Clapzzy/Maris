@@ -7,4 +7,4 @@ Put your labelled area here, one file per area, keeping the original names:
 
 Easiest: on GitHub open `labels/incoming/` → **Add file → Upload files** → drop your file → **Commit changes** (to `main`).
 
-The command center then runs `python -m maris.evaluate --incoming labels/incoming`.
+Then run `python -m maris.evaluate --incoming labels/incoming`.

@@ -1,0 +1,103 @@
+{
+  "scene_id": "S1D_IW_GRDH_1SDV_20261129T041321_20261129T041346_005677_00AE69_5C77",
+  "ships": [
+    {
+      "id": "example-1",
+      "lat": 43.2299,
+      "lon": 28.7,
+      "risk_level": "high",
+      "total_points": 9,
+      "reasons": [
+        {
+          "label": "No AIS broadcast matches this echo",
+          "points": 3
+        },
+        {
+          "label": "Very close to a cable or pipeline",
+          "points": 3
+        },
+        {
+          "label": "Another ship is close by offshore",
+          "points": 2
+        },
+        {
+          "label": "Long ship (over 100 m)",
+          "points": 1
+        }
+      ],
+      "context": [],
+      "ais_status": "dark",
+      "ais": {
+        "name": null,
+        "mmsi": null,
+        "speed_knots": null,
+        "course_degrees": null
+      },
+      "length_m": 183.0,
+      "type_label": null,
+      "chip_image_path": null,
+      "example_note": "Illustrative example ship for the demo (not a real detection); explained in the presentation.",
+      "nearest_infrastructure": {
+        "name": "Caucasus Cable System",
+        "kind": "cable",
+        "placeholder": false,
+        "distance_m": 369.3,
+        "line": [
+          [
+            28.7,
+            43.2299
+          ],
+          [
+            28.699458217704105,
+            43.2265992599234
+          ]
+        ]
+      }
+    },
+    {
+      "id": "example-2",
+      "lat": 43.2317,
+      "lon": 28.7035,
+      "risk_level": "medium",
+      "total_points": 5,
+      "reasons": [
+        {
+          "label": "Very close to a cable or pipeline",
+          "points": 3
+        },
+        {
+          "label": "Another ship is close by offshore",
+          "points": 2
+        }
+      ],
+      "context": [],
+      "ais_status": "unmatched_radar",
+      "ais": {
+        "name": null,
+        "mmsi": null,
+        "speed_knots": null,
+        "course_degrees": null
+      },
+      "length_m": 95.0,
+      "type_label": null,
+      "chip_image_path": null,
+      "example_note": "Illustrative example ship for the demo (not a real detection); explained in the presentation.",
+      "nearest_infrastructure": {
+        "name": "Caucasus Cable System",
+        "kind": "cable",
+        "placeholder": false,
+        "distance_m": 601.7,
+        "line": [
+          [
+            28.7035,
+            43.2317
+          ],
+          [
+            28.70261694418727,
+            43.22632198480651
+          ]
+        ]
+      }
+    }
+  ]
+}

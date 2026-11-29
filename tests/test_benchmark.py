@@ -773,7 +773,7 @@ def test_report_cites_used_checkpoint_and_unverified_validation_training(scene_f
     assert checkpoint["source_url"].endswith("/" + settings["model"])
     text = out.read_text()
     for value in (settings["model"], settings["weights_sha256"], checkpoint["local_file"],
-                  checkpoint["source_url"], "docs/data-sources.md", "tasks/031-xview3-trial.md",
+                  checkpoint["source_url"], "docs/data-sources.md",
                   "third_party/xview3_selim/README.md", "**not verified**"):
         assert value in text
     # A changed local manifest must not attribute an unrecognised hash to the release.

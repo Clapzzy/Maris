@@ -1,13 +1,16 @@
 # Offline pitch demo
 
-Run these commands from the demo laptop's checkout. Choose the approved golden
+The main demo is the map page: `python scripts/serve_web.py --port 8700`, then open
+<http://localhost:8700> (see the [README](../README.md)). This guide covers the earlier
+Streamlit replay, kept as a fallback.
+
+Run these commands from the repository root. Choose the approved golden
 scene at rehearsal; the application does not hard-code one. Set `SCENE_ID` to its
 full official Sentinel-1 product name (without `.SAFE`).
 
 ```bash
-cd /home/jorobg/Coding/Maris-wt/028-demo-mode
-source /home/jorobg/Coding/Maris/.venv/bin/activate
-export MARIS_DATA=/home/jorobg/Coding/Maris/data
+source .venv/bin/activate
+export MARIS_DATA=$PWD/data
 ```
 
 List the available cached products if needed:
@@ -44,7 +47,7 @@ already-prepared scene. It converts cached `context/land.gpkg`, when present, in
 `demo-land.geojson` and `demo.summary.json` under `runs/$SCENE_ID/`. Land is clipped
 to the configured AOI and simplified only for display, with attribution retained
 from `context/landmask.summary.json`. Existing valid caches are reused; conflicting
-or stale caches are refused. Ask the command center to refresh derived caches if
+or stale caches are refused. Refresh derived caches if
 their inputs changed. Preparation never replaces detections or changes labels.
 
 Keep the chosen run, `scenes.json`, `context/`, `config.yaml`, `.streamlit/`, and
@@ -127,8 +130,8 @@ From the checkout containing `scripts/record_demo.sh`, activate the shared Pytho
 environment and record the prepared golden scene with this exact command:
 
 ```bash
-source /home/jorobg/Coding/Maris/.venv/bin/activate
-MARIS_DATA=/home/jorobg/Coding/Maris/data scripts/record_demo.sh S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --seconds-per-step 8 --captions
+source .venv/bin/activate
+MARIS_DATA=data scripts/record_demo.sh S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4 --seconds-per-step 8 --captions
 ```
 
 The output is

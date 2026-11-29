@@ -1,0 +1,26 @@
+{
+  "scene_id": "S1D_IW_GRDH_1SDV_20261124T040437_20261124T040502_005604_00ABDB_0FF7",
+  "acquisition_time": "2026-11-24T04:04:37+00:00",
+  "step": "demo",
+  "image_layer": "demo-land.geojson",
+  "signature": {
+    "source_size": 4653056,
+    "source_mtime_ns": 1795816623299811930,
+    "bbox": [
+      27.4,
+      40.9,
+      41.8,
+      46.7
+    ],
+    "land_simplify_degrees": 0.002
+  },
+  "attribution": "\u00a9 OpenStreetMap contributors, ODbL",
+  "count": 776,
+  "input_files": [
+    "/home/jorobg/Coding/Maris/data/context/land.gpkg"
+  ],
+  "thresholds": {
+    "land_simplify_degrees": 0.002
+  },
+  "runtime_seconds": 0.3601
+}

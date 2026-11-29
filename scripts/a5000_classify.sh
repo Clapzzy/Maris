@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Command-center job only. GPU training never runs on the local command center.
+# Run as a background job; GPU training runs on the A5000 server, not locally.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 exec "${PYTHON:-$repo/.venv/bin/python}" - "$repo" "$@" <<'PY'
@@ -119,7 +119,7 @@ def main(argv=None):
 
     control = lambda code: shlex.join(['python3', '-c', code, work, lock, token])
     ssh(control(ACQUIRE))
-    # On any error retain isolated work and lock for command-center inspection.
+    # On any error retain isolated work and lock for inspection.
     # In particular an SSH timeout does not establish that remote GPU work ended.
     try:
         output.parent.mkdir(parents=True, exist_ok=True)

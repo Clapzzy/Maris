@@ -366,7 +366,7 @@ class GPUTrainer:
         shutil.copyfile(Path(get_data_path()) / "fonts/ttf/DejaVuSans.ttf", font)
         import torch
         if not torch.cuda.is_available():
-            raise RuntimeError("CUDA unavailable; run the command-center GPU job")
+            raise RuntimeError("CUDA unavailable; run the GPU job")
         device = int(settings["device"])
         if device >= torch.cuda.device_count():
             raise ValueError("requested CUDA device does not exist")

@@ -531,7 +531,6 @@ def checkpoint_provenance(summary, data, config, config_path):
                            local_file=str(Path(data).resolve() / "models/xview3_trial" / weight["name"]),
                            source_url=source, source_status="pinned release asset" if source else "not verified",
                            evidence_files=[str(Path(config_path).resolve()), str(ROOT / "docs/data-sources.md"),
-                                           str(ROOT / "tasks/031-xview3-trial.md"),
                                            str(ROOT / "third_party/xview3_selim/README.md")],
                            training_used_xview3_validation="not verified",
                            training_split_reason="Local manifest and documentation identify origin, hashes and architecture, but do not establish training split; val_only in a filename is not verification."))

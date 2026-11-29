@@ -73,7 +73,7 @@ context:
   cables_telegeography_url: https://www.submarinecablemap.com/api/v3/cable/cable-geo.json
   # Reviewed bbox intersections; source IDs/names and clipped geometry are retained in provenance.
   cables_telegeography_exclusions:
-    mednautilus-submarine-system: "Clipped segments run southwest from Istanbul (28.9882 E, 41.0406 N) to 40.9 N in the Sea of Marmara/on land; no Black Sea or Kerch Strait water segment. Geographic review authorized by task 055 command center."
+    mednautilus-submarine-system: "Clipped segments run southwest from Istanbul (28.9882 E, 41.0406 N) to 40.9 N in the Sea of Marmara/on land; no Black Sea or Kerch Strait water segment. Geographic review authorized by task 055 team."
   routes_wfs_url: https://ows.emodnet-humanactivities.eu/wfs
   routes_wfs_layers:
     cables: [emodnet:shomcables, emodnet:sigcables]

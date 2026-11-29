@@ -1,6 +1,6 @@
 """AOI land polygons and a metric coastal exclusion buffer.
 
-The one-request OSM download is a command-center job, never needed by preprocessing
+The one-request OSM download is a background job, never needed by preprocessing
 once context/land.gpkg exists. Source: https://osmdata.openstreetmap.de/data/land-polygons.html
 © OpenStreetMap contributors, ODbL.
 """

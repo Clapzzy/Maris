@@ -151,7 +151,7 @@ class GPUModel:
         from third_party.xview3_selim.unet import TimmUnet
 
         if not torch.cuda.is_available():
-            raise RuntimeError("CUDA unavailable; run the trial as a command-center GPU job")
+            raise RuntimeError("CUDA unavailable; run the trial as a GPU job")
         self.torch = torch
         torch.set_num_threads(1)
         torch.backends.cudnn.benchmark = False

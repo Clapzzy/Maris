@@ -35,7 +35,7 @@ def main():
     root = Path(__file__).resolve().parents[3]
     results, sections = [], []
     for step, frame in enumerate(FRAMES, 1):
-        actual, design = args.output / f"5C77-step-{step}.png", root / "tasks/056-design" / frame
+        actual, design = args.output / f"5C77-step-{step}.png", root / "docs/design" / frame
         metrics = compare(actual, design)
         results.append(dict(step=step, actual=str(actual), design=str(design), **metrics))
         relative = html.escape(os.path.relpath(design, args.output), quote=True)

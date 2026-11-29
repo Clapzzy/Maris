@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run as a command-center job; no training, servers or process management.
+# Run as a background job; no training, servers or process management.
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 exec "${PYTHON:-$repo/.venv/bin/python}" - "$repo" "$@" <<'PY'

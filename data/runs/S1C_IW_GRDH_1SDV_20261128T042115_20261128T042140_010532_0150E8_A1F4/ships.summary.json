@@ -1,0 +1,64 @@
+{
+  "scene_id": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "product_name": "S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4",
+  "acquisition_time": "2026-11-28T04:21:15+00:00",
+  "step": "ships",
+  "count": 5,
+  "example_count": 0,
+  "total_cards": 5,
+  "counts": {
+    "detections": 5,
+    "matched": 4,
+    "radar_only": 1,
+    "ais_only": 0,
+    "ais_mismatch": 0,
+    "no_ais_coverage": 0,
+    "outside_radar": 59,
+    "ignored": 0,
+    "low": 5,
+    "medium": 0,
+    "high": 0,
+    "examples": {
+      "total": 0,
+      "low": 0,
+      "medium": 0,
+      "high": 0
+    }
+  },
+  "thresholds": {
+    "line_segment_degrees": 0.01,
+    "ais_window_minutes": 30,
+    "nearest_ship_distance_m": 5000,
+    "infrastructure_near_m": 2000,
+    "high_min": 6
+  },
+  "risk_points_rule": "Stored risk terms, totals and levels retained; current risk scoring configuration is not applied",
+  "input_files": [
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/risk.geojson",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/match.geojson",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/shiptype.geojson",
+    "/home/jorobg/Coding/Maris/data/scenes.2026-11-28-only.json",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/mask.tif",
+    "/home/jorobg/Coding/Maris/data/context/cables.geojson",
+    "/home/jorobg/Coding/Maris/data/context/pipelines.geojson",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/chips/ship-000001.png",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/chips/ship-000003.png",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/chips/ship-000005.png",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/chips/ship-000002.png",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/chips/ship-000004.png",
+    "/home/jorobg/Coding/Maris/data/context/ports.geojson",
+    "/home/jorobg/Coding/Maris/data/context/eez.geojson",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/ais_at_scene.parquet",
+    "/home/jorobg/Coding/Maris/data/runs/S1C_IW_GRDH_1SDV_20261128T042115_20261128T042140_010532_0150E8_A1F4/preprocess.summary.json",
+    "/home/jorobg/Coding/Maris-wt/057-audit-shipsjson/config.yaml"
+  ],
+  "output_files": [
+    "ships.json",
+    "ships.summary.json"
+  ],
+  "sea_area_km2": 141.00528900556026,
+  "sea_area_rule": "Sum WGS84 geodesic pixel areas where cached mask.tif=1; valid sea inside processed AOI",
+  "count_rule": "detections includes ignored radar; radar_only excludes matched/ignored; ais_only includes small, excludes mismatches/outside; risk levels count real scored ships only",
+  "warnings": [],
+  "runtime_seconds": 2.510174183989875
+}

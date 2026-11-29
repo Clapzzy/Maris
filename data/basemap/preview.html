@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; connect-src 'none'">
+<title>Maris · offline satellite basemap</title>
+<link rel="stylesheet" href="_leaflet/leaflet.css">
+<style>html,body{height:100%;margin:0;font:14px system-ui}#map{height:100%}
+header{position:absolute;z-index:1000;top:10px;left:60px;background:white;padding:8px 12px;border-radius:4px;max-width:70%}
+.leaflet-control-attribution{max-width:90vw;white-space:normal}output{display:block;font-size:12px}</style>
+</head><body><header>Historical 2016 satellite background
+<output id="tile-status" data-loaded="0" data-failed="0">Waiting for local tiles. Run the basemap fetch if missing.</output>
+</header><main id="map" aria-label="Offline Black Sea satellite map"></main>
+<script src="_leaflet/leaflet.js"></script><script>
+const options = {"bounds": [[40.9, 27.4], [46.7, 41.8]], "minZoom": 5, "maxZoom": 11, "noWrap": true, "keepBuffer": 0, "attribution": "\u003ca href=\"https://cloudless.eox.at\">EOxCloudless https://cloudless.eox.at\u003c/a> by \u003ca href=\"https://eox.at\">EOX IT Services GmbH\u003c/a> (Contains modified Copernicus Sentinel data 2016) \u00b7 \u003ca href=\"https://maps.eox.at/\">EOX::Maps\u003c/a> \u00b7 \u003ca href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0\u003c/a>"};
+const map = L.map('map', {minZoom: options.minZoom, maxZoom: options.maxZoom,
+  maxBounds: options.bounds, maxBoundsViscosity: 1});
+map.fitBounds(options.bounds);
+const layer = L.tileLayer("eox-s2cloudless-2016/{z}/{x}/{y}.jpg", options);
+let loaded = 0, failed = 0;
+const status = document.getElementById('tile-status');
+function update() {
+  status.dataset.loaded = String(loaded); status.dataset.failed = String(failed);
+  status.textContent = `Loaded ${loaded} local tiles · ${failed} missing` +
+    (failed ? '. Run or resume the basemap fetch, then reload.' : '');
+}
+layer.on('tileload', () => {loaded++; update();});
+layer.on('tileerror', () => {failed++; update();});
+layer.addTo(map);
+</script></body></html>

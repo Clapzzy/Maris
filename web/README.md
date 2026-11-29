@@ -3,7 +3,7 @@
 From the repository root, serve precomputed data with:
 
 ```sh
-MARIS_DATA=/home/jorobg/Coding/Maris/data python scripts/serve_web.py --port 8700
+MARIS_DATA=data python scripts/serve_web.py --port 8700
 ```
 
 Open `http://127.0.0.1:8700`. There is no build, CDN, API key or network fetch.
@@ -36,7 +36,7 @@ requests through the production read-only adapter without starting a server.
 Run the real-data smoke and save all 21 walkthrough screenshots with:
 
 ```sh
-MARIS_PLAYWRIGHT="$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules/playwright" node tests/fixtures/web/smoke.mjs /home/jorobg/Coding/Maris/data /home/jorobg/Coding/Maris/.hk/scratch/056-figma-map real
+MARIS_PLAYWRIGHT="$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules/playwright" node tests/fixtures/web/smoke.mjs data dist/qa/056 real
 ```
 
 Inter is vendored as a variable WOFF2 under the SIL OFL 1.1 (vendor/Inter-OFL.txt).
@@ -51,16 +51,16 @@ Unknown AIS course uses a circle instead of inventing a heading.
 Compare the captured 5C77 screens with all seven design frames:
 
 ```sh
-python tests/fixtures/web/compare_designs.py /home/jorobg/Coding/Maris/.hk/scratch/056-figma-map
+python tests/fixtures/web/compare_designs.py dist/qa/056
 ```
 
 The hostile QA runner checks six viewport sizes and every step, with separate
 radar and AIS interaction sweeps. Against the task-requested local server:
 
 ```sh
-MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck layout http://127.0.0.1:8760
-MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck interactions http://127.0.0.1:8760
-MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck ais-interactions http://127.0.0.1:8760
+MARIS_PLAYWRIGHT=node_modules/playwright node tests/fixtures/web/qa.mjs data dist/qa/060/recheck layout http://127.0.0.1:8760
+MARIS_PLAYWRIGHT=node_modules/playwright node tests/fixtures/web/qa.mjs data dist/qa/060/recheck interactions http://127.0.0.1:8760
+MARIS_PLAYWRIGHT=node_modules/playwright node tests/fixtures/web/qa.mjs data dist/qa/060/recheck ais-interactions http://127.0.0.1:8760
 ```
 
 Omit the origin argument to use the production-adapter pipe bridge instead.
