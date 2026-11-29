@@ -144,3 +144,71 @@ inspect `context.summary.json`, feature metadata and the source files for the
 actual run. Preserve `placeholder`, `approximate`, source IDs, hashes, retrieval
 times, licences and attribution when copying derived products. See
 [context input rules](../data_sources/README.md).
+
+## Overnight scene scan
+
+`maris.scan plan` queries only the public CDSE catalogue endpoint already used
+by `maris.scenes`, within `scenes.max_requests` (100 maximum). It reads cached
+OSM pipelines/land and the local AIS archive; it downloads no radar imagery.
+`scan.recent_since` and `scan.pipeline_since` select recent AOI passes and older
+passes within `scan.pipeline_distance_m` of the union of non-placeholder OSM
+pipeline lines. Recent passes sort first; older passes sort by pipeline length
+inside their footprint. Sea fraction uses the footprint clipped to the AOI in
+EPSG:6933. Pipeline distance/length use an AOI-centred WGS84 AEQD projection.
+`has_ais_reports` describes temporal reports anywhere in the archive within the
+configured ±30 minutes; `ais_ships` counts distinct MMSIs inside the footprint.
+Neither establishes continuous reception. Actual dark/no-coverage decisions
+remain with the existing matching configuration, including its own AIS window.
+
+From the task worktree, prepare a new plan without overwriting an older plan:
+
+```bash
+MARIS_DATA=/home/jorobg/Coding/Maris/data python -m maris.scan plan --out dist/scan/plan.ready.json
+```
+
+The command center starts the long job; the implementer does not download scenes:
+
+```bash
+MARIS_DATA=/home/jorobg/Coding/Maris/data scripts/hk job start scene-scan --mem 9G --env CDSE_S3_ACCESS_KEY,CDSE_S3_SECRET_KEY -- /home/jorobg/Coding/Maris/.venv/bin/python -m maris.scan run --plan /home/jorobg/Coding/Maris-wt/050-scene-scan/dist/scan/plan.ready.json
+```
+
+Add `--limit N` after the plan path to bound newly attempted scenes. Each scene
+uses the existing GRD → preprocess → CFAR → AIS lookup → match → AIS gaps →
+risk → cheap cached/size-based ship type → alerts → app preparation CLIs under
+the existing memory cap. Risk/detection/matching settings are unchanged.
+Unsupported single-polarisation products remain visible in the plan and are
+skipped by the dual-polarisation GRD pipeline. The runner preserves existing
+runs and raw inputs, and archives its catalogue as `scenes.scan-*.json` so AIS
+lookup retains the official footprint without replacing `scenes.json`.
+
+Before every new scene it requires at least `scan.reserve_bytes` (20 decimal GB)
+plus the catalogue product size. On success, retained GeoJSON and both radar
+overlays are checked before cleanup. On failure, the error summary is retained
+and raw/large named intermediates are removed before continuing. A cleanup
+failure stops the batch. Only scan-owned scene SAFE/zip paths and named
+`sigma0.tif`, `prep.tif`, `mask.tif`, `tiles/` intermediates above 200 decimal MB
+are eligible (tile-directory size is aggregate). Every GeoJSON and summary,
+quicklook, chip and app cache survives. Symlinks are refused. A1F4, 0FF7,
+`xv3_*`, labels, AIS, models, training data and unrelated runs are preserved.
+
+`dist/scan/scan.log.json` records each planned/completed deletion with its path
+and logical byte size. Per-scene `scan-cleanup.summary.json` records completed
+removals and SHA-256 hashes of prepared overlays when their raster inputs were
+removed. The app accepts those cached overlays only for a successful,
+scene-matched scan and completed cleanup; live rasters, settings and focus
+inputs retain the usual stale-cache checks. `dist/scan/results.md` reports saved
+counts and the highest-scoring candidate's reasons, with missing values shown
+as missing. Rerunning the same plan preserves previous rows and journals and
+attempts only new scenes. Results are candidates for review, not accuracy
+metrics or evidence of intentional AIS shutdown.
+
+The scan never probes SSH. Each scene's `run.summary.json.pending_a5000.command`
+is an exact deferred `scripts/a5000_scan.sh` launcher for both Hybrid and xView3.
+The command center may wrap that saved command in a separate `hk job start`
+with the same two S3 environment variables. Because cleanup removes model
+inputs, this explicit GPU job downloads/rebuilds them in isolated
+`data/detectors/{hybrid,xview3}` roots, one method at a time, invokes the existing
+`scripts/a5000.sh`, runs the same post-processing and cleans its own raw/large
+intermediates. It preserves CFAR evidence and refuses existing detector runs.
+It requires the existing A5000 access and cached weights; scan itself installs
+no models, starts no remote job and makes no paid call.

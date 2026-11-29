@@ -333,20 +333,63 @@ def ship_details(data_dir, scene, feature):
             "chip": chip.read_bytes() if chip else None, "alerts": alerts}
 
 
-def overlay_signature(source, max_pixels):
-    info = source.stat()
-    return {"source_size": info.st_size, "source_mtime_ns": info.st_mtime_ns, "max_pixels": max_pixels}
+def overlay_signature(source, max_pixels, retired=None):
+    if source.is_file():
+        info = source.stat()
+        return {"source_size": info.st_size, "source_mtime_ns": info.st_mtime_ns, "max_pixels": max_pixels}
+    if retired is not None and source.name in retired:
+        return dict(retired[source.name], max_pixels=max_pixels)
+    raise ValueError("Radar overlay cache is stale; prepare a fresh run before the pitch")
 
 
-def demo_overlay_signature(run, settings):
+def demo_overlay_signature(run, settings, retired=None):
     limit = settings["demo"]["radar_max_px"]
-    return {"prep": overlay_signature(run / "prep.tif", limit),
-            "mask": overlay_signature(run / "mask.tif", limit),
+    return {"prep": overlay_signature(run / "prep.tif", limit, retired),
+            "mask": overlay_signature(run / "mask.tif", limit, retired),
             "focus_inputs": {name: overlay_signature(run / name, limit) if (run / name).is_file() else None
                              for name in ("detect.geojson", "match.geojson", "ais_at_scene.parquet")},
             "padding_m": settings["demo"]["focus_padding_m"],
             "resolution_m": settings["demo"]["radar_resolution_m"],
             "vv_db_range": settings["preprocess"]["vv_db_range"]}
+
+
+def scan_retired_sources(run, scene, manifest, document):
+    """Accept removed raster signatures only from a verified successful scan cleanup."""
+    import hashlib
+
+    cleanup_path = safe_asset(run, "scan-cleanup.summary.json")
+    if cleanup_path is None:
+        raise ValueError("Radar overlay cache is stale; scan cleanup manifest is missing")
+    cleanup = read_json(cleanup_path)
+    check_provenance(cleanup, scene, cleanup_path)
+    if (cleanup.get("scene_id") != scene or cleanup.get("product_name") != scene
+            or not cleanup.get("acquisition_time")):
+        raise ValueError("Radar overlay cache is stale; cleanup scene identity is missing or inconsistent")
+    if cleanup.get("step") != "scan-cleanup" or cleanup.get("status") != "ok" or cleanup.get("run_status") != "ok":
+        raise ValueError("Radar overlay cache is stale; scan cleanup was not successful")
+    for name, step in (("scan.summary.json", "scan"), ("run.summary.json", "run")):
+        path = safe_asset(run, name)
+        saved = read_json(path) if path else {}
+        check_provenance(saved, scene, name)
+        if (saved.get("step") != step or saved.get("status") != "ok"
+                or saved.get("scene_id") != scene or saved.get("product_name") != scene
+                or not saved.get("acquisition_time")):
+            raise ValueError("Radar overlay cache is stale; successful scene-matched scan required")
+    retired = cleanup.get("retired_sources", {})
+    for name, signature in retired.items():
+        if name not in {"prep.tif", "mask.tif"} or not any(
+                item.get("path") == str(run / name) and item.get("bytes") == signature.get("source_size")
+                and item.get("kind") == "file" for item in cleanup.get("deleted", [])):
+            raise ValueError("Radar overlay cache is stale; unverified raster deletion")
+    for name in (manifest.name, document["image"]):
+        path = safe_asset(run, name)
+        if path is None:
+            raise ValueError("Radar overlay cache asset is missing")
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if digest != cleanup.get("assets_sha256", {}).get(name):
+            raise ValueError("Radar overlay cache is stale; asset differs from scan cleanup")
+    return retired
 
 
 def load_overlay(data_dir, scene, settings=None, *, demo=False):
@@ -358,7 +401,9 @@ def load_overlay(data_dir, scene, settings=None, *, demo=False):
     document = read_json(manifest)
     check_provenance(document, scene, manifest)
     source = run / "prep.tif"
-    if not source.is_file() or document["signature"] != (demo_overlay_signature(run, settings) if demo else overlay_signature(source, settings["preprocess"]["quicklook_max_px"])):
+    retired = (scan_retired_sources(run, scene, manifest, document)
+               if not source.is_file() or (demo and not (run / "mask.tif").is_file()) else None)
+    if document["signature"] != (demo_overlay_signature(run, settings, retired) if demo else overlay_signature(source, settings["preprocess"]["quicklook_max_px"], retired)):
         raise ValueError("Radar overlay cache is stale; prepare a fresh run before the pitch")
     image = safe_asset(run, document["image"])
     if image is None:

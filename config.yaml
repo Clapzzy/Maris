@@ -22,6 +22,14 @@ run:
   lookback_hours: 24
   every_seconds: 600
 
+scan:
+  recent_since: '2026-11-27T00:00:00Z'
+  pipeline_since: '2026-10-01T00:00:00Z'
+  pipeline_distance_m: 2000
+  ais_window_minutes: 30
+  reserve_bytes: 20000000000  # Decimal GB; leave this free before downloading.
+  intermediate_max_bytes: 200000000  # Decimal MB; retained results are exempt.
+
 preprocess:
   vv_db_range: [-25, 0]
   vh_db_range: [-32, -5]
