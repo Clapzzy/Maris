@@ -222,6 +222,8 @@ class TileClient:
                     raw = response.read(self.settings["max_tile_bytes"] + 1)
                     if length and len(raw) != int(length):
                         raise ValueError("truncated tile response (Content-Length mismatch)")
+                if raw.startswith(b"\x89PNG"):
+                    return None  # EOX serves a small PNG where the 2016 mosaic has no data.
                 validate_jpeg(raw, self.settings["max_tile_bytes"])
                 return raw
             except (HTTPError, URLError, OSError, http.client.HTTPException) as exc:
@@ -333,7 +335,7 @@ def fetch_tiles(out: Path, report: dict, settings) -> dict:
             _write_json(out / "source.json", source_metadata())
         start = time.monotonic()
         summary = {**report, "started_utc": datetime.now(timezone.utc).isoformat(),
-                   "complete": False, "downloaded_tiles": 0, "skipped_tiles": 0,
+                   "complete": False, "no_data_tiles": [], "downloaded_tiles": 0, "skipped_tiles": 0,
                    "downloaded_bytes": 0, "runtime_seconds": 0.0,
                    "thresholds": dict(settings)}
         _write_json(out / "fetch.summary.json", summary)
@@ -350,6 +352,9 @@ def fetch_tiles(out: Path, report: dict, settings) -> dict:
                     summary["skipped_tiles"] += 1
                     continue
                 raw = client.get(TILE_URL.format(z=z, x=x, y=y))
+                if raw is None:
+                    summary.setdefault("no_data_tiles", []).append(f"{z}/{x}/{y}")
+                    continue
                 if cache_bytes + len(raw) > settings["max_total_bytes"]:
                     raise ValueError("actual cache size would exceed limit")
                 _atomic_write(path, raw)
