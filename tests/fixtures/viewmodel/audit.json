@@ -1,0 +1,10 @@
+{
+  "point": [0, 1],
+  "line": {"type": "LineString", "coordinates": [[-1, 0], [1, 0]]},
+  "distance_m": 110574.38855779878,
+  "distance_source": "WGS84 meridional distance from latitude 0 to 1 degree; equator is the closest point on the line",
+  "footprint": {"type": "Polygon", "coordinates": [[[-1,-1],[1,-1],[1,1],[-1,1],[-1,-1]]]},
+  "window_seconds": 1800,
+  "seconds_to_nearest_report": [0, 1800, 1800.01, -1],
+  "eligible": [true, true, false, false]
+}

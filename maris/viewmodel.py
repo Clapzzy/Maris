@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+from datetime import datetime
 import argparse
 import json
 import math
@@ -404,7 +405,9 @@ def map_fields(ships, data, run, scene, footprint, matched, settings, inputs):
                                     "viewmodel nearest ship distance")
     for ship in ships:
         neighbours = [(geod.inv(ship["lon"], ship["lat"], other["lon"], other["lat"])[2],
-                       other["display_number"]) for other in ships if other["id"] != ship["id"]]
+                       other["display_number"]) for other in ships
+                      if other["id"] != ship["id"]
+                      and bool(other.get("example")) == bool(ship.get("example"))]
         ship["nearest_ship"] = None
         if neighbours:
             distance, display = min(neighbours)
@@ -424,13 +427,20 @@ def map_fields(ships, data, run, scene, footprint, matched, settings, inputs):
         if (tags.get(b"scene_id") != scene.encode()
                 or not acquisition_in_interval(tags.get(b"acquisition_time_utc", b"").decode(), scene)):
             raise ValueError(f"{path}: AIS provenance disagrees")
+        target = datetime.fromisoformat(tags[b"acquisition_time_utc"].decode())
+        window_seconds = 60 * finite_number(settings["ais_lookup"]["window_minutes"],
+                                            "AIS window minutes")
         polygon = shape(footprint)
         matched_mmsi = {str(f["properties"].get("mmsi", f["properties"].get("ais", {}).get("mmsi")))
                         for f in matched["features"] if f["properties"]["category"] == "matched"}
         for row in table.to_pylist():
             if (row["scene_id"] != scene
-                    or not acquisition_in_interval(row["acquisition_time_utc"].isoformat(), scene)):
+                    or row["acquisition_time_utc"] != target):
                 raise ValueError(f"{path}: AIS row provenance disagrees")
+            seconds = finite_number(row.get("seconds_to_nearest_report"),
+                                    "AIS nearest-report offset")
+            if seconds > window_seconds:
+                continue
             if polygon.covers(Point(row["lon"], row["lat"])):
                 course = row.get("cog")
                 positions.append(dict(lat=row["lat"], lon=row["lon"],
@@ -508,7 +518,8 @@ def viewmodel(scene, data_dir, config_path=ROOT / "config.yaml", examples_file=N
         counts=counts, context_lines=lines, sources=sources, ships=ships, **extra)
     summary = dict(metadata, step="ships", count=real_count, example_count=counts["examples"]["total"],
         total_cards=len(ships), counts=counts,
-        thresholds={"line_segment_degrees": settings["risk"]["line_segment_degrees"], **extra["viewmodel"]},
+        thresholds={"line_segment_degrees": settings["risk"]["line_segment_degrees"],
+                    "ais_window_minutes": settings["ais_lookup"]["window_minutes"], **extra["viewmodel"]},
         risk_points_rule="Stored risk terms, totals and levels retained; current risk scoring configuration is not applied",
         input_files=list(dict.fromkeys(inputs)), output_files=list(OUTPUTS),
         sea_area_km2=area, sea_area_rule="Sum WGS84 geodesic pixel areas where cached mask.tif=1; valid sea inside processed AOI",
