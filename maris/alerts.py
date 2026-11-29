@@ -74,7 +74,7 @@ def single_line(value, name):
 def draft_text(record, match_radius_m):
     instant = utc_time(record["acquisition_time"])
     sofia = instant.astimezone(ZoneInfo("Europe/Sofia"))
-    length = f" ~{record['length_m']:g} m" if record["length_m"] is not None else " (length unknown)"
+    length = f" ~{round(record['length_m'])} m" if record["length_m"] is not None else " (length unknown)"
     distance = record["nearest_infrastructure_distance_m"]
     if distance is None:
         proximity = ", infrastructure distance unavailable"
@@ -154,7 +154,8 @@ def build_records(document, scene, min_level="MEDIUM", match_radius_m=None):
         detector = (str(method).upper() if method else "detector not recorded")
         if position_source == "ais":
             detector = "no radar match at AIS position"
-        ais_source = props.get("ais_source") or ais.get("ais_source") or "not recorded"
+        ais_source = props.get("ais_source") or ais.get("ais_source") or (
+            "aisstream.io (Maris logger)" if props.get("mmsi") else "not recorded")
         single_line(ais_source, "AIS source")
         single_line(detector, "detector")
         records.append(dict(id=ident, level=level, points=points,
