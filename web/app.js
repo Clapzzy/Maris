@@ -211,7 +211,7 @@ function renderMap(){
       if(ship.risk_level==='high'||ship.id===state.ship)highlighted.push([ship.id===state.ship,marker]);
       element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();selectShip(ship.id);}});
     }
-    if((state.step===4||(state.step>=6&&ship.id===state.ship))&&ship.nearest_infrastructure?.line){
+    if(((state.step===4&&(ship.id===state.ship||(ship.nearest_infrastructure?.distance_m??Infinity)<=10000))||(state.step>=6&&ship.id===state.ship))&&ship.nearest_infrastructure?.line){
       const line=addDistance(ship.nearest_infrastructure.line.map(([lon,lat])=>[lat,lon]),distanceText(ship.nearest_infrastructure),index,state.step>=6||index<8);
       line.getElement().dataset.shipId=ship.id;
     }

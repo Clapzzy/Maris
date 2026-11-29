@@ -34,3 +34,6 @@ footer{background:var(--slate);color:#fff;padding:9px 32px;display:flex;flex-dir
 button,select{color:var(--ink)}
 
 footer p{white-space:normal;font-size:10px;line-height:12px}
+/* Laptop heights (≤800 px): tighten fixed bands so steps 6–7 fit without inner scrolling. */
+@media(max-height:800px){body{grid-template-rows:60px minmax(0,1fr) 68px}.masthead{height:60px}.walkthrough{height:72px;padding:8px 32px}#stats{height:62px;margin:8px 32px}.stat{padding:4px 14px}.stat strong{font-size:24px}}
+@media(max-height:800px){.headline{font-size:17px;padding:8px 12px;margin:6px 0 8px}#detail h2{font-size:17px}.facts{padding:4px 12px;margin-bottom:8px;font-size:14px}.facts p{margin:2px 0}.reasons{padding:4px 12px;font-size:14px}#detail h3{margin:6px 0 4px}}
