@@ -156,35 +156,50 @@ function addDistance(points,text,index,showLabel=true){
     const fraction=.25+(index%4)*.15;
     const start=map.project(points[0]),end=map.project(points[1]);
     const at=map.unproject(start.multiplyBy(1-fraction).add(end.multiplyBy(fraction)));
-    const tooltip=L.tooltip({permanent:true,direction:'center',className:'distance-label',offset:[0,-10]})
+    const tooltip=L.tooltip({permanent:true,direction:'center',className:'distance-label',offset:[0,0]})
       .setLatLng(at).setContent(node('span',text)).addTo(distanceLayer);
     tooltip._displayIndex=index;
     tooltip._distancePoints=points;
   }
   return line;
 }
+function placePortLabels(target){
+  const bounds=target.getContainer().getBoundingClientRect();
+  for(const label of target.getContainer().querySelectorAll('.port-label')){
+    const rect=label.getBoundingClientRect();
+    label.style.opacity=rect.left>=bounds.left+2&&rect.right<=bounds.right-2&&rect.top>=bounds.top+2&&rect.bottom<=bounds.bottom-2?'1':'0';
+  }
+}
 function placeDistanceLabels(){
-  const placed=(state.document?.ports||[]).map(port=>map.latLngToContainerPoint([port.lat,port.lon]).add([30,0]));
+  placePortLabels(map);
+  const bounds=map.getContainer().getBoundingClientRect();
+  const localRect=element=>{const r=element.getBoundingClientRect();return {left:r.left-bounds.left,right:r.right-bounds.left,top:r.top-bounds.top,bottom:r.bottom-bounds.top};};
+  const placed=[...map.getContainer().parentElement.querySelectorAll('.port-label,.leaflet-control,.legend,#hazard-label')]
+    .filter(element=>element.checkVisibility()&&getComputedStyle(element).opacity!=='0').map(localRect);
   const size=map.getSize();
   distanceLayer.eachLayer(layer=>{
     if(!layer._distancePoints)return;
+    const element=layer.getElement();if(!element)return;
+    const {width,height}=element.getBoundingClientRect();
     const [start,end]=layer._distancePoints.map(point=>map.latLngToContainerPoint(point));
-    let chosen;
+    let chosen,rectangle;
     for(const fraction of [.5,.3,.7,.15,.85]){
       for(const offset of [-14,20,-46,52]){
         const point=start.multiplyBy(1-fraction).add(end.multiplyBy(fraction)).add([0,offset]);
-        if(point.x>=70&&point.x<=size.x-70&&point.y>=20&&point.y<=size.y-20&&
-           placed.every(other=>Math.abs(other.x-point.x)>125||Math.abs(other.y-point.y)>34)){
-          chosen=point;break;
+        const rect={left:point.x-width/2,right:point.x+width/2,top:point.y-height/2,bottom:point.y+height/2};
+        if(rect.left>=8&&rect.right<=size.x-8&&rect.top>=8&&rect.bottom<=size.y-8&&
+           placed.every(other=>rect.right+6<other.left||rect.left-6>other.right||rect.bottom+6<other.top||rect.top-6>other.bottom)){
+          chosen=point;rectangle=rect;break;
         }
       }
       if(chosen)break;
     }
-    if(chosen){layer.setLatLng(map.containerPointToLatLng(chosen));layer.setOpacity(1);placed.push(chosen);}
+    if(chosen){layer.setLatLng(map.containerPointToLatLng(chosen));layer.setOpacity(1);placed.push(rectangle);}
     else layer.setOpacity(0);
   });
 }
-map.on('moveend',placeDistanceLabels);
+map.on('moveend resize',placeDistanceLabels);
+aisMap.on('moveend resize',()=>placePortLabels(aisMap));
 function renderHazard(ship){
   hazardLayer.clearLayers();$('hazard-label').hidden=true;
   const near=ship.nearest_infrastructure, metres=state.document.viewmodel?.infrastructure_near_m;
@@ -231,9 +246,14 @@ function renderMap(){
       const arrow=node('span',undefined,number(position.course)?'ais-arrow':'ais-unknown');
       if(number(position.course))arrow.style.transform=`rotate(${position.course}deg)`;
       const marker=L.marker([position.lat,position.lon],{icon:L.divIcon({html:arrow,className:'ais-icon',iconSize:[18,24],iconAnchor:[9,12]})}).addTo(aisLayer);
+      if(present(position.mmsi))marker.getElement().dataset.mmsi=String(position.mmsi);
       marker.bindTooltip(node('span',`${valueText(position.name)} · MMSI ${valueText(position.mmsi)}${number(position.course)?'':' · course not available'}`));
       const ship=state.ships.find(s=>s.ais_status==='matched'&&String(s.ais?.mmsi)===String(position.mmsi));
-      if(ship)marker.on('click',()=>selectShip(ship.id));
+      if(ship){
+        marker.on('click',()=>selectShip(ship.id));
+        const element=marker.getElement();element.setAttribute('aria-label',`Select vessel ${ship.display_number} from AIS`);
+        element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();selectShip(ship.id);}});
+      }
     }
     $('ais-note').textContent=positions.length?'Triangles follow reported course; circles indicate unavailable course.':'No received AIS positions in this scene footprint.';
   }
@@ -255,6 +275,7 @@ function fitMap(){
   }
   if(state.step===3)aisMap.setView(map.getCenter(),map.getZoom(),{animate:false});
   placeDistanceLabels();
+  if(state.step===3)placePortLabels(aisMap);
 }
 function reasonBox(ship){
   const box=node('div',undefined,'reasons');
@@ -285,6 +306,7 @@ function renderDetail(){
   const detail=$('detail');detail.replaceChildren();$('risk-panel').replaceChildren();$('chip-slot').replaceChildren();
   if(state.step<6)return;
   const ship=selected();if(!ship){detail.append(node('p',unavailable));return;}
+  detail.dataset.risk=ship.risk_level;$('risk-panel').dataset.risk=ship.risk_level;
   detail.append(node('p',state.step===7?`${ship.risk_level} INFRASTRUCTURE RISK · ${pointsText(ship.total_points)}`:`${ship.risk_level} · ${pointsText(ship.total_points)}`,'risk-strip'),node('p',headline(ship),'headline'),node('h2',`Detected Vessel - ${ship.display_number} · ${ship.risk_level} risk`),node('p',`${fixed(ship.lat,5)}° N, ${fixed(ship.lon,5)}° E`,'coordinates'));
   if(state.step===6){
     const facts=node('div',undefined,'facts');
@@ -320,13 +342,17 @@ function renderStep(fit=true){
 }
 function selectShip(id,navigate=true){
   const ship=state.ships.find(s=>s.id===id||String(s.display_number)===id);if(!ship)return;
+  const focusClass=document.activeElement?.matches('.vessel-card')?'.vessel-card':document.activeElement?.matches('.ship-dot')?'.ship-dot':null;
+  const aisFocus=document.activeElement?.matches('.ais-icon')?document.activeElement.dataset.mmsi:null;
   state.ship=ship.id;renderCards();renderMap();renderDetail();
   if(state.step>=6)fitMap();else map.panTo([ship.lat,ship.lon],{animate:false});
   const card=$('cards').querySelector(`[data-ship-id="${CSS.escape(ship.id)}"]`);
   if(card){const bounds=card.getBoundingClientRect(),list=$('cards').getBoundingClientRect();if(bounds.top<list.top)$('cards').scrollTop+=bounds.top-list.top;else if(bounds.bottom>list.bottom)$('cards').scrollTop+=bounds.bottom-list.bottom;}
+  if(focusClass)document.querySelector(`${focusClass}[data-ship-id="${CSS.escape(ship.id)}"]`)?.focus({preventScroll:true});
+  else if(present(aisFocus))document.querySelector(`.ais-icon[data-mmsi="${CSS.escape(aisFocus)}"]`)?.focus({preventScroll:true});
   if(navigate)writeLocation();
 }
-async function loadScene(scene,step,requestedShip,navigate=true){
+async function loadScene(scene,step,requestedShip,historyMode='replace'){
   const generation=++state.generation;$('message').hidden=false;$('message').textContent='Loading cached scene…';
   const [doc,land]=await Promise.all([read(`/data/runs/${encodeURIComponent(scene)}/ships.json`),read(`/api/land?scene=${encodeURIComponent(scene)}`)]);
   if(generation!==state.generation)return;if(doc.scene_id!==scene)throw new Error('The cached scene identity does not match the selected scene.');
@@ -338,7 +364,7 @@ async function loadScene(scene,step,requestedShip,navigate=true){
   $('scene-time').textContent=`${valueText(doc.scene?.satellite)} · ${utc.date} · ${sofia.time} Sofia / ${utc.time} UTC`;
   $('provenance').textContent=`Product: ${valueText(doc.product_name||doc.scene_id)} · Acquisition: ${valueText(doc.acquisition_time)}`;
   $('message').hidden=state.ships.length>0;$('message').textContent='No vessel cards are available for this scene.';
-  renderStep();if(navigate)writeLocation(true);
+  renderStep();if(historyMode)writeLocation(historyMode==='replace');
 }
 function changeStep(step){if(!state.document)return;state.step=Math.max(1,Math.min(7,step));renderStep();writeLocation();}
 function showError(error){$('message').hidden=false;$('message').textContent=error.message;}
@@ -357,11 +383,14 @@ async function initialise(){
   // Scene labels come from each prepared document; no port or date is invented.
   await Promise.all(scenes.map(async scene=>{const doc=await read(`/data/runs/${encodeURIComponent(scene.scene_id)}/ships.json`);scene.label=sceneLabel(doc);}));
   for(const scene of scenes){const option=node('option',scene.label);option.value=scene.scene_id;option.title=scene.scene_id;$('scene-picker').append(option);}
-  $('scene-picker').addEventListener('change',()=>loadScene($('scene-picker').value,1,null).catch(showError));
+  $('scene-picker').addEventListener('change',()=>loadScene($('scene-picker').value,1,null,'push').catch(showError));
   if(!scenes.length)throw new Error('No cached scenes with ships.json are available.');
   const initial=parseLocation();if(initial.scene&&!scenes.some(s=>s.scene_id===initial.scene))throw new Error('The requested scene is not available. Choose a cached scene above.');
   await loadScene(initial.scene||scenes[0].scene_id,initial.step,initial.ship);
-  addEventListener('popstate',()=>{const query=parseLocation();if(!scenes.some(s=>s.scene_id===query.scene)){showError(new Error('The requested scene is not available.'));return;}
-    if(query.scene!==state.scene)loadScene(query.scene,query.step,query.ship,false).catch(showError);else{state.step=query.step;state.ship=state.ships.find(s=>s.id===query.ship||String(s.display_number)===query.ship)?.id||state.ships[0]?.id;renderStep();}});
+  // Back/Forward cancels pending scene reads, including a return to the already loaded scene.
+  addEventListener('popstate',()=>{++state.generation;const query=parseLocation();if(!scenes.some(s=>s.scene_id===query.scene)){showError(new Error('The requested scene is not available.'));return;}
+    if(query.scene!==state.scene)loadScene(query.scene,query.step,query.ship,false).catch(showError);else{
+      state.step=query.step;state.ship=state.ships.find(s=>s.id===query.ship||String(s.display_number)===query.ship)?.id||state.ships[0]?.id;
+      $('scene-picker').value=state.scene;$('message').hidden=state.ships.length>0;$('message').textContent='No vessel cards are available for this scene.';renderStep();}});
 }
 initialise().catch(showError);

@@ -1,0 +1,9 @@
+{
+  "description": "Independent CSS-pixel cases: a short label near the top edge and a label too wide for its anchor near the left edge. Visible rectangles must fit the map and never intersect.",
+  "labels": [
+    {"text": "0.6 km", "points": [[90, 3], [230, 3]], "visible": true},
+    {"text": "123456.7 km", "points": [[60, 120], [70, 120]], "visible": false},
+    {"text": "3.0 km", "points": [[90, 3], [230, 3]]}
+  ],
+  "viewports": [[1600, 900], [1280, 720], [1536, 864]]
+}

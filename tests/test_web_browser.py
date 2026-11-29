@@ -47,3 +47,14 @@ def test_missing_fields_empty_scene_and_deep_links(web_data, tmp_path):
     run_browser(web_data, tmp_path, "edge")
 
 
+def test_six_viewport_layout_matrix(web_data, tmp_path):
+    """Handwritten fixture cards/counts must fit every requested screen and step."""
+    result = subprocess.run(
+        ["node", "tests/fixtures/web/qa.mjs", str(web_data), str(tmp_path)],
+        cwd=ROOT, env=dict(os.environ, MARIS_PYTHON=sys.executable),
+        capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    audit = json.loads((tmp_path / "layout.json").read_text())
+    assert len(audit["results"]) == 6 * 7
+    assert audit["errors"] == []
+    assert all(row["failures"] == [] for row in audit["results"])

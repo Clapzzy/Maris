@@ -53,3 +53,22 @@ Compare the captured 5C77 screens with all seven design frames:
 ```sh
 python tests/fixtures/web/compare_designs.py /home/jorobg/Coding/Maris/.hk/scratch/056-figma-map
 ```
+
+The hostile QA runner checks six viewport sizes and every step, with separate
+radar and AIS interaction sweeps. Against the task-requested local server:
+
+```sh
+MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck layout http://127.0.0.1:8760
+MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck interactions http://127.0.0.1:8760
+MARIS_PLAYWRIGHT=/home/jorobg/Coding/Maris/node_modules/playwright node tests/fixtures/web/qa.mjs /home/jorobg/Coding/Maris/data dist/qa/060/recheck ais-interactions http://127.0.0.1:8760
+```
+
+Omit the origin argument to use the production-adapter pipe bridge instead.
+Audits record counts and SHA-256 hashes and fail if an input changes during a
+run. The report and screenshots live under `dist/qa/060/` (already git-ignored).
+
+Cards, radar markers and matched AIS markers retain keyboard focus after
+selection. Matched AIS markers support Enter/Space. Scene changes create
+history entries, and stale responses are ignored after Back/Forward. Labels
+are culled when they cannot fit; review strips, headline borders and progress
+use the selected vessel's low, medium or high palette.
