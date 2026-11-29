@@ -105,7 +105,6 @@ On the demo pass (29 Nov 2026, 04:13 UTC) all 26 displayed detections are on wat
 
 - **AIS coverage is coastal.** Our feed comes from shore receivers, so AIS stops about 40 km offshore; ships out there are labelled "no AIS coverage", never "dark".
 - **Cable routes are schematic** (TeleGeography Submarine Cable Map), so distances are approximate and marked as such.
-- **Radar length is approximate.** Radar blur makes hulls look longer than their AIS-declared length.
 - **Near-shore detection is weak:** ports, piers and rocks cause false alarms.
 - **Sentinel-1 revisits** a given area about once or twice a day, so this is a daily review tool, not a live tracker.
 - The two example ships in `data/examples/` are illustrative and have no radar chip.
@@ -113,6 +112,10 @@ On the demo pass (29 Nov 2026, 04:13 UTC) all 26 displayed detections are on wat
 ## Data and attribution
 
 Contains modified Copernicus Sentinel-1 and Sentinel-2 data (ESA). AIS via [aisstream.io](https://aisstream.io). Pipelines, ports and land © OpenStreetMap contributors (ODbL). Cable routes © [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com) (CC BY-NC-SA 3.0, non-commercial use only). Basemap: [EOX Sentinel-2 cloudless 2016](https://s2maps.eu) (CC BY 4.0). EEZ boundaries: [Marine Regions](https://www.marineregions.org). xView3 model: [selimsef/xview3_solution](https://github.com/selimsef/xview3_solution) (see `third_party/xview3_selim/`). Full details in [docs/data-sources.md](docs/data-sources.md).
+
+## Licence
+
+Code: [MIT](LICENSE). Bundled data keeps its own licence (see Data and attribution above): notably the TeleGeography cable routes are non-commercial only, and the xView3 code in `third_party/xview3_selim/` keeps its upstream licence.
 
 ## Team
 
