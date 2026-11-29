@@ -15,8 +15,13 @@
   <header class="masthead">
     <a class="brand" href="/">Maris <span>Black Sea Watch</span></a>
     <p id="scene-time"></p>
-    <label>Scene <select id="scene-picker" aria-label="Scene"></select></label>
+    <div class="masthead-actions">
+      <button id="enable-alerts" type="button">Enable Alerts</button>
+      <a class="nav-link" href="/admin.html">Admin</a>
+      <label>Scene <select id="scene-picker" aria-label="Scene"></select></label>
+    </div>
   </header>
+  <section id="alert-tray" aria-label="Live maritime alerts" aria-live="polite" hidden></section>
   <main>
     <section class="walkthrough" aria-label="Walkthrough">
       <div><p class="eyebrow" id="step-number">1 / 5</p><h1 id="step-title">The radar scene</h1><p id="step-description"></p></div>

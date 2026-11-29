@@ -295,7 +295,132 @@ function showError(error) {
   $('message').hidden = false; $('message').textContent = error.message;
 }
 
+let swRegistration = null;
+
+function updateAlertButton() {
+  const btn = $('enable-alerts');
+  if (!btn) return;
+  if (!('Notification' in window)) {
+    btn.textContent = 'Alerts Unsupported';
+    btn.disabled = true;
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    btn.textContent = 'Alerts Active';
+  } else if (Notification.permission === 'denied') {
+    btn.textContent = 'Alerts Blocked';
+  } else {
+    btn.textContent = 'Enable Alerts';
+  }
+}
+
+function showBrowserPush(alert) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (swRegistration && swRegistration.active) {
+    swRegistration.active.postMessage({type: 'SHOW_NOTIFICATION', notification: alert});
+    return;
+  }
+  if (swRegistration && typeof swRegistration.showNotification === 'function') {
+    swRegistration.showNotification(alert.title || 'Maris Maritime Alert', {
+      body: alert.body || '',
+      tag: alert.tag || alert.alert_id || 'maris-alert',
+      requireInteraction: Boolean(alert.requireInteraction),
+      silent: Boolean(alert.silent),
+      data: {action_url: alert.action_url || '/'},
+    }).catch(() => {});
+    return;
+  }
+  try {
+    const n = new Notification(alert.title || 'Maris Maritime Alert', {
+      body: alert.body || '',
+      tag: alert.tag || alert.alert_id || 'maris-alert',
+      silent: Boolean(alert.silent),
+    });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch {
+    // Ignore when Notification constructor is restricted (e.g. headless/SW-only).
+  }
+}
+
+function renderInAppAlert(alert) {
+  const tray = $('alert-tray');
+  if (!tray) return;
+  tray.hidden = false;
+  const risk = alert.tier_num === 3 ? 'high' : (alert.tier_num === 2 ? 'medium' : 'low');
+  const toast = node('article', undefined, 'alert-toast');
+  toast.dataset.risk = risk;
+
+  const head = node('div', undefined, 'alert-toast-head');
+  const titleWrap = node('div', undefined, 'alert-toast-title');
+  const badge = node('span', alert.tier || 'ALERT', 'risk-badge');
+  const title = node('strong', alert.title || 'Maris Maritime Alert');
+  titleWrap.append(badge, title);
+
+  const actions = node('div', undefined, 'alert-toast-actions');
+  const detailsBtn = node('button', 'Details', 'alert-details-btn');
+  detailsBtn.type = 'button';
+  const closeBtn = node('button', 'Dismiss', 'alert-dismiss-btn');
+  closeBtn.type = 'button';
+  actions.append(detailsBtn, closeBtn);
+  head.append(titleWrap, actions);
+
+  const body = node('p', alert.body || '', 'alert-toast-body');
+  const meta = node('p', `${valueText(alert.alert_id)} · ${valueText(alert.timestamp_utc)} · ${valueText(alert.jurisdiction)}`, 'muted alert-toast-meta');
+  const details = node('pre', alert.formatted_text || JSON.stringify(alert.webhook_payload || alert, null, 2), 'code-preview alert-toast-details');
+  details.hidden = true;
+
+  detailsBtn.addEventListener('click', () => {
+    details.hidden = !details.hidden;
+    detailsBtn.textContent = details.hidden ? 'Details' : 'Hide';
+  });
+  closeBtn.addEventListener('click', () => {
+    toast.remove();
+    if (!tray.children.length) tray.hidden = true;
+  });
+
+  toast.append(head, body, meta, details);
+  tray.prepend(toast);
+}
+
+function initNotifications() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').then(reg => {
+      swRegistration = reg;
+    }).catch(() => {});
+  }
+  updateAlertButton();
+  const btn = $('enable-alerts');
+  if (btn) {
+    btn.addEventListener('click', async () => {
+      if (!('Notification' in window) || Notification.permission !== 'default') {
+        updateAlertButton();
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await Notification.requestPermission();
+      } finally {
+        btn.disabled = false;
+        updateAlertButton();
+      }
+    });
+  }
+  if ('EventSource' in window) {
+    const stream = new EventSource('/api/notifications/stream');
+    stream.addEventListener('alert', event => {
+      try {
+        const alert = JSON.parse(event.data);
+        renderInAppAlert(alert);
+        showBrowserPush(alert);
+      } catch {
+        // Ignore malformed event data.
+      }
+    });
+  }
+}
+
 async function initialise() {
+  initNotifications();
   steps.forEach(([title], index) => {
     const dot = node('button', undefined, 'step-dot'); dot.type = 'button';
     dot.setAttribute('aria-label', `Step ${index + 1}: ${title}`);

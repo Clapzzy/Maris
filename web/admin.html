@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Maris · Alert Admin Panel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/alerts-data.js"></script>
+  <script defer src="/admin.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/">Maris <span>Alert Admin Panel</span></a>
+    <p id="admin-status" class="muted">Ready to dispatch demo alerts</p>
+    <div class="masthead-actions">
+      <button id="admin-enable-alerts" type="button">Enable Browser Alerts</button>
+      <a class="nav-link" href="/">← Client Map</a>
+    </div>
+  </header>
+
+  <main class="admin-main">
+    <section class="admin-section">
+      <div class="admin-header-row">
+        <div>
+          <p class="eyebrow">DEMO PUSH DISPATCHER</p>
+          <h1>Maritime Anomaly Web Push Console</h1>
+          <p class="muted">Configure risk signals, SRR jurisdiction routing, and notification templates from the Black Sea Alert System, then launch a live Web Push notification to all connected client tabs.</p>
+        </div>
+        <div class="score-pill" id="live-score-pill">
+          <span class="muted">Risk Score</span>
+          <strong id="live-score">0 / 16</strong>
+          <span id="live-tier" class="risk-badge">TIER 1: WATCHLIST</span>
+        </div>
+      </div>
+
+      <div class="preset-bar" role="group" aria-label="Demo presets">
+        <span class="muted">Quick Presets:</span>
+        <div id="preset-buttons" class="preset-buttons"></div>
+      </div>
+    </section>
+
+    <div class="admin-grid">
+      <form id="alert-form" class="admin-card">
+        <h2>1. Template &amp; Jurisdiction Routing</h2>
+        <div class="field-grid">
+          <label class="field span-2">
+            <span>Alert Template</span>
+            <select id="template-select"></select>
+          </label>
+          <label class="field">
+            <span>Jurisdiction / SRR</span>
+            <select id="jurisdiction-select"></select>
+          </label>
+          <label class="field">
+            <span>Detection Source</span>
+            <select id="vessel-source">
+              <option value="AIS_AND_COASTAL_RADAR">AIS + Coastal Radar</option>
+              <option value="SAR_SATELLITE_AND_AIS">SAR Satellite + AIS</option>
+              <option value="SAR_SATELLITE">SAR Satellite Only (Dark)</option>
+              <option value="COASTAL_RADAR_ONLY">Coastal Radar Only</option>
+            </select>
+          </label>
+        </div>
+
+        <p id="compliance-note" class="compliance-note" hidden></p>
+
+        <div class="sub-block">
+          <h3>Target Recipients (from SRR Directory)</h3>
+          <div id="recipient-list" class="checkbox-grid"></div>
+        </div>
+
+        <div class="sub-block">
+          <h3>Multinational Coordination Bodies</h3>
+          <div id="multinational-list" class="checkbox-grid"></div>
+        </div>
+
+        <h2>2. Detection Signals &amp; Risk Matrix</h2>
+        <p class="muted">Subsea proximity tiers (&lt;2 km vs 2–10 km) are mutually exclusive. Score 5+ with subsea proximity auto-escalates to Tier 3.</p>
+        <div id="signals-list" class="signals-grid"></div>
+
+        <h2>3. Vessel &amp; Infrastructure Context</h2>
+        <div class="field-grid">
+          <label class="field"><span>Vessel Name</span><input id="vessel-name" type="text" required></label>
+          <label class="field"><span>MMSI</span><input id="vessel-mmsi" type="text"></label>
+          <label class="field"><span>IMO</span><input id="vessel-imo" type="text"></label>
+          <label class="field"><span>Flag State</span><input id="vessel-flag" type="text"></label>
+          <label class="field"><span>Vessel Type</span><input id="vessel-type" type="text"></label>
+          <label class="field"><span>Length (m)</span><input id="vessel-length" type="number" min="1" step="1"></label>
+          <label class="field"><span>Latitude</span><input id="vessel-lat" type="number" step="0.0001"></label>
+          <label class="field"><span>Longitude</span><input id="vessel-lon" type="number" step="0.0001"></label>
+          <label class="field"><span>SOG (kn)</span><input id="vessel-sog" type="number" min="0" step="0.1"></label>
+          <label class="field"><span>COG (°)</span><input id="vessel-cog" type="number" min="0" max="360" step="1"></label>
+          <label class="field span-2"><span>Nearest Cable / Pipeline</span><input id="vessel-infra" type="text"></label>
+          <label class="field"><span>Distance to Asset (km)</span><input id="vessel-dist-km" type="number" min="0" step="0.1"></label>
+          <label class="field"><span>Infrastructure Operator</span><input id="vessel-operator" type="text"></label>
+          <label class="field"><span>Broadcast Radius (NM)</span><input id="advisory-radius" type="number" min="1" step="1"></label>
+          <label class="field"><span>Recommended CPA (NM)</span><input id="advisory-cpa" type="number" min="0.5" step="0.5"></label>
+        </div>
+
+        <h2>4. Push Notification Delivery Settings</h2>
+        <div class="field-grid">
+          <label class="field span-2">
+            <span>Notification Title (leave blank or edit auto-generated)</span>
+            <input id="notif-title" type="text">
+          </label>
+          <label class="field span-2">
+            <span>Notification Body</span>
+            <textarea id="notif-body" rows="3"></textarea>
+          </label>
+          <label class="field">
+            <span>Notification Tag</span>
+            <input id="notif-tag" type="text" placeholder="maris-alert">
+          </label>
+          <div class="field checkbox-stack">
+            <label><input id="notif-require-interaction" type="checkbox" checked> Keep visible until dismissed (requireInteraction)</label>
+            <label><input id="notif-silent" type="checkbox"> Silent notification (no sound)</label>
+          </div>
+        </div>
+
+        <div class="launch-bar">
+          <button id="launch-btn" type="submit" class="primary-btn">Launch Push Notification</button>
+          <button id="reset-text-btn" type="button">Regenerate Text from Settings</button>
+        </div>
+        <p id="launch-feedback" role="status" class="muted"></p>
+      </form>
+
+      <div class="admin-sidebar">
+        <section class="admin-card">
+          <h2>Live Push Preview</h2>
+          <div class="push-preview" id="push-preview" data-risk="high">
+            <div class="push-preview-head">
+              <strong>Maris · Black Sea Watch</strong>
+              <span id="preview-tier-badge" class="risk-badge">TIER 3</span>
+            </div>
+            <p id="preview-title" class="push-preview-title"></p>
+            <p id="preview-body" class="push-preview-body"></p>
+            <p id="preview-meta" class="muted"></p>
+          </div>
+        </section>
+
+        <section class="admin-card">
+          <h2>Formatted Alert (Templates A–E)</h2>
+          <pre id="formatted-alert-preview" class="code-preview"></pre>
+        </section>
+
+        <section class="admin-card">
+          <h2>Template F JSON Webhook Payload</h2>
+          <pre id="json-payload-preview" class="code-preview"></pre>
+        </section>
+
+        <section class="admin-card">
+          <div class="admin-header-row">
+            <h2>Sent Notifications Log</h2>
+            <button id="clear-history-btn" type="button">Clear</button>
+          </div>
+          <div id="history-list" class="history-list">
+            <p class="muted">No notifications dispatched in this session yet.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -94,3 +94,60 @@ def test_optional_precomputed_land_provenance(web_data):
     (run / "demo.summary.json").write_text(json.dumps(summary))
     assert app.land("fixture-scene") is None
     assert app.land("../fixture-scene") is None
+
+
+def test_demo_notifications_endpoints_and_admin_assets(web_data):
+    app = WebApp(web_data)
+    assert app.get("/admin.html")[0:2] == (200, "text/html")
+    assert app.get("/admin")[0:2] == (200, "text/html")
+    assert app.get("/sw.js")[0] == 200
+    assert app.get("/alerts-data.js")[0] == 200
+    assert app.get("/api/notifications/stream")[0:2] == (200, "text/event-stream")
+
+    status, ctype, body = app.get("/api/notifications/history")
+    assert (status, ctype) == (200, "application/json")
+    assert json.loads(body) == {"notifications": [], "subscribers": 0}
+
+    assert app.post("/api/notifications/push", b"{bad json")[0] == 400
+    q = app.hub.subscribe()
+    try:
+        payload = {"title": "CRITICAL Varna", "body": "1.1 km from KAFOS", "tier_num": 3}
+        status, ctype, body = app.post("/api/notifications/push", json.dumps(payload).encode())
+        assert (status, ctype) == (200, "application/json")
+        res = json.loads(body)
+        assert res["delivered_to"] == 1
+        assert res["notification"]["title"] == "CRITICAL Varna"
+        assert res["notification"]["alert_id"].startswith("BS-")
+        assert q.get_nowait()["title"] == "CRITICAL Varna"
+    finally:
+        app.hub.unsubscribe(q)
+
+    hist = json.loads(app.get("/api/notifications/history")[2])
+    assert len(hist["notifications"]) == 1
+    assert app.post("/api/notifications/clear", b"")[0] == 200
+    assert json.loads(app.get("/api/notifications/history")[2])["notifications"] == []
+
+
+def test_http_post_handler_without_binding_socket(web_data):
+    class Socket:
+        def __init__(self, raw_request):
+            self.raw_request = raw_request
+            self.output = BytesIO()
+
+        def makefile(self, mode, *args):
+            return BytesIO(self.raw_request) if mode == "rb" else self.output
+
+        def sendall(self, value):
+            self.output.write(value)
+
+    payload = json.dumps({"title": "Socket Push", "body": "Test body"}).encode()
+    raw = (
+        f"POST /api/notifications/push HTTP/1.0\r\n"
+        f"Content-Length: {len(payload)}\r\n"
+        f"Content-Type: application/json\r\n\r\n"
+    ).encode() + payload
+    sock = Socket(raw)
+    handler_for(WebApp(web_data))(sock, ("127.0.0.1", 0), None)
+    headers, body = sock.output.getvalue().split(b"\r\n\r\n", 1)
+    assert b"200 OK" in headers
+    assert json.loads(body)["notification"]["title"] == "Socket Push"

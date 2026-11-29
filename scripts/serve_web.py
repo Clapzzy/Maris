@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 import os
 from pathlib import Path
+import queue
+import threading
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import yaml
@@ -28,10 +31,70 @@ def inside(root, relative):
     return candidate if candidate.is_relative_to(root.resolve()) and candidate.is_file() else None
 
 
+class NotificationHub:
+    """In-memory pub/sub queue for demo web push notifications."""
+
+    def __init__(self, maxlen=100):
+        self._lock = threading.Lock()
+        self._subscribers = set()
+        self._history = []
+        self._seq = 0
+        self._maxlen = maxlen
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=32)
+        with self._lock:
+            self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self._lock:
+            self._subscribers.discard(q)
+
+    def subscriber_count(self):
+        with self._lock:
+            return len(self._subscribers)
+
+    def history(self):
+        with self._lock:
+            return list(reversed(self._history))
+
+    def clear(self):
+        with self._lock:
+            self._history.clear()
+
+    def push(self, payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Notification payload must be a JSON object")
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            self._seq += 1
+            seq = self._seq
+            record = dict(payload)
+            record["id"] = seq
+            record.setdefault("timestamp_utc", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            record.setdefault("alert_id", f"BS-{now.strftime('%Y%m%d')}-{seq:04d}")
+            record.setdefault("title", "Maris Maritime Alert")
+            record.setdefault("body", "")
+            self._history.append(record)
+            if len(self._history) > self._maxlen:
+                self._history = self._history[-self._maxlen:]
+            subscribers = list(self._subscribers)
+        delivered = 0
+        for q in subscribers:
+            try:
+                q.put_nowait(record)
+                delivered += 1
+            except queue.Full:
+                pass
+        return {"notification": record, "delivered_to": delivered, "subscribers": len(subscribers)}
+
+
 class WebApp:
     def __init__(self, data, web=ROOT / "web", config=ROOT / "config.yaml"):
         self.data, self.web = Path(data).resolve(), Path(web).resolve()
         self.config = Path(config)
+        self.hub = NotificationHub()
 
     def labels(self):
         settings = yaml.safe_load(self.config.read_text())
@@ -81,12 +144,33 @@ class WebApp:
                     "acquisition_year": source.get("acquisition_year")}
         return None
 
+    def notifications_history(self):
+        return {"notifications": self.hub.history(), "subscribers": self.hub.subscriber_count()}
+
+    def post(self, target, raw_body):
+        """Handle JSON POST endpoints for demo push notifications."""
+        path = unquote(urlsplit(target).path)
+        if path == "/api/notifications/push":
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                result = self.hub.push(payload)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                return 400, "application/json", json.dumps({"error": str(exc)}).encode()
+            return 200, "application/json", json.dumps(result, ensure_ascii=False).encode()
+        if path == "/api/notifications/clear":
+            self.hub.clear()
+            return 200, "application/json", json.dumps({"cleared": True}).encode()
+        return 404, "text/plain", b"Not found"
+
     def get(self, target):
         """Return an HTTP response; also usable in tests without opening a socket."""
         url = urlsplit(target)
         path = unquote(url.path)
+        if path == "/api/notifications/stream":
+            return 200, "text/event-stream", b"retry: 60000\n\n"
         endpoints = {"/api/scenes": self.scenes, "/api/basemap": self.basemap, "/api/labels": self.labels,
-                     "/api/land": lambda: self.land(parse_qs(url.query).get("scene", [""])[0])}
+                     "/api/land": lambda: self.land(parse_qs(url.query).get("scene", [""])[0]),
+                     "/api/notifications/history": self.notifications_history}
         if path in endpoints:
             document = endpoints[path]()
             return 200, "application/json", json.dumps(document, ensure_ascii=False).encode()
@@ -115,7 +199,8 @@ class WebApp:
             if found is None and len(parts) == 4 and all(p.isdigit() for p in parts[1:3]) and Path(parts[3]).stem.isdigit() and Path(parts[3]).suffix in {".jpg", ".png"}:
                 return 200, "image/svg+xml", FALLBACK_TILE
         else:
-            found = inside(self.web, "index.html" if path == "/" else path.lstrip("/"))
+            asset = "index.html" if path == "/" else ("admin.html" if path == "/admin" else path.lstrip("/"))
+            found = inside(self.web, asset)
         if found is None:
             return 404, "text/plain", b"Not found"
         return 200, mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
@@ -123,12 +208,7 @@ class WebApp:
 
 def handler_for(app):
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            try:
-                status, content_type, body = app.get(self.path)
-            except (OSError, ValueError, TypeError):
-                self.send_error(500, "Could not read cached data")
-                return
+        def _send(self, status, content_type, body):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -137,6 +217,51 @@ def handler_for(app):
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def do_GET(self):
+            if unquote(urlsplit(self.path).path) == "/api/notifications/stream":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                q = app.hub.subscribe()
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            record = q.get(timeout=15)
+                            frame = f"event: alert\nid: {record['id']}\ndata: {json.dumps(record, ensure_ascii=False)}\n\n"
+                            self.wfile.write(frame.encode("utf-8"))
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    app.hub.unsubscribe(q)
+                return
+            try:
+                status, content_type, body = app.get(self.path)
+            except (OSError, ValueError, TypeError):
+                self.send_error(500, "Could not read cached data")
+                return
+            self._send(status, content_type, body)
+
+        def do_POST(self):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 0 or length > 1_048_576:
+                    self._send(413, "text/plain", b"Payload too large")
+                    return
+                raw_body = self.rfile.read(length) if length else b""
+                status, content_type, body = app.post(self.path, raw_body)
+            except (OSError, ValueError, TypeError):
+                self.send_error(500, "Could not process request")
+                return
+            self._send(status, content_type, body)
 
         do_HEAD = do_GET
 
