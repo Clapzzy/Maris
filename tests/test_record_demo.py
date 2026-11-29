@@ -71,5 +71,5 @@ def test_public_shell_command_defaults_to_web_and_publishes_mp4(web_data, tmp_pa
     duration = float(metadata["format"]["duration"])
     assert duration > 0
     assert result.stdout == f"Output: {output}\nDuration: {duration:.2f} s\nSize: {output.stat().st_size} bytes\n"
-    assert "Step 5/5: selected Vessel 2 (real-matched)" in result.stderr
+    assert "Step 7/7: selected Detected Vessel - 2 (real-matched)" in result.stderr
     assert not list(tmp_path.glob(".maris-recording-*"))

@@ -373,6 +373,89 @@ def publish(run, document, summary, started):
             raise
 
 
+def map_fields(ships, data, run, scene, footprint, matched, settings, inputs):
+    """Add display evidence without changing stored rankings or scores."""
+    from pyproj import Geod
+    from shapely.geometry import Point, shape
+    import pyarrow.parquet as pq
+
+    geod = Geod(ellps="WGS84")
+    ports, waters = [], []
+    for name in ("ports", "eez"):
+        path = data / "context" / f"{name}.geojson"
+        if not path.is_file():
+            continue
+        inputs.append(str(path))
+        for feature in app_data.read_json(path)["features"]:
+            if name == "ports":
+                lon, lat = feature["geometry"]["coordinates"]
+                ports.append(dict(name=feature["properties"]["name"], lon=lon, lat=lat,
+                                  approximate=feature["properties"].get("approximate", False)))
+            else:
+                waters.append((shape(feature["geometry"]), feature["properties"]["name"]))
+
+    def nearest_port(lon, lat):
+        if not ports:
+            return None
+        return min(ports, key=lambda p: geod.inv(lon, lat, p["lon"], p["lat"])[2])["name"]
+
+    close_pairs = []
+    close_threshold = finite_number(settings["viewmodel"]["nearest_ship_distance_m"],
+                                    "viewmodel nearest ship distance")
+    for ship in ships:
+        neighbours = [(geod.inv(ship["lon"], ship["lat"], other["lon"], other["lat"])[2],
+                       other["display_number"]) for other in ships if other["id"] != ship["id"]]
+        ship["nearest_ship"] = None
+        if neighbours:
+            distance, display = min(neighbours)
+            ship["nearest_ship"] = dict(display_number=display, distance_m=distance)
+        close_pairs.extend(dict(display_numbers=[ship["display_number"], display], distance_m=distance)
+                           for distance, display in neighbours
+                           if display > ship["display_number"] and distance <= close_threshold)
+        ship["waters"] = next((name for polygon, name in waters
+                               if polygon.covers(Point(ship["lon"], ship["lat"]))), None)
+        ship["nearest_port"] = nearest_port(ship["lon"], ship["lat"])
+
+    positions = []
+    path = run / "ais_at_scene.parquet"
+    if path.is_file() and footprint is not None:
+        table = pq.read_table(path)
+        tags = table.schema.metadata or {}
+        if (tags.get(b"scene_id") != scene.encode()
+                or not acquisition_in_interval(tags.get(b"acquisition_time_utc", b"").decode(), scene)):
+            raise ValueError(f"{path}: AIS provenance disagrees")
+        polygon = shape(footprint)
+        matched_mmsi = {str(f["properties"].get("mmsi", f["properties"].get("ais", {}).get("mmsi")))
+                        for f in matched["features"] if f["properties"]["category"] == "matched"}
+        for row in table.to_pylist():
+            if (row["scene_id"] != scene
+                    or not acquisition_in_interval(row["acquisition_time_utc"].isoformat(), scene)):
+                raise ValueError(f"{path}: AIS row provenance disagrees")
+            if polygon.covers(Point(row["lon"], row["lat"])):
+                course = row.get("cog")
+                positions.append(dict(lat=row["lat"], lon=row["lon"],
+                    course=course if isinstance(course, (int, float)) and math.isfinite(course) else None,
+                    name=row.get("name"), mmsi=row["mmsi"], matched=str(row["mmsi"]) in matched_mmsi))
+        inputs.append(str(path))
+
+    coverage = None
+    path = run / "preprocess.summary.json"
+    if path.is_file():
+        summary = app_data.read_json(path)
+        provenance(summary, scene, path)
+        fraction = summary.get("aoi_covered_fraction")
+        if isinstance(fraction, (int, float)) and math.isfinite(fraction) and 0 <= fraction <= 1:
+            coverage = fraction
+            inputs.append(str(path))
+    centre = shape(footprint).centroid if footprint is not None else None
+    return dict(ports=ports, ais_positions=positions, close_ship_pairs=close_pairs,
+                scene_nearest_port=nearest_port(centre.x, centre.y) if centre is not None else None,
+                scene_coverage_fraction=coverage,
+                viewmodel={"nearest_ship_distance_m": settings["viewmodel"]["nearest_ship_distance_m"],
+                           "infrastructure_near_m": settings["risk"]["thresholds"]["infrastructure_near_m"],
+                           "high_min": settings["risk"]["levels"]["high_min"]})
+
+
 def viewmodel(scene, data_dir, config_path=ROOT / "config.yaml", examples_file=None):
     started = time.perf_counter()
     scene = canonical(scene)
@@ -413,6 +496,7 @@ def viewmodel(scene, data_dir, config_path=ROOT / "config.yaml", examples_file=N
         inputs.append(str(Path(examples_file).resolve()))
         inputs.extend(str(run / s["chip_image_path"]) for s in ships
                       if s["example"] and s["chip_image_path"] is not None)
+    extra = map_fields(ships, data, run, scene, footprint, matched, settings, inputs)
     inputs.append(str(Path(config_path).resolve()))
     sources = [{"path": path} for path in dict.fromkeys(inputs)]
     sources += [{key: line[key] for key in ("source", "attribution", "placeholder", "source_url", "licence")}
@@ -421,10 +505,10 @@ def viewmodel(scene, data_dir, config_path=ROOT / "config.yaml", examples_file=N
         "acquisition_time_utc": acquisition.isoformat(),
         "acquisition_time_sofia": acquisition.astimezone(ZoneInfo(settings["scenes"]["display_timezone"])).isoformat(),
         "footprint": footprint, "footprint_source": footprint_source, "sea_area_km2": area},
-        counts=counts, context_lines=lines, sources=sources, ships=ships)
+        counts=counts, context_lines=lines, sources=sources, ships=ships, **extra)
     summary = dict(metadata, step="ships", count=real_count, example_count=counts["examples"]["total"],
         total_cards=len(ships), counts=counts,
-        thresholds={"line_segment_degrees": settings["risk"]["line_segment_degrees"]},
+        thresholds={"line_segment_degrees": settings["risk"]["line_segment_degrees"], **extra["viewmodel"]},
         risk_points_rule="Stored risk terms, totals and levels retained; current risk scoring configuration is not applied",
         input_files=list(dict.fromkeys(inputs)), output_files=list(OUTPUTS),
         sea_area_km2=area, sea_area_rule="Sum WGS84 geodesic pixel areas where cached mask.tif=1; valid sea inside processed AOI",

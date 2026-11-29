@@ -1,12 +1,233 @@
 {
   "scene_id": "fixture-scene",
   "acquisition_time": "2026-11-28T04:21:15+00:00",
-  "scene": {"satellite": "Sentinel-1C", "footprint": {"type": "Polygon", "coordinates": [[[27,42],[28,42],[28,43],[27,43],[27,42]]]}, "sea_area_km2": 12},
-  "counts": {"detections": 2, "matched": 1, "radar_only": 1, "low": 1, "medium": 1, "high": 0},
-  "context_lines": [{"name": "Test cable", "kind": "cable", "placeholder": true, "approximate": true, "geometry": {"type": "LineString", "coordinates": [[27,42.1],[28,42.1]]}}],
+  "scene": {
+    "satellite": "Sentinel-1C",
+    "footprint": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            27,
+            42
+          ],
+          [
+            28,
+            42
+          ],
+          [
+            28,
+            43
+          ],
+          [
+            27,
+            43
+          ],
+          [
+            27,
+            42
+          ]
+        ]
+      ]
+    },
+    "sea_area_km2": 12
+  },
+  "counts": {
+    "detections": 2,
+    "matched": 1,
+    "radar_only": 1,
+    "low": 1,
+    "medium": 1,
+    "high": 0,
+    "ais_only": 2,
+    "ais_mismatch": 0,
+    "outside_radar": 3
+  },
+  "context_lines": [
+    {
+      "name": "Test cable",
+      "kind": "cable",
+      "placeholder": true,
+      "approximate": true,
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            27,
+            42.1
+          ],
+          [
+            28,
+            42.1
+          ]
+        ]
+      }
+    }
+  ],
   "ships": [
-    {"id": "real-matched", "display_number": 2, "lon": 27.5, "lat": 42.2, "risk_level": "medium", "total_points": 3, "example": false, "ais_status": "matched", "ais": {"name": "TEST VESSEL", "speed_knots": 1.5, "mmsi": 123456789, "course_degrees": 90}, "length_m": 140.4, "type_label": "likely cargo (AIS)", "nearest_infrastructure": {"name": "Test cable", "kind": "cable", "placeholder": true, "distance_m": 1500, "line": [[27.5,42.2],[27.5,42.1]]}, "reasons": [{"label": "Near a cable or pipeline", "points": 3}], "context": [], "chip_image_path": "chips/real.png"},
-    {"id": "real-no-coverage", "display_number": 3, "lon": 27.7, "lat": 42.3, "risk_level": "low", "total_points": 0, "example": false, "ais_status": "no_ais_coverage", "ais": {}, "length_m": null, "type_label": null, "nearest_infrastructure": null, "reasons": [], "context": [{"label": "No AIS reception here at this time", "points": 0}], "chip_image_path": null},
-    {"id": "example-high", "display_number": 1, "lon": 27.6, "lat": 42.2, "risk_level": "high", "total_points": 8, "example": true, "ais_status": "dark", "ais": {}, "length_m": 180, "type_label": "probable type: cargo (experimental)", "nearest_infrastructure": {"name": "Test cable", "kind": "cable", "placeholder": true, "distance_m": 500, "line": [[27.6,42.2],[27.6,42.1]]}, "reasons": [{"label": "Very close to a cable or pipeline", "points": 5}, {"label": "No AIS broadcast matches this echo", "points": 3}], "context": [], "chip_image_path": null}
+    {
+      "id": "real-matched",
+      "display_number": 2,
+      "lon": 27.5,
+      "lat": 42.2,
+      "risk_level": "medium",
+      "total_points": 3,
+      "example": false,
+      "ais_status": "matched",
+      "ais": {
+        "name": "TEST VESSEL",
+        "speed_knots": 1.5,
+        "mmsi": 123456789,
+        "course_degrees": 90
+      },
+      "length_m": 140.4,
+      "type_label": "likely cargo (AIS)",
+      "nearest_infrastructure": {
+        "name": "Test cable",
+        "kind": "cable",
+        "placeholder": true,
+        "distance_m": 1500,
+        "line": [
+          [
+            27.5,
+            42.2
+          ],
+          [
+            27.5,
+            42.1
+          ]
+        ]
+      },
+      "reasons": [
+        {
+          "label": "Near a cable or pipeline",
+          "points": 3
+        }
+      ],
+      "context": [],
+      "chip_image_path": "chips/real.png",
+      "nearest_port": "Fixture port",
+      "waters": "Fixture EEZ",
+      "nearest_ship": {
+        "display_number": 1,
+        "distance_m": 3000
+      }
+    },
+    {
+      "id": "real-no-coverage",
+      "display_number": 3,
+      "lon": 27.7,
+      "lat": 42.3,
+      "risk_level": "low",
+      "total_points": 0,
+      "example": false,
+      "ais_status": "no_ais_coverage",
+      "ais": {},
+      "length_m": null,
+      "type_label": null,
+      "nearest_infrastructure": null,
+      "reasons": [],
+      "context": [
+        {
+          "label": "No AIS reception here at this time",
+          "points": 0
+        }
+      ],
+      "chip_image_path": null,
+      "nearest_port": "Fixture port",
+      "waters": "Fixture EEZ",
+      "nearest_ship": {
+        "display_number": 2,
+        "distance_m": 6000
+      }
+    },
+    {
+      "id": "example-high",
+      "display_number": 1,
+      "lon": 27.6,
+      "lat": 42.2,
+      "risk_level": "high",
+      "total_points": 8,
+      "example": true,
+      "ais_status": "dark",
+      "ais": {},
+      "length_m": 180,
+      "type_label": "probable type: cargo (experimental)",
+      "nearest_infrastructure": {
+        "name": "Test cable",
+        "kind": "cable",
+        "placeholder": true,
+        "distance_m": 500,
+        "line": [
+          [
+            27.6,
+            42.2
+          ],
+          [
+            27.6,
+            42.1
+          ]
+        ]
+      },
+      "reasons": [
+        {
+          "label": "Very close to a cable or pipeline",
+          "points": 5
+        },
+        {
+          "label": "No AIS broadcast matches this echo",
+          "points": 3
+        }
+      ],
+      "context": [],
+      "chip_image_path": null,
+      "nearest_port": "Fixture port",
+      "waters": "Fixture EEZ",
+      "nearest_ship": {
+        "display_number": 2,
+        "distance_m": 3000
+      }
+    }
+  ],
+  "scene_nearest_port": "Fixture port",
+  "scene_coverage_fraction": 0.25,
+  "viewmodel": {
+    "nearest_ship_distance_m": 5000,
+    "infrastructure_near_m": 2000,
+    "high_min": 6
+  },
+  "ports": [
+    {
+      "name": "Fixture port",
+      "lon": 27.4,
+      "lat": 42.2
+    }
+  ],
+  "ais_positions": [
+    {
+      "name": "TEST VESSEL",
+      "mmsi": 123456789,
+      "lat": 42.21,
+      "lon": 27.51,
+      "course": 90,
+      "matched": true
+    },
+    {
+      "name": null,
+      "mmsi": 987654321,
+      "lat": 42.4,
+      "lon": 27.8,
+      "course": null,
+      "matched": false
+    }
+  ],
+  "close_ship_pairs": [
+    {
+      "display_numbers": [
+        1,
+        2
+      ],
+      "distance_m": 3000
+    }
   ]
 }

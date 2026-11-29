@@ -1,0 +1,1 @@
+{"ships":[{"id":"a","display_number":1,"lon":0,"lat":0},{"id":"b","display_number":2,"lon":0.01,"lat":0},{"id":"c","display_number":3,"lon":1,"lat":0}],"expected_distance_m":1113.1949079327358,"port":{"name":"Fixture port","lon":0,"lat":0}}

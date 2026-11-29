@@ -9,7 +9,7 @@ MARIS_DATA=/home/jorobg/Coding/Maris/data python scripts/serve_web.py --port 870
 Open `http://127.0.0.1:8700`. There is no build, CDN, API key or network fetch.
 The server defaults to loopback. `--data` overrides `MARIS_DATA`.
 
-Links accept the official scene ID, a step from 1–5 and a ship ID (or its display
+Links accept the official scene ID, a step from 1–7 and a ship ID (or its display
 number), for example `?scene=<product-name>&step=5&ship=ship-000001`.
 Every scene containing `ships.json` appears in the picker. Scores, counts and
 reasons are read from that file; the browser never scores or runs a pipeline.
@@ -33,8 +33,23 @@ in `config.yaml`; cached source JSON is never rewritten.
 `make check` includes the fixture browser tests. They use the existing Node
 Playwright installation, overridable with `MARIS_PLAYWRIGHT`, and pipe browser
 requests through the production read-only adapter without starting a server.
-Run the real-data smoke and save all ten walkthrough screenshots with:
+Run the real-data smoke and save all 21 walkthrough screenshots with:
 
 ```sh
-node tests/fixtures/web/smoke.mjs /home/jorobg/Coding/Maris/data /home/jorobg/Coding/Maris/.hk/scratch/053-map-page real
+MARIS_PLAYWRIGHT="$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules/playwright" node tests/fixtures/web/smoke.mjs /home/jorobg/Coding/Maris/data /home/jorobg/Coding/Maris/.hk/scratch/056-figma-map real
+```
+
+Inter is vendored as a variable WOFF2 under the SIL OFL 1.1 (vendor/Inter-OFL.txt).
+The font was converted losslessly from the local InterVariable.ttf using FontTools and Brotli.
+Steps 6–7 retain a scrolling vessel selector below the map to support selection during review.
+
+The satellite map layers cached overview tiles below fine tiles, so missing edge
+tiles use available coarser imagery. Distances and close pairs are prepared offline;
+the browser only places their labels and avoids collisions with other labels/ports.
+Unknown AIS course uses a circle instead of inventing a heading.
+
+Compare the captured 5C77 screens with all seven design frames:
+
+```sh
+python tests/fixtures/web/compare_designs.py /home/jorobg/Coding/Maris/.hk/scratch/056-figma-map
 ```

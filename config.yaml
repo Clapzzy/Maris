@@ -325,6 +325,9 @@ demo:
     alert_none: "No alert was drafted for this scene."
     alert_unavailable: "No cached draft is available for this scene."
 
+viewmodel:
+  nearest_ship_distance_m: 5000  # Display close contacts only; never adds risk points.
+
 ais_lookup:
   window_minutes: 30
   footprint_buffer_m: 5000

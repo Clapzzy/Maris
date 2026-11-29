@@ -209,9 +209,9 @@ export async function waitForWebStage(page, step, { signal, timeout = 30000 } = 
     if (last.message && !last.message.startsWith('Loading cached scene')) {
       throw new Error(`Demo failed to render: ${last.message}`);
     }
-    if (!last.message && last.step === `${step} / 5` && last.title && last.cards >= 2 &&
-        last.mapReady && last.imagesReady && last.nextDisabled === (step === 5) &&
-        last.detailVisible === (step === 5)) return last;
+    if (!last.message && last.step === `${step} / 7` && last.title && last.cards >= 2 &&
+        last.mapReady && last.imagesReady && last.nextDisabled === (step === 7) &&
+        last.detailVisible === (step >= 6)) return last;
     await delay(100, undefined, { signal });
   } while (Date.now() < deadline);
   throw new Error(`Step ${step} did not render within ${timeout} ms: ${JSON.stringify(last)}`);
@@ -219,11 +219,11 @@ export async function waitForWebStage(page, step, { signal, timeout = 30000 } = 
 
 export async function recordWebSteps(page, seconds, { signal, started = performance.now(), timeout = 30000 } = {}) {
   const timeline = [];
-  for (let step = 1; step <= 5; step++) {
+  for (let step = 1; step <= 7; step++) {
     const state = await waitForWebStage(page, step, { signal, timeout });
     await scrollPage(page, false);
     const start = (performance.now() - started) / 1000;
-    console.error(`Step ${step}/5: ${state.title}`);
+    console.error(`Step ${step}/7: ${state.title}`);
     const selections = [];
     if (step < 4) {
       await delay(seconds * 500, undefined, { signal });
@@ -242,17 +242,17 @@ export async function recordWebSteps(page, seconds, { signal, started = performa
           document.querySelector('.vessel-card[aria-pressed="true"]')?.dataset.shipId === id &&
           new URL(location.href).searchParams.get('ship') === id &&
           (!detail || document.querySelector('#detail h2')?.textContent.startsWith(`${heading} · `)),
-        { id, heading, detail: step === 5 }, { timeout });
+        { id, heading, detail: step >= 6 }, { timeout });
         await waitForWebStage(page, step, { signal, timeout });
-        await page.locator(step === 5 ? '#detail' : '.workspace').scrollIntoViewIfNeeded({ timeout });
-        console.error(`Step ${step}/5: selected ${heading} (${id})`);
+        await page.locator(step >= 6 ? '#detail' : '.workspace').scrollIntoViewIfNeeded({ timeout });
+        console.error(`Step ${step}/7: selected ${heading} (${id})`);
         selections.push(id);
         await delay(seconds * 1000 / 3, undefined, { signal });
       }
     }
     timeline.push({ start, end: (performance.now() - started) / 1000,
       caption: `${state.title.replace(/[.!?]+$/, '')}.`, selections });
-    if (step < 5) await page.getByRole('button', { name: 'Next →', exact: true }).click({ timeout });
+    if (step < 7) await page.getByRole('button', { name: 'Next →', exact: true }).click({ timeout });
   }
   return timeline;
 }

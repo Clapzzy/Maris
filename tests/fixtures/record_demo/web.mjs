@@ -15,10 +15,11 @@ const result = await withServer(async ({ url, child }) => {
 assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 assert.deepEqual(result.timeline.map(item => item.caption), [
   'The radar scene.', 'Radar detections.', 'Compare with AIS.',
-  'Infrastructure and risk.', 'Draft for review.',
+  'Infrastructure and risk.', 'Ship-to-ship transfer risk.', 'Draft for review.', 'Alerting.',
 ]);
 assert.deepEqual(result.timeline.map(item => item.selections), [
   [], [], [], ['example-high', 'real-matched'], ['example-high', 'real-matched'],
+  ['example-high', 'real-matched'], ['example-high', 'real-matched'],
 ]);
 for (const [index, item] of result.timeline.entries()) {
   assert.ok(item.end > item.start);
@@ -37,10 +38,10 @@ await assert.rejects(withServer(async ({ url, child }) => {
 }, options), /The requested scene is not available/);
 assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 
-const ready = { step: '1 / 5', title: 'The radar scene', message: '', nextDisabled: false,
+const ready = { step: '1 / 7', title: 'The radar scene', message: '', nextDisabled: false,
   imagesReady: true, mapReady: true, cards: 2, detailVisible: false };
 for (const change of [{ imagesReady: false }, { mapReady: false }, { cards: 1 },
-  { step: '2 / 5' }, { nextDisabled: true }, { detailVisible: true }]) {
+  { step: '2 / 7' }, { nextDisabled: true }, { detailVisible: true }]) {
   await assert.rejects(waitForWebStage({ evaluate: async () => ({ ...ready, ...change }) }, 1,
     { timeout: 1 }), /did not render/);
 }
@@ -50,4 +51,4 @@ const controller = new AbortController();
 controller.abort(new Error('cancelled'));
 await assert.rejects(waitForWebStage({ evaluate: async () => ready }, 1,
   { signal: controller.signal }), /cancelled/);
-console.log('Actual web recorder: five Next stages, ranked selections, detail changes, captions, 1600×900 video and cleanup passed');
+console.log('Actual web recorder: seven Next stages, ranked selections, detail changes, captions, 1600×900 video and cleanup passed');

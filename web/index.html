@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
   <title>Maris · Black Sea Watch</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/logo.png">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/vendor/leaflet/leaflet.js"></script>
@@ -13,32 +13,36 @@
 </head>
 <body>
   <header class="masthead">
-    <a class="brand" href="/">Maris <span>Black Sea Watch</span></a>
+    <a class="brand" href="/"><img src="/logo.png" alt="Maris">Maris · Black Sea Watch</a>
     <p id="scene-time"></p>
-    <label>Scene <select id="scene-picker" aria-label="Scene"></select></label>
+    <select id="scene-picker" aria-label="Scene"></select>
   </header>
   <main>
     <section class="walkthrough" aria-label="Walkthrough">
-      <div><p class="eyebrow" id="step-number">1 / 5</p><h1 id="step-title">The radar scene</h1><p id="step-description"></p></div>
+      <div><div class="step-heading"><span id="step-number">1 / 7</span><h1 id="step-title">The radar scene</h1></div><p id="step-description"></p></div>
       <nav id="step-dots" aria-label="Walkthrough steps"></nav>
     </section>
     <p id="message" role="status">Loading cached scenes…</p>
     <section id="stats" aria-label="Scene statistics"></section>
     <div class="workspace">
-      <section class="map-panel" aria-label="Scene map">
-        <div id="map" aria-label="Ships and infrastructure"></div>
-        <p id="basemap-note"></p>
-        <div class="legend"><span class="low-key">Low risk</span><span class="medium-key">Medium risk</span><span class="high-key">High risk</span><span class="cable-key">Cable</span><span class="pipeline-key">Pipeline</span></div>
-        <p id="route-note"></p>
+      <section class="map-column" aria-label="Scene map">
+        <div class="map-panel"><div id="map" aria-label="Ships and infrastructure"></div>
+          <div class="legend"><span class="low-key">Low risk</span><span class="medium-key">Medium risk</span><span class="high-key">High risk</span><span class="cable-key">Cable</span><span class="pipeline-key">Pipeline</span></div>
+          <p id="hazard-label" hidden></p>
+        </div>
+        <p id="radar-caption" class="map-caption" hidden>Satellite radar picture</p>
+        <div id="chip-slot" hidden></div>
       </section>
-      <aside aria-label="Vessels ranked by risk"><h2>Vessels <span id="card-count"></span></h2><p class="muted">Highest score first</p><div id="cards"></div></aside>
+      <section id="ais-panel" aria-label="AIS map" hidden><div id="ais-map"></div><p class="map-caption">AIS picture</p><p id="ais-note"></p></section>
+      <aside id="vessel-panel" aria-label="Vessels ranked by risk"><h2 id="list-title">Vessels</h2><span id="card-count" hidden></span><div id="cards"></div></aside>
+      <section id="detail" aria-label="Vessel detail" hidden></section>
+      <section id="risk-panel" aria-label="Risk analysis" hidden></section>
     </div>
-    <section id="detail" aria-label="Vessel detail" hidden></section>
-    <p id="provenance" class="muted"></p>
+    <div class="supporting-notes"><p id="basemap-note"></p><p id="route-note"></p><p id="provenance"></p></div>
   </main>
   <footer>
-    <p>Copernicus Sentinel-1 (ESA) · AIS via aisstream.io · Pipelines: © OpenStreetMap contributors (ODbL) · Cable routes © TeleGeography Submarine Cable Map (CC BY-NC-SA 3.0), schematic<span id="basemap-credit"></span></p>
-    <div class="navigation"><button id="back" type="button">← Back</button><button id="next" type="button">Next →</button></div>
+    <p>Copernicus Sentinel-1 (ESA) · AIS via aisstream.io · OpenStreetMap contributors · Cable routes © TeleGeography Submarine Cable Map (CC BY-NC-SA 3.0), schematic<span id="basemap-credit"></span></p>
+    <div class="navigation"><button id="back" type="button">← Back</button><button id="next" type="button">Next →</button><button id="start-over" type="button" hidden>Start over</button></div>
   </footer>
 </body>
 </html>
