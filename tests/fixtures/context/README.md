@@ -1,5 +1,11 @@
 Tiny invented fixtures; cable vertices are exactly (28 E, 43 N) and (29 E, 44 N) in all five formats. The zone is a 2-degree square with a half-degree square hole. Galata coordinates and approximate status come from task 009; port positions are approximate fixture values. KMZ contains only the same cable.kml as doc.kml.
 
+`telegeography.geojson` is synthetic. With bbox [0,0,2,2], Crossing cable clips
+to (0,1)–(2,1); Disconnected cable keeps two separate half-degree segments and
+loses its remote segment; Outside cable is excluded. Tangent cable touches only
+(0,2) and is excluded. Mixed cable retains only (0.5,0.25)–(1.5,0.25), without
+its isolated tangent point. These are hand-calculated coordinates, not real routes.
+
 `eez-wfs.geojson` is an invented response using the field names from the official
 Marine Regions `DescribeFeatureType` for `MarineRegions:eez`. It is not geographic
 evidence: with fixture bbox [0,0,2,2], BGR clips to a 1 x 2 rectangle minus a

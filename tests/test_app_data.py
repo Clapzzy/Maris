@@ -142,11 +142,15 @@ def test_risk_colors(level, color):
     assert data.ship_color({"level": level}, True) == color
 
 
-def test_context_placeholders_and_real_override(run):
+def test_context_real_bundle_and_local_override(run):
     root, _ = run
     layers = data.load_context(root)
     assert layers["cables"]["features"]
-    assert all(f["properties"]["display_name"].endswith("[placeholder]") for f in layers["cables"]["features"])
+    assert len(layers["cables"]["features"]) == 6
+    assert all(not f["properties"]["placeholder"]
+               and f["properties"]["display_name"].endswith("[approximate]")
+               and f["properties"]["source"] == "TeleGeography Submarine Cable Map"
+               for f in layers["cables"]["features"])
     assert {f["properties"]["country"] for f in layers["eez"]["features"]} == {
         "BGR", "ROU", "UKR", "RUS", "GEO", "TUR"}
     assert all(not f["properties"]["placeholder"]
@@ -267,7 +271,7 @@ def test_headless_import_and_offline_map_layers(run, monkeypatch):
     view = data.load_view(root, SCENE)
     chart = app.build_map(view)
     groups = {child.layer_name: child for child in chart._children.values() if hasattr(child, "layer_name")}
-    assert set(groups) == {"Radar quicklook", "Cables [placeholder]", "Pipelines",
+    assert set(groups) == {"Radar quicklook", "Cables", "Pipelines",
                            "EEZs", "Ships by risk", "AIS positions at scene time", "Unmatched AIS (hollow)"}
     assert len(groups["Ships by risk"]._children) == 3
     assert len(groups["AIS positions at scene time"]._children) == 1

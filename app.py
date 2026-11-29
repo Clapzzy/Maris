@@ -51,6 +51,9 @@ def route_credits(context):
             credit = props.get("attribution") or props.get("source")
             if not credit:
                 continue
+            if props.get("source") == "TeleGeography Submarine Cable Map":
+                credits.add("Cable routes © TeleGeography Submarine Cable Map (CC BY-NC-SA 3.0), schematic")
+                continue
             if credit == "© OpenStreetMap contributors":
                 credit = f"[{credit}](https://www.openstreetmap.org/copyright)"
             else:

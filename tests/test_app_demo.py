@@ -144,7 +144,10 @@ def test_demo_map_layers_colours_and_offline_assets(demo_run):
     assert len(ais_markers) == 5 and ais_markers[-1].options["fill"] is False
     assert [marker.options["color"] for marker in ais_markers[:3]] == ["#a34d2c", "#302d28", "#a8a196"]
     assert {marker.options["color"] for marker in markers(charts[3])} == {"#a34d2c", "#bb815d", "#57534e"}
-    assert "[placeholder]" in charts[3].get_root().render()
+    rendered = charts[3].get_root().render()
+    assert "[approximate]" in rendered
+    assert "KAFOS" in rendered and "Kerch Strait Cable" in rendered
+    assert "[placeholder]" not in rendered
 
 
 def test_guided_headless_next_back_and_summary_hovers(demo_run, monkeypatch):

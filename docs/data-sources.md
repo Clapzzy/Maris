@@ -85,6 +85,7 @@ check proves local loading; it does not establish real imagery coverage.
 | [EMODnet Human Activities: Offshore Installations](https://ows.emodnet-humanactivities.eu/geonetwork/srv/api/records/ddbe3597-4e3f-4e74-8d31-947c4efef2e9) | `emodnet:platforms` WFS records in [`ignore.geojson`](../data_sources/ignore.geojson); fixed-structure evidence, mobile units excluded. [Bundled provenance](../data_sources/README.md#fixed-offshore-structures-ignore-list). | **CC BY 4.0**, per archived metadata and feature records; [licence](https://creativecommons.org/licenses/by/4.0/). | “EMODnet Human Activities; data originator Cogea Srl. Filtered and combined by Maris.” |
 | [OpenStreetMap via Overpass](https://overpass-api.de/api/interpreter) | Offshore structures in the combined ignore layer; source IDs, tags and merged `source_records` retained. Some way/relation positions are approximate bbox centres. | **ODbL 1.0**, recorded in features; [copyright/attribution](https://www.openstreetmap.org/copyright), [licence](https://opendatacommons.org/licenses/odbl/1-0/). | “© OpenStreetMap contributors.” Retain ODbL information and the separate EMODnet credit for the combined database. |
 | [OpenStreetMap pipeline features](../data_sources/pipelines.geojson) | The bundle contains 15 OSM features. Multiple segments can represent one pipeline. Maris clipped and simplified the linework. Positional accuracy is unspecified. | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), recorded in each feature. | [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). |
+| [TeleGeography Submarine Cable Map](https://www.submarinecablemap.com/api/v3/cable/cable-geo.json) | Six Black Sea/Kerch Strait systems in [`cables.geojson`](../data_sources/cables.geojson), clipped and simplified from cached source segments; source names retained, approximate and schematic. Fetch time, URL and raw SHA-256 are in the bundle and `context.summary.json`. | **CC BY-NC-SA 3.0**, [licence](https://creativecommons.org/licenses/by-nc-sa/3.0/). A commercial product needs a licence from TeleGeography. | Cable routes © TeleGeography Submarine Cable Map (CC BY-NC-SA 3.0), schematic |
 | [OSM land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html) | Actual land-mask source: `land-polygons-split-4326.zip` → AOI-clipped `$MARIS_DATA/context/land.gpkg`. Source and attribution retained in `landmask.summary.json` and demo basemap metadata. `maris/landmask.py`. | **ODbL 1.0**, recorded by the implementation; [OSM copyright](https://www.openstreetmap.org/copyright). | “© OpenStreetMap contributors, ODbL. Land polygons clipped by Maris.” |
 
 [Natural Earth](https://www.naturalearthdata.com/) is **not used** by the current
@@ -98,6 +99,18 @@ freshness. EEZ simplification is approximate; overlapping claims and source name
 are retained without resolving sovereignty. The bundled ignore layer has 23
 positions, fetched 28 November; Galata, Kavarna, Lebada and Midia are missing by
 name. It is not a complete or current survey.
+
+The cable bundle publishes KAFOS, Caucasus Cable System, Georgia-Russia, Kardesa,
+Energy Bridge Cable and Kerch Strait Cable. These are source-map routes, not
+surveyed positions or evidence that a system is operational. Of seven systems
+with positive-length bbox intersections, MedNautilus Submarine System is excluded:
+its clipped lines run southwest from Istanbul (28.9882°E, 41.0406°N) to 40.9°N,
+in the Sea of Marmara/on land, without a Black Sea or Kerch Strait water segment.
+The exclusion's source ID, reason and clipped geometry are retained in the bundle
+and context summary. This is an explicit geographic review in `context:` settings,
+not an automatic water-mask classification. The old Balchik–Poti placeholder is
+archived in `cables-before-telegeography-9771395dfb6f68287fc36c740b64f07a689ea247ddac1543a8a5c1c4cc4e0973.geojson`
+and is no longer an active cable input.
 
 ## Training data and model assets
 
@@ -119,7 +132,7 @@ the checkpoint/code licence is not a licence for that imagery.
 
 | Dataset and repository URL | Licence | Attribution line and limits |
 | --- | --- | --- |
-| [Cable illustration](../data_sources/cables.geojson) | Explicit data licence **not checked**. | “Maris illustrative Balchik–Poti route; approximate endpoints.” One straight line; no surveyed route source recorded. |
+| [Archived cable illustration](../data_sources/cables-before-telegeography-9771395dfb6f68287fc36c740b64f07a689ea247ddac1543a8a5c1c4cc4e0973.geojson) | Explicit data licence **not checked**. | “Maris illustrative Balchik–Poti route; approximate endpoints.” Preserved for history; not used by the active context build. |
 | [Port points](../data_sources/ports.geojson) | Explicit data licence **not checked**. | “Maris approximate port locations.” Eight placeholder points; upstream coordinate provenance **not checked**. |
 | [Zones](../data_sources/zones.geojson) | Explicit data licence **not checked**. | “Maris placeholder zones.” Currently empty; it supplies no verified war-affected/thin-AIS boundaries. |
 | Manual held-out labels: [label-kit contract](../tasks/026-label-kit.md), `$MARIS_DATA/labels/` | Annotation redistribution licence and annotator attribution **not checked**; record with each returned set. | “Maris manual radar labels, single annotator; source product and labelled area recorded in the evaluation.” Never use them for model training or edit detections to fit labels. |

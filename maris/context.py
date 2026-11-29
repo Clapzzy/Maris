@@ -639,6 +639,104 @@ def routes_report(features, layer, config):
                                          if f["properties"].get("placeholder")})}
 
 
+def prepare_telegeography(raw, config, fetched_at):
+    """Clip source segments and record reviewed geographic exclusions by source ID."""
+    settings = routes_settings(config)
+    document = json.loads(raw)
+    if document.get("type") != "FeatureCollection":
+        raise ValueError("expected TeleGeography FeatureCollection")
+    features = document["features"]
+    if len(features) >= settings["routes_max_features"]:
+        raise ValueError("TeleGeography feature limit reached")
+    digest = hashlib.sha256(raw).hexdigest()
+    url = settings["cables_telegeography_url"]
+    exclusions = settings.get("cables_telegeography_exclusions", {})
+    if not isinstance(exclusions, dict) or any(
+            not isinstance(key, str) or not isinstance(reason, str) or not reason.strip()
+            for key, reason in exclusions.items()):
+        raise ValueError("cables_telegeography_exclusions must map source IDs to nonempty reasons")
+    result, excluded = [], []
+    for feature in features:
+        geom = route_geometry(feature["geometry"], config)
+        if geom is None:
+            continue
+        props = fields(feature.get("properties") or {})
+        source_id, name = required(props, "id"), required(props, "name")
+        if source_id in exclusions:
+            excluded.append({"source_id": source_id, "name": name,
+                             "reason": exclusions[source_id], "clipped_geometry": geom})
+            continue
+        result.append({"type": "Feature", "geometry": geom, "properties": {
+            "name": name, "source_id": source_id,
+            "source": "TeleGeography Submarine Cable Map", "source_url": url,
+            "fetched_at": fetched_at, "raw_sha256": digest,
+            "licence": "CC BY-NC-SA 3.0",
+            "licence_url": "https://creativecommons.org/licenses/by-nc-sa/3.0/",
+            "attribution": "© TeleGeography Submarine Cable Map",
+            "placeholder": False, "approximate": True, "route_kind": "schematic",
+            "clip_bbox": config["aoi"]["bbox"], "simplify_m": settings["routes_simplify_m"],
+        }})
+    prepared = collection(sorted(result, key=lambda f: f["properties"]["name"]))
+    prepared.update(fetched_at=fetched_at,
+                    source_requests={"telegeography": {"url": url, "body": None}},
+                    raw_sha256={"telegeography": digest},
+                    excluded_routes=sorted(excluded, key=lambda item: item["name"]),
+                    coverage=routes_report(prepared["features"], "cables", config))
+    return prepared
+
+
+def refresh_cables(data_root, config):
+    """Cache one public response and archive the previous bundle before replacement."""
+    settings = routes_settings(config)
+    url = settings["cables_telegeography_url"]
+    cache = Path(data_root) / "raw" / "context" / "telegeography" / hashlib.sha256(url.encode()).hexdigest()
+    raw_path, metadata_path = cache / "response.geojson", cache / "fetch.json"
+    if not raw_path.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "request.txt").write_text(url + "\n")
+        request = Request(url, headers={"User-Agent": "Maris/055-real-cables"})
+        with urlopen(request, timeout=settings["routes_timeout_seconds"]) as response:
+            raw = response.read(settings["routes_max_response_bytes"] + 1)
+        if len(raw) > settings["routes_max_response_bytes"]:
+            (cache / "response.partial").write_bytes(raw)
+            raise ValueError("TeleGeography response exceeds byte limit")
+        metadata = {"url": url, "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "sha256": hashlib.sha256(raw).hexdigest()}
+        raw_path.write_bytes(raw)
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+    raw = raw_path.read_bytes()
+    metadata = json.loads(metadata_path.read_text())
+    if metadata["url"] != url or metadata["sha256"] != hashlib.sha256(raw).hexdigest():
+        raise ValueError("TeleGeography raw cache provenance mismatch")
+    document = prepare_telegeography(raw, config, metadata["fetched_at"])
+    if document["coverage"]["missing_expected_names"] or not document["features"]:
+        raise ValueError(f"incomplete TeleGeography AOI coverage: {document['coverage']}")
+    content = routes_bytes({"cables": document}, config)["cables"]
+    (cache / "cables.prepared.geojson").write_bytes(content)
+    incoming = Path(data_root) / "context" / "incoming" / "cables"
+    if incoming.is_dir() and any(p.is_file() and not p.name.startswith(".") for p in incoming.iterdir()):
+        raise ValueError(f"existing researcher inputs in {incoming}; fresh cables cached at {cache}")
+    output = Path(settings["placeholder_dir"]) / "cables.geojson"
+    if output.exists() and output.read_bytes() == content:
+        return output
+    if output.exists():
+        previous = output.read_bytes()
+        archive = output.with_name(f"cables-before-telegeography-{hashlib.sha256(previous).hexdigest()}.geojson")
+        if archive.exists() and archive.read_bytes() != previous:
+            raise ValueError(f"archive content mismatch: {archive}")
+        if not archive.exists():
+            with archive.open("xb") as stream:
+                stream.write(previous)
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".cables-", delete=False) as stream:
+        staging = Path(stream.name)
+        stream.write(content)
+    try:
+        os.replace(staging, output)
+    finally:
+        staging.unlink(missing_ok=True)
+    return output
+
+
 def eez_request_url(config):
     settings = config["context"]
     countries = settings["eez_countries"]
@@ -1079,6 +1177,17 @@ def build(data_root, config):
         if layer in ("cables", "pipelines"):
             summaries[layer].update(routes_report(features, layer, config))
             summaries[layer]["simplify_m"] = config["context"]["routes_simplify_m"]
+            summaries[layer]["source_provenance"] = []
+            summaries[layer]["excluded_routes"] = []
+            for path in files:
+                if path.suffix.lower() not in {".geojson", ".json"}:
+                    continue
+                document = json.loads(path.read_text())
+                provenance = {key: document[key] for key in
+                              ("fetched_at", "source_requests", "raw_sha256") if key in document}
+                if provenance:
+                    summaries[layer]["source_provenance"].append(dict(input_file=str(path), **provenance))
+                summaries[layer]["excluded_routes"].extend(document.get("excluded_routes", []))
         if layer == "ignore":
             summaries[layer].update(ignore_report(features, config))
             summaries[layer]["dedup_m"] = config["context"]["ignore_dedup_m"]
@@ -1115,9 +1224,11 @@ def main():
                         help="fetch EMODnet and Overpass and stage context/incoming/ignore/sources.geojson")
     parser.add_argument("--refresh-routes", action="store_true",
                         help="fetch EMODnet/OSM and stage cables and pipelines without overwriting inputs")
+    parser.add_argument("--refresh-cables", action="store_true",
+                        help="cache TeleGeography, archive and replace the bundled schematic cables only")
     args = parser.parse_args()
-    if not (args.build or args.download_eez or args.refresh_ignore or args.refresh_routes):
-        parser.error("choose --build, --download-eez, --refresh-ignore or --refresh-routes")
+    if not (args.build or args.download_eez or args.refresh_ignore or args.refresh_routes or args.refresh_cables):
+        parser.error("choose --build, --download-eez, --refresh-ignore, --refresh-routes or --refresh-cables")
     data = data_root()
     try:
         config = load_config(args.config)
@@ -1127,6 +1238,8 @@ def main():
             print(refresh_ignore(data, config))
         if args.refresh_routes:
             print(refresh_routes(data, config))
+        if args.refresh_cables:
+            print(refresh_cables(data, config))
         if args.build:
             summary = build(data, config)
             print(json.dumps({layer: item["feature_count"] for layer, item in summary["layers"].items()}))

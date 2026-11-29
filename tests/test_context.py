@@ -22,6 +22,246 @@ def route_fixture(config):
              "osm": "https://overpass.kumi.systems/api/interpreter"})
 
 
+def telegeography_fixture(config):
+    config["aoi"]["bbox"] = [0, 0, 2, 2]
+    config["context"]["routes_expected_names"]["cables"] = [
+        "Crossing cable", "Disconnected cable", "Mixed cable"]
+    return (FIXTURES / "telegeography.geojson").read_bytes()
+
+
+def test_telegeography_clips_segments_and_preserves_schematic_provenance(config, tmp_path):
+    import hashlib
+    from shapely.geometry import shape, box
+
+    raw = telegeography_fixture(config)
+    doc = context.prepare_telegeography(raw, config, "2026-11-29T08:30:00+00:00")
+    assert doc["coverage"] == {
+        "names": ["Crossing cable", "Disconnected cable", "Mixed cable"],
+        "counts_by_source": {"TeleGeography Submarine Cable Map": 3},
+        "missing_expected_names": [], "placeholder_names": []}
+    crossing, disconnected, mixed = (shape(f["geometry"]) for f in doc["features"])
+    for actual, expected in zip(crossing.coords, [(0, 1), (2, 1)], strict=True):
+        assert actual == pytest.approx(expected)
+    assert disconnected.geom_type == "MultiLineString"
+    for actual, expected in zip(disconnected.geoms, [((0.5, 0.5), (1, 0.5)), ((1, 1.5), (1.5, 1.5))], strict=True):
+        for point, expected_point in zip(actual.coords, expected, strict=True):
+            assert point == pytest.approx(expected_point)
+    for actual, expected in zip(mixed.coords, [(0.5, 0.25), (1.5, 0.25)], strict=True):
+        assert actual == pytest.approx(expected)
+    for feature in doc["features"]:
+        props = feature["properties"]
+        assert box(0, 0, 2, 2).covers(shape(feature["geometry"]))
+        assert props["source"] == "TeleGeography Submarine Cable Map"
+        assert props["licence"] == "CC BY-NC-SA 3.0"
+        assert props["approximate"] is True and props["placeholder"] is False
+        assert props["route_kind"] == "schematic"
+        assert props["raw_sha256"] == hashlib.sha256(raw).hexdigest()
+        assert props["source_url"] == config["context"]["cables_telegeography_url"]
+        assert props["fetched_at"] == doc["fetched_at"]
+    path = tmp_path / "cables.geojson"
+    path.write_bytes(context.routes_bytes({"cables": doc}, config)["cables"])
+    for original, loaded in zip(doc["features"], context.load_layer(path, "cables"), strict=True):
+        assert original["properties"].items() <= loaded["properties"].items()
+
+
+def test_refresh_cables_cli_archives_bundle_and_replays_cache_offline(config, tmp_path, monkeypatch):
+    from io import BytesIO
+    import hashlib
+
+    raw = telegeography_fixture(config)
+    bundle = tmp_path / "bundled"
+    shutil.copytree(context.ROOT / "data_sources", bundle)
+    previous = (bundle / "cables.geojson").read_bytes()
+    pipeline = (bundle / "pipelines.geojson").read_bytes()
+    config["context"]["placeholder_dir"] = str(bundle)
+    calls = []
+
+    def fetch(request, timeout):
+        calls.append(request.full_url)
+        assert timeout == config["context"]["routes_timeout_seconds"]
+        return BytesIO(raw)
+
+    monkeypatch.setattr(context, "urlopen", fetch)
+    monkeypatch.setattr(context, "load_config", lambda path: config)
+    monkeypatch.setenv("MARIS_DATA", str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["context", "--refresh-cables", "--build"])
+    context.main()
+    archive = bundle / f"cables-before-telegeography-{hashlib.sha256(previous).hexdigest()}.geojson"
+    assert archive.read_bytes() == previous
+    assert (bundle / "pipelines.geojson").read_bytes() == pipeline
+    assert calls == [config["context"]["cables_telegeography_url"]]
+    cache, = (tmp_path / "raw/context/telegeography").iterdir()
+    assert (cache / "response.geojson").read_bytes() == raw
+    metadata = json.loads((cache / "fetch.json").read_text())
+    assert metadata["sha256"] == hashlib.sha256(raw).hexdigest()
+    prepared = (bundle / "cables.geojson").read_bytes()
+    assert json.loads(prepared)["fetched_at"] == metadata["fetched_at"]
+    monkeypatch.setattr(context, "urlopen", lambda *a, **kw: pytest.fail("offline network"))
+    context.main()
+    assert (bundle / "cables.geojson").read_bytes() == prepared
+    summary = json.loads((tmp_path / "context/context.summary.json").read_text())
+    assert summary["layers"]["cables"]["names"] == ["Crossing cable", "Disconnected cable", "Mixed cable"]
+    assert summary["layers"]["cables"]["placeholder_count"] == 0
+    assert summary["layers"]["cables"]["missing_expected_names"] == []
+
+
+def test_telegeography_reviewed_exclusion_retains_reason_geometry_and_summary(config, tmp_path):
+    raw = telegeography_fixture(config)
+    config["context"]["cables_telegeography_exclusions"] = {"mixed": "Fixture: outside selected sea"}
+    config["context"]["routes_expected_names"]["cables"] = ["Crossing cable", "Disconnected cable"]
+    doc = context.prepare_telegeography(raw, config, "fixture-time")
+    assert doc["coverage"]["names"] == ["Crossing cable", "Disconnected cable"]
+    excluded, = doc["excluded_routes"]
+    assert {k: v for k, v in excluded.items() if k != "clipped_geometry"} == {
+        "source_id": "mixed", "name": "Mixed cable", "reason": "Fixture: outside selected sea"}
+    from shapely.geometry import shape
+    for actual, expected in zip(shape(excluded["clipped_geometry"]).coords,
+                                [(0.5, 0.25), (1.5, 0.25)], strict=True):
+        assert actual == pytest.approx(expected)
+    incoming = tmp_path / "context/incoming/cables"
+    incoming.mkdir(parents=True)
+    (incoming / "selected.geojson").write_bytes(context.routes_bytes({"cables": doc}, config)["cables"])
+    summary = context.build(tmp_path, config)["layers"]["cables"]
+    assert summary["excluded_routes"] == json.loads(json.dumps([excluded]))
+    assert summary["source_provenance"] == [{"input_file": str(incoming / "selected.geojson"),
+        "fetched_at": "fixture-time", "raw_sha256": doc["raw_sha256"],
+        "source_requests": doc["source_requests"]}]
+    assert summary["missing_expected_names"] == []
+    assert summary["placeholder_count"] == 0
+
+
+@pytest.mark.parametrize("exclusions", [[], {"mixed": " "}, {"mixed": None}])
+def test_telegeography_exclusions_require_explicit_reasons(config, exclusions):
+    raw = telegeography_fixture(config)
+    config["context"]["cables_telegeography_exclusions"] = exclusions
+    with pytest.raises(ValueError, match="nonempty reasons"):
+        context.prepare_telegeography(raw, config, "fixture-time")
+
+
+def test_telegeography_credit_in_displayed_fixture_web_and_docs(config):
+    from app import route_credits
+
+    doc = context.prepare_telegeography(telegeography_fixture(config), config, "fixture-time")
+    credit = "Cable routes © TeleGeography Submarine Cable Map (CC BY-NC-SA 3.0), schematic"
+    assert route_credits({"cables": doc, "pipelines": {"features": []}}) == [f"Cables · {credit}"]
+    assert credit in (context.ROOT / "web/index.html").read_text().split("<footer>")[1].split("</footer>")[0]
+    docs = (context.ROOT / "docs/data-sources.md").read_text()
+    assert credit in docs
+    assert "A commercial product needs a licence from TeleGeography" in docs
+
+
+def test_bundled_telegeography_six_systems_provenance_and_archived_placeholder(config):
+    import hashlib
+    from shapely.geometry import box, shape
+
+    root = context.ROOT / config["context"]["placeholder_dir"]
+    doc = json.loads((root / "cables.geojson").read_bytes())
+    names = {"KAFOS", "Caucasus Cable System", "Georgia-Russia", "Kardesa",
+             "Energy Bridge Cable", "Kerch Strait Cable"}
+    assert set(config["context"]["routes_expected_names"]["cables"]) == names
+    assert {f["properties"]["name"] for f in doc["features"]} == names
+    assert doc["coverage"]["placeholder_names"] == doc["coverage"]["missing_expected_names"] == []
+    digest = "f965c26f9e015dc27aed01df2116ada937663e979b71abdfea24fd735d22bd64"
+    assert doc["raw_sha256"] == {"telegeography": digest}
+    assert doc["fetched_at"] == "2026-11-29T08:29:49.203539+00:00"
+    assert doc["source_requests"]["telegeography"]["url"] == config["context"]["cables_telegeography_url"]
+    for feature in doc["features"]:
+        props = feature["properties"]
+        assert props["source"] == "TeleGeography Submarine Cable Map"
+        assert props["source_id"] and props["raw_sha256"] == digest
+        assert props["source_url"] == doc["source_requests"]["telegeography"]["url"]
+        assert props["fetched_at"] == doc["fetched_at"]
+        assert props["approximate"] is True and props["placeholder"] is False
+        assert props["licence"] == "CC BY-NC-SA 3.0" and props["route_kind"] == "schematic"
+        assert box(*config["aoi"]["bbox"]).covers(shape(feature["geometry"]))
+    excluded, = doc["excluded_routes"]
+    assert excluded["name"] == "MedNautilus Submarine System"
+    assert excluded["source_id"] == "mednautilus-submarine-system"
+    assert "Sea of Marmara" in excluded["reason"]
+    assert shape(excluded["clipped_geometry"]).bounds == pytest.approx(
+        (28.65358222363096, 40.9, 28.988233700403136, 41.04061756347714))
+    old_digest = "9771395dfb6f68287fc36c740b64f07a689ea247ddac1543a8a5c1c4cc4e0973"
+    old = (root / f"cables-before-telegeography-{old_digest}.geojson").read_bytes()
+    assert hashlib.sha256(old).hexdigest() == old_digest
+    assert json.loads(old)["features"][0]["properties"]["placeholder"] is True
+
+
+def test_replacing_placeholder_changes_proximity_risk_without_changing_ships(config):
+    from datetime import datetime, timezone
+    from maris import risk, alerts, viewmodel
+
+    raw = telegeography_fixture(config)
+    ships = json.loads((FIXTURES / "cable-risk-ships.geojson").read_text())["features"]
+    original = deepcopy(ships)
+    old_routes = json.loads((FIXTURES.parent / "risk/cables.geojson").read_text())["features"]
+    new_routes = context.prepare_telegeography(raw, config, "fixture-time")["features"]
+    acquisition = datetime(2026, 11, 29, tzinfo=timezone.utc)
+
+    def score(routes):
+        return risk.score_ships(ships, {"cables": routes, "pipelines": [], "zones": []},
+                                config["risk"], acquisition)
+
+    before, after = score(old_routes), score(new_routes)
+    # Old cable is at longitude 0, over 100 km away. The new source crosses
+    # latitude 1: two ships lie on it; the third is over 20 km from any route.
+    # Hand sums: matched 0 -> near 3; dark 3 -> dark 3 + near 3; far matched 0.
+    assert [(f["properties"]["points"], f["properties"]["level"]) for f in before] == [
+        (0, "low"), (3, "medium"), (0, "low")]
+    assert [(f["properties"]["points"], f["properties"]["level"]) for f in after] == [
+        (3, "medium"), (6, "high"), (0, "low")]
+    for feature in after[:2]:
+        props = feature["properties"]
+        assert props["nearest_infrastructure_name"] == "Crossing cable"
+        assert props["nearest_infrastructure_kind"] == "cable"
+        assert props["nearest_infrastructure_distance_m"] == pytest.approx(0, abs=0.01)
+        assert props["nearest_infrastructure_placeholder"] is False
+    assert ships == original
+    scene = "S1D_IW_GRDH_1SDV_20261129T041321_20261129T041346_005677_00AE69_5C77"
+    for feature in after:
+        feature["properties"].update(scene_id=scene, acquisition_time="2026-11-29T04:13:21+00:00")
+    document = dict(type="FeatureCollection", scene_id=scene,
+                    acquisition_time="2026-11-29T04:13:21+00:00", features=after)
+    records = alerts.build_records(document, scene, "MEDIUM", config["match"]["max_distance_m"])
+    assert [(r["id"], r["level"], r["nearest_infrastructure_name"]) for r in records] == [
+        ("dark-on-route", "high", "Crossing cable"), ("matched-on-route", "medium", "Crossing cable")]
+    cards, _ = viewmodel.build_real_ships(document, {"features": original}, None)
+    assert {s["id"]: (s["total_points"], s["risk_level"]) for s in cards} == {
+        "matched-on-route": (3, "medium"), "dark-on-route": (6, "high"), "matched-far": (0, "low")}
+
+
+@pytest.mark.parametrize("failure", ["response_limit", "prepared_limit", "missing", "researcher", "tampered"])
+def test_refresh_cables_failure_preserves_inputs(config, tmp_path, monkeypatch, failure):
+    from io import BytesIO
+
+    raw = telegeography_fixture(config)
+    bundle = tmp_path / "bundled"
+    bundle.mkdir()
+    output = bundle / "cables.geojson"
+    output.write_text("previous bundle")
+    config["context"]["placeholder_dir"] = str(bundle)
+    if failure == "response_limit":
+        config["context"]["routes_max_response_bytes"] = 20
+    elif failure == "prepared_limit":
+        config["context"]["routes_max_bytes"] = 20
+    elif failure == "missing":
+        config["context"]["routes_expected_names"]["cables"].append("Absent cable")
+    elif failure == "researcher":
+        incoming = tmp_path / "context/incoming/cables/research.geojson"
+        incoming.parent.mkdir(parents=True)
+        incoming.write_text("researcher input")
+    monkeypatch.setattr(context, "urlopen", lambda *a, **kw: BytesIO(raw))
+    if failure == "tampered":
+        context.refresh_cables(tmp_path, config)
+        output.write_text("previous bundle")
+        cache, = (tmp_path / "raw/context/telegeography").iterdir()
+        (cache / "response.geojson").write_bytes(raw + b" ")
+    with pytest.raises(ValueError):
+        context.refresh_cables(tmp_path, config)
+    assert output.read_text() == "previous bundle"
+    if failure == "researcher":
+        assert incoming.read_text() == "researcher input"
+
+
 def test_route_sources_fixture_metadata_clipping_preference_and_fallback(config, tmp_path):
     from shapely.geometry import shape, box
 
@@ -256,7 +496,7 @@ def test_build_cli_bundled_ignore_placeholders_summary_and_map(tmp_path, config,
     context.main()
     output = tmp_path / "context"
     summary = json.loads((output / "context.summary.json").read_text())
-    expected = {"cables": 1, "pipelines": 15, "eez": 6, "ports": 8, "zones": 0, "ignore": 23}
+    expected = {"cables": 6, "pipelines": 15, "eez": 6, "ports": 8, "zones": 0, "ignore": 23}
     assert {layer: item["feature_count"] for layer, item in summary["layers"].items()} == expected
     for layer, count in expected.items():
         data = json.loads((output / f"{layer}.geojson").read_text())
@@ -272,6 +512,16 @@ def test_build_cli_bundled_ignore_placeholders_summary_and_map(tmp_path, config,
             assert summary["layers"][layer]["placeholder_count"] == 0
             assert summary["layers"][layer]["sources"] == ["eez.geojson"]
             assert summary["layers"][layer]["input_mode"] == "bundled"
+        elif layer == "cables":
+            assert {f["properties"]["name"] for f in data["features"]} == {
+                "KAFOS", "Caucasus Cable System", "Georgia-Russia", "Kardesa",
+                "Energy Bridge Cable", "Kerch Strait Cable"}
+            assert summary["layers"][layer]["placeholder_count"] == 0
+            assert summary["layers"][layer]["missing_expected_names"] == []
+            assert summary["layers"][layer]["input_mode"] == "bundled"
+            assert summary["layers"][layer]["excluded_routes"][0]["name"] == "MedNautilus Submarine System"
+            assert summary["layers"][layer]["source_provenance"][0]["raw_sha256"] == {
+                "telegeography": "f965c26f9e015dc27aed01df2116ada937663e979b71abdfea24fd735d22bd64"}
         elif layer == "pipelines":
             assert all(f['properties']['source'] == 'OpenStreetMap'
                        and not f['properties']['placeholder'] for f in data['features'])
@@ -721,7 +971,8 @@ def test_refresh_routes_archives_three_requests_and_builds_offline(tmp_path, con
     assert len(prepared['source_requests']) == 3
     assert prepared['raw_sha256']['osm']
     assert prepared['coverage']['missing_expected_names'] == [
-        'KAFOS', 'Caucasus Cable System', 'Georgia-Russia']
+        'KAFOS', 'Caucasus Cable System', 'Georgia-Russia', 'Kardesa',
+        'Energy Bridge Cable', 'Kerch Strait Cable']
     monkeypatch.setattr(context, 'urlopen', lambda *a, **kw: pytest.fail('offline network'))
     summary = context.build(tmp_path, config)
     assert summary['layers']['cables']['input_mode'] == 'incoming'
@@ -772,13 +1023,14 @@ def test_refresh_routes_cli_and_bundled_coverage_reports(tmp_path, config, monke
     context.main()
     assert calls == [tmp_path]
     summary = json.loads((tmp_path / 'context' / 'context.summary.json').read_bytes())
-    assert summary['layers']['cables']['placeholder_names'] == ['Balchik–Poti']
+    assert summary['layers']['cables']['placeholder_names'] == []
+    assert summary['layers']['cables']['missing_expected_names'] == []
     assert summary['layers']['pipelines']['missing_expected_names'] == []
     assert summary['layers']['pipelines']['placeholder_count'] == 0
     assert 'Blue Stream' in capsys.readouterr().out
-    # No named telecom cable was found; the illustrative cable remains labelled.
+    # A routes refresh that stages nothing keeps the real bundled cables active.
     cables = json.loads((tmp_path / 'context' / 'cables.geojson').read_bytes())
-    assert all(f['properties']['placeholder'] and 'No named' in f['properties']['fallback_reason']
+    assert all(not f['properties']['placeholder'] and f['properties']['route_kind'] == 'schematic'
                for f in cables['features'])
 
 
@@ -812,10 +1064,6 @@ def test_bundled_pipeline_routes_cached_source_geometry_and_provenance(config):
     assert coords[0] == pytest.approx((38.6025019, 44.3520513))
     assert coords[-1] == pytest.approx((36.7106367, 41.3605113))
     assert blue['properties']['operator'] == 'Gazprom'
-    cable = json.loads((root / 'cables.geojson').read_bytes())
-    original = json.loads((root / 'cables-placeholders.geojson').read_bytes())
-    assert [f['geometry'] for f in cable['features']] == [f['geometry'] for f in original['features']]
-    assert all(f['properties']['placeholder'] for f in cable['features'])
     assert sum(p.stat().st_size for p in root.glob('cables*.geojson')) + sum(
         p.stat().st_size for p in root.glob('pipelines*.geojson')) < 2_000_000
 

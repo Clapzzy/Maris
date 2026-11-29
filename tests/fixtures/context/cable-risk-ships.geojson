@@ -1,0 +1,5 @@
+{"type":"FeatureCollection","features":[
+  {"type":"Feature","id":"matched-on-route","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"category":"matched","mmsi":null}},
+  {"type":"Feature","id":"dark-on-route","geometry":{"type":"Point","coordinates":[1.001,1]},"properties":{"category":"dark","mmsi":null}},
+  {"type":"Feature","id":"matched-far","geometry":{"type":"Point","coordinates":[1,1.2]},"properties":{"category":"matched","mmsi":null}}
+]}
