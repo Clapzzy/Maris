@@ -2,7 +2,7 @@
 
 **Title.** Bare map page: ships coloured by risk, ranked vessel cards, distance lines, detail card (reads ships.json)
 **Size.** M
-**Status.** ready
+**Status.** merged 49f95c68
 **Area.** web/ (new), scripts/serve_web.py (new), tests/test_web*.py, Makefile (only to add web tests)
 **Secrets.** none
 
@@ -34,10 +34,50 @@ Demo laptop runs on cached results, offline. Founder taste: clean editorial, no 
 
 ## Approach
 
+1. Add a read-only HTTP adapter, vendor the existing local Leaflet distribution, and create the static shell.
+   Prove scene enumeration, chips, cached tiles/credit, fallback and path boundaries with a tiny fixture.
+2. Implement five-step navigation, deep links, map layers, ranked cards, real-only stats and factual detail.
+   Translate the length reason using config; prove rendering and selection against hand-written fixture data.
+3. Exercise A1F4 and 0FF7 through all five steps using Playwright; save screenshots in task scratch.
+   Cover missing fields, examples, navigation and offline assets; finish with the full check suite green.
+Each increment runs `make check`. Browser tests intercept local requests without starting a server.
+
 ## Receipts
+
+- Increment 1: `make check` exit 0 — 1513 passed (171.32 s); scene/assets/cache/path-boundary fixture tests included.
+- Increment 2: `make check` exit 0 — 1515 passed (149.57 s); Playwright fixture passed.
+  Log: `/home/jorobg/Coding/Maris/.hk/scratch/053-map-page/increment-2-check.log`.
+- Increment 3: `make check` exit 0 — 1518 passed (151.27 s), 5383 existing dependency warnings.
+  Log: `/home/jorobg/Coding/Maris/.hk/scratch/053-map-page/increment-3-check.log`.
+- Final targeted fixtures: `python -B -m pytest -q tests/test_web*.py` exit 0 — 8 passed.
+  Covers plain/cached basemap, examples with real-only counts, missing values/chips, empty scenes,
+  text escaping, selection/panning, step dots, Back, reload and deep links.
+- Real-data smoke exit 0:
+  `node tests/fixtures/web/smoke.mjs /home/jorobg/Coding/Maris/data /home/jorobg/Coding/Maris/.hk/scratch/053-map-page real`.
+  A1F4: 5 cards; 0FF7: 101 cards, each equal to its ships.json length through all five steps.
+  No console errors, failed requests or external requests; chip, counts, distance lines and reload assertions passed.
+  Log: `/home/jorobg/Coding/Maris/.hk/scratch/053-map-page/real-smoke.log`.
+  Ten screenshots: `/home/jorobg/Coding/Maris/.hk/scratch/053-map-page/{A1F4,0FF7}-step-{1,2,3,4,5}.png`.
+  Reviewed A1F4 step 4 and 0FF7 step 5; actual cached EOX imagery and its credit render offline.
+- `git diff --check` exit 0; fixtures total 808 KB (under 1 MB).
 
 ## Deviations
 
+- Authorized labels-only edit to `maris/viewmodel.py`: threshold wording comes from config, including custom viewmodel config paths. No scoring changes.
+- `Makefile` already collects `tests/test_web*.py`; no Makefile change was needed.
+- Browser requests use the production adapter over pipes so the smoke does not start a server.
+- Optional precomputed `demo-land.geojson` plus matching `demo.summary.json` supplies the OSM-style fallback; no data is generated or overwritten.
+
 ## Questions
 
+None.
+
 ## Next
+
+Command center: from this worktree, launch the map (not started in this session):
+
+```sh
+MARIS_DATA=/home/jorobg/Coding/Maris/data python scripts/serve_web.py --port 8700
+```
+
+Open `http://127.0.0.1:8700`. Styling variables and repeatable smoke instructions are in `web/README.md`.

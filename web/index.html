@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Maris · Black Sea Watch</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/vendor/leaflet/leaflet.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/">Maris <span>Black Sea Watch</span></a>
+    <p id="scene-time"></p>
+    <label>Scene <select id="scene-picker" aria-label="Scene"></select></label>
+  </header>
+  <main>
+    <section class="walkthrough" aria-label="Walkthrough">
+      <div><p class="eyebrow" id="step-number">1 / 5</p><h1 id="step-title">The radar scene</h1><p id="step-description"></p></div>
+      <nav id="step-dots" aria-label="Walkthrough steps"></nav>
+    </section>
+    <p id="message" role="status">Loading cached scenes…</p>
+    <section id="stats" aria-label="Scene statistics"></section>
+    <div class="workspace">
+      <section class="map-panel" aria-label="Scene map">
+        <div id="map" aria-label="Ships and infrastructure"></div>
+        <p id="basemap-note"></p>
+        <div class="legend"><span class="low-key">Low risk</span><span class="medium-key">Medium risk</span><span class="high-key">High risk</span><span class="cable-key">Cable</span><span class="pipeline-key">Pipeline</span></div>
+        <p id="route-note"></p>
+      </section>
+      <aside aria-label="Vessels ranked by risk"><h2>Vessels <span id="card-count"></span></h2><p class="muted">Highest score first</p><div id="cards"></div></aside>
+    </div>
+    <section id="detail" aria-label="Vessel detail" hidden></section>
+    <p id="provenance" class="muted"></p>
+  </main>
+  <footer>
+    <p>Copernicus Sentinel-1 (ESA) · AIS via aisstream.io · Pipelines: © OpenStreetMap contributors (ODbL)<span id="basemap-credit"></span></p>
+    <div class="navigation"><button id="back" type="button">← Back</button><button id="next" type="button">Next →</button></div>
+  </footer>
+</body>
+</html>

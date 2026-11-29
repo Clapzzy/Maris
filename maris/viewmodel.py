@@ -31,7 +31,7 @@ REASON_LABELS = {
     "ais_gap": "Recent gap in AIS broadcasts",
     "loiter_near_infrastructure": "Sustained slow AIS movement near infrastructure",
     "offshore_neighbour": "Another ship is close by offshore",
-    "long_ship": "Ship length exceeds the configured threshold",
+    "long_ship": f"Long ship (over {app_data.load_settings()['risk']['thresholds']['long_ship_m']:g} m)",
 }
 LEVELS = ("low", "medium", "high")
 
@@ -382,6 +382,7 @@ def viewmodel(scene, data_dir, config_path=ROOT / "config.yaml", examples_file=N
         if (run / name).exists() or (run / name).is_symlink():
             raise FileExistsError(f"refusing to overwrite {run / name}")
     settings = app_data.load_settings(config_path)
+    REASON_LABELS["long_ship"] = f"Long ship (over {settings['risk']['thresholds']['long_ship_m']:g} m)"
     unknown = settings["risk"]["points"].keys() - REASON_LABELS.keys()
     if unknown:
         raise ValueError(f"risk reasons need plain-English labels: {sorted(unknown)}")
