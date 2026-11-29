@@ -4,8 +4,9 @@ import { writeFileSync } from 'node:fs';
 
 if (process.env.FAKE_SERVER_MODE === 'exit') process.exit(7);
 const server = createServer((request, response) => {
-  response.statusCode = request.url === '/_stcore/health' ? 200 : 404;
-  response.end(process.env.FAKE_SERVER_MODE === 'unhealthy' ? 'starting' : 'ok');
+  response.statusCode = ['/_stcore/health', '/api/scenes', '/data-root'].includes(request.url) ? 200 : 404;
+  const body = request.url === '/api/scenes' ? '[]' : request.url === '/data-root' ? process.env.MARIS_DATA : 'ok';
+  response.end(process.env.FAKE_SERVER_MODE === 'unhealthy' ? 'starting' : body);
 });
 server.listen(Number(process.argv[2]), '127.0.0.1', () => {
   if (process.env.FAKE_SERVER_PID) writeFileSync(process.env.FAKE_SERVER_PID, String(process.pid));
