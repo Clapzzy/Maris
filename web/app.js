@@ -345,7 +345,7 @@ function showError(error){$('message').hidden=false;$('message').textContent=err
 async function initialise(){
   steps.forEach(([title],index)=>{const dot=node('button',undefined,'step-dot');dot.type='button';dot.setAttribute('aria-label',`Step ${index+1}: ${title}`);dot.addEventListener('click',()=>changeStep(index+1));$('step-dots').append(dot);});
   $('back').addEventListener('click',()=>changeStep(state.step-1));$('next').addEventListener('click',()=>changeStep(state.step+1));$('start-over').addEventListener('click',()=>changeStep(1));
-  const [scenes,basemap,labels]=await Promise.all([read('/api/scenes'),read('/api/basemap'),read('/api/labels')]);state.labels=labels;state.basemap=basemap;
+  const [scenes,basemap,labels]=await Promise.all([read('/api/scenes'),read('/api/basemap'),read('/api/labels')]);scenes.sort((x,y)=>String(y.acquisition_time).localeCompare(String(x.acquisition_time)));state.labels=labels;state.basemap=basemap;
   if(basemap){
     // Cached overview tiles fill transparent gaps at the edge of finer caches.
     L.tileLayer(basemap.url,{minNativeZoom:basemap.min_zoom,maxNativeZoom:basemap.min_zoom,minZoom:2,maxZoom:18,noWrap:true}).addTo(map);
