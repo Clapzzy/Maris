@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { recordBrowser, waitForWebStage, withServer, runCommand } from '../../../scripts/record_demo.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.MARIS_PLAYWRIGHT || '/home/jorobg/Coding/nophyx/web/node_modules/playwright');
+const { chromium } = require(process.env.MARIS_PLAYWRIGHT || 'playwright');
 const [data, directory] = process.argv.slice(2);
 const options = { scene: 'fixture-scene', env: { ...process.env, MARIS_DATA: data } };
 let pid;

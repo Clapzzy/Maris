@@ -143,9 +143,9 @@ git-ignored. The command prints the absolute output path, duration and byte size
 
 Prerequisites are `node`, `streamlit` from the activated shared environment,
 system `ffmpeg` with `libx264` (and `drawtext` for burned captions), and Chromium
-already installed for Playwright at
-`/home/jorobg/Coding/nophyx/web/node_modules/playwright`. The recorder uses that
-installation directly; no npm installation or remote service is needed. Set
+installed for Playwright: run `npm install` once in the repo root (Playwright
+1.64.1, pinned in package.json). Worktrees reuse the main checkout's copy via
+`MARIS_PLAYWRIGHT`, which the Makefile exports. Set
 `FFMPEG=/absolute/path/to/ffmpeg` to select another compatible executable.
 `MARIS_DATA` defaults to this checkout's `data/` when omitted. Prepare caches
 using the instructions above before recording; the recorder reads them as-is.

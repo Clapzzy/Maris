@@ -13,3 +13,4 @@ __pycache__/
 *.nc
 *.zip
 dist/
+node_modules/

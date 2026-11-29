@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
-const {chromium} = require(process.env.MARIS_PLAYWRIGHT || '/home/jorobg/Coding/nophyx/web/node_modules/playwright');
+const {chromium} = require(process.env.MARIS_PLAYWRIGHT || 'playwright');
 const [data, output, mode = 'fixture'] = process.argv.slice(2);
 mkdirSync(output, {recursive: true});
 const browser = await chromium.launch({headless: true});

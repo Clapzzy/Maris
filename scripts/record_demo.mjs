@@ -352,7 +352,7 @@ async function main(args) {
   if (options.help) { console.log(USAGE); return; }
   await requireNewOutput(options.out);
   const require = createRequire(import.meta.url);
-  const { chromium } = require(process.env.MARIS_PLAYWRIGHT || '/home/jorobg/Coding/nophyx/web/node_modules/playwright');
+  const { chromium } = require(process.env.MARIS_PLAYWRIGHT || 'playwright');
   const controller = new AbortController();
   const interrupt = signal => controller.abort(new Error(`Recording interrupted (${signal})`));
   const onInt = () => interrupt('SIGINT'), onTerm = () => interrupt('SIGTERM');
