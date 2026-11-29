@@ -222,7 +222,7 @@ def score_ships(features, layers, settings, acquisition, gaps=(), land=None):
         if length is None:
             length = number(ais.get("length"), "AIS length")
         if length is not None and length > limits["long_ship_m"]:
-            add("long_ship", f"Length {length:g} m")
+            add("long_ship", f"Length {round(length)} m")
         total = sum(term["points"] for term in terms)
         level = ("high" if total >= settings["levels"]["high_min"] else
                  "medium" if total >= settings["levels"]["medium_min"] else "low")
